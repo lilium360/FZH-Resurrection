@@ -842,6 +842,7 @@
     "incompleteUpdate": "Questo aggiornamento è incompleto: mancano dei file.",
     "notPkg": "Non è un file PKG PS4 valido.",
     "unreadablePkg": "Impossibile leggere questo file PKG: {error}.",
+    "encryptedPkg": "Questo file PKG è cifrato con chiavi che il launcher non ha. Usa un dump fatto dalla tua console.",
     "pkgParamSfo": "Impossibile leggere le informazioni del gioco in questo file PKG.",
     "pkgNotExist": "File non trovato.",
     "noPkgNoDump": "Nessun gioco PS4 qui: nella cartella non ci sono file PKG né un dump.",

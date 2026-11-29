@@ -214,6 +214,9 @@ pub fn check(kind: Kind, folder: &Path) -> Result<DumpInfo, Rejection> {
     Ok(DumpInfo { path: folder.display().to_string(), title_id: title, region: reg.into(), version, source: Source::Folder })
 }
 
+pub const ENCRYPTED_PKG: &str =
+    "This PKG file is encrypted with keys the launcher does not have. Use a dump made from your own console.";
+
 fn pkg_sfo(path: &Path) -> Result<std::collections::HashMap<String, sfo::SfoValue>, Rejection> {
     let name = display_name(path);
     let raw = pfs::read_param_sfo(path).map_err(|e| match e.kind() {
@@ -245,6 +248,14 @@ pub fn check_pkg(kind: Kind, path: &Path) -> Result<DumpInfo, Rejection> {
     let found = found_release(&display_name(path), reg, &app_ver);
     if let Err(e) = rules(kind, true, &title, category, &app_ver, false) {
         return reject(found, e);
+    }
+    if let Err(e) = pfs::Package::check_key(path) {
+        let error = if pfs::is_wrong_key(&e) {
+            Msg::new("dump.encryptedPkg", ENCRYPTED_PKG)
+        } else {
+            Msg::new("dump.unreadablePkg", format!("This PKG file cannot be read: {e}.")).with("error", e.to_string())
+        };
+        return reject(found, error);
     }
     let version = version_of(kind, &sfo);
     Ok(DumpInfo { path: path.display().to_string(), title_id: title, region: reg.into(), version, source: Source::Pkg })
@@ -637,6 +648,16 @@ mod tests {
             "This PKG file holds CUSA00001, not Firewall Zero Hour (CUSA11182)."
         );
         assert_eq!(check_pkg(Kind::Update, &dir.join("other.pkg")).unwrap_err().error.message, "This PKG file holds CUSA00001, not the Firewall Zero Hour update (CUSA11182).");
+        let sfo = build(&[
+            ("APP_VER", Text("01.00".into())),
+            ("CATEGORY", Text("gd".into())),
+            ("CONTENT_ID", Text(EU.into())),
+            ("TITLE_ID", Text(TITLE_ID.into())),
+            ("VERSION", Text("01.00".into())),
+        ]);
+        let cid: &[u8; 36] = EU.as_bytes().try_into().unwrap();
+        std::fs::write(dir.join("retail.pkg"), crate::pfs::tests::wrong_key_pkg(cid, &[(0x1000, &sfo)])).unwrap();
+        assert_eq!(check_pkg(Kind::Base, &dir.join("retail.pkg")).unwrap_err().error.key, "dump.encryptedPkg");
     }
 
     #[test]

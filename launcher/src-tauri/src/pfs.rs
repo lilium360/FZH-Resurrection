@@ -39,6 +39,22 @@ fn bad(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
+/// The outer PFS does not decrypt with the zero-passcode keys: not a fake PKG (e.g. a retail one).
+#[derive(Debug)]
+pub struct WrongKey;
+
+impl std::fmt::Display for WrongKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the PKG is encrypted with keys other than the zero-passcode ones")
+    }
+}
+
+impl std::error::Error for WrongKey {}
+
+pub fn is_wrong_key(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<WrongKey>())
+}
+
 fn be32(b: &[u8], o: usize) -> u32 {
     u32::from_be_bytes(b[o..o + 4].try_into().unwrap())
 }
@@ -628,11 +644,9 @@ pub struct Package {
 }
 
 impl Package {
-    pub fn open(path: &Path) -> io::Result<Package> {
-        let file = Arc::new(File::open(path)?);
-        let h = read_header(&file)?;
-        let entries = read_entries(&file, &h)?;
-        let seed = read_vec(&file, h.pfs_offset + 0x370, 16)?;
+    /// The outer PFS and its `uroot` directory; a wrong key gives a [`WrongKey`] error.
+    fn open_outer(file: &Arc<File>, h: &Header) -> io::Result<(Arc<Outer>, Pfs<Arc<Outer>>, u64)> {
+        let seed = read_vec(file, h.pfs_offset + 0x370, 16)?;
         if seed.len() != 16 {
             return Err(bad("truncated PFS"));
         }
@@ -643,7 +657,26 @@ impl Package {
             cache: Mutex::new(HashMap::new()),
         });
         let outer_pfs = Pfs::new(outer.clone())?;
-        let uroot = outer_pfs.find(0, "uroot")?;
+        // The header is not encrypted, so the first encrypted read is where a wrong key shows.
+        let uroot = outer_pfs.find(0, "uroot").map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData => io::Error::new(io::ErrorKind::InvalidData, WrongKey),
+            _ => e,
+        })?;
+        Ok((outer, outer_pfs, uroot))
+    }
+
+    /// Only checks that the outer PFS decrypts: a few sectors, unlike [`Package::open`].
+    pub fn check_key(path: &Path) -> io::Result<()> {
+        let file = Arc::new(File::open(path)?);
+        let h = read_header(&file)?;
+        Self::open_outer(&file, &h).map(|_| ())
+    }
+
+    pub fn open(path: &Path) -> io::Result<Package> {
+        let file = Arc::new(File::open(path)?);
+        let h = read_header(&file)?;
+        let entries = read_entries(&file, &h)?;
+        let (outer, outer_pfs, uroot) = Self::open_outer(&file, &h)?;
         let img_ino = outer_pfs.inode(outer_pfs.find(uroot, "pfs_image.dat")?)?;
         let (base, stored) = outer_pfs.data_range(&img_ino);
         let stored_src = Sub { src: &*outer, base, size: stored };
@@ -1105,6 +1138,31 @@ pub(crate) mod tests {
         let f = &files[1];
         assert!(!pkg.stream(f.offset, f.offset + f.size, 2, &cancel, &mut |_| Ok(())).unwrap());
         drop(pkg);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `synthetic_pkg` whose header content id no longer matches the one its outer PFS was encrypted with.
+    pub fn wrong_key_pkg(content_id: &[u8; 36], entries: &[(u32, &[u8])]) -> Vec<u8> {
+        let mut bytes = synthetic_pkg(content_id, entries, &[("eboot.bin", b"ELF"), ("f", b"y")]);
+        bytes[0x63] ^= 1;
+        bytes
+    }
+
+    #[test]
+    fn wrong_key_is_reported() {
+        let cid = b"EP0000-CUSA11182_00-TESTTESTTESTTEST";
+        let dir = std::env::temp_dir().join(format!("fzh-pfs-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("good.pkg");
+        std::fs::write(&good, synthetic_pkg(cid, &[(0x1000, b"SFO!")], &[("eboot.bin", b"ELF"), ("f", b"y")])).unwrap();
+        assert!(Package::open(&good).is_ok());
+        assert!(Package::check_key(&good).is_ok());
+        let wrong = dir.join("wrong.pkg");
+        std::fs::write(&wrong, wrong_key_pkg(cid, &[(0x1000, b"SFO!")])).unwrap();
+        assert_eq!(read_param_sfo(&wrong).unwrap(), b"SFO!");
+        assert!(is_wrong_key(&Package::open(&wrong).err().unwrap()));
+        assert!(is_wrong_key(&Package::check_key(&wrong).unwrap_err()));
+        assert!(!is_wrong_key(&Package::open(&dir.join("missing.pkg")).err().unwrap()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

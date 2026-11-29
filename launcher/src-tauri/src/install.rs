@@ -5,7 +5,7 @@
 //! Resumable: a file already there with the right size is skipped, and a `.part` file continues from
 //! the length recorded in `<file>.part.len` (written after each sync), else it starts again.
 
-use crate::dump::{DumpInfo, Source};
+use crate::dump::{DumpInfo, Source, ENCRYPTED_PKG};
 use crate::error::{bytes, BackendError, Msg, Res};
 use crate::layout::{same_path, Layout, TITLE_ID};
 use crate::pfs::{self, Package};
@@ -81,7 +81,9 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 /// What extracting `base` and/or `update` writes.
 pub fn plan(base: Option<&Path>, update: Option<&Path>) -> io::Result<Plan> {
     let mut pkgs = Vec::new();
-    let open = |p: &Path| Package::open(p).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", file_name(p))));
+    let open = |p: &Path| {
+        Package::open(p).map_err(|e| if pfs::is_wrong_key(&e) { e } else { io::Error::new(e.kind(), format!("{}: {e}", file_name(p))) })
+    };
     let base_idx = base.map(|p| -> io::Result<usize> {
         pkgs.push(open(p)?);
         Ok(pkgs.len() - 1)
@@ -526,7 +528,12 @@ pub fn plan_for(layout: &Layout, file: &LauncherFile) -> Res<(Plan, InstallPlan)
     };
     let (base, update) = (pkg_path(&file.base), pkg_path(&file.update));
     let plan = plan(base.as_deref().map(Path::new), update.as_deref().map(Path::new))
-        .map_err(|e| BackendError::new("io", "dump.unreadablePkg", format!("Cannot read the PKG file {e}")).with("error", e.to_string()))?;
+        .map_err(|e| {
+            if pfs::is_wrong_key(&e) {
+                return BackendError::new("io", "dump.encryptedPkg", ENCRYPTED_PKG);
+            }
+            BackendError::new("io", "dump.unreadablePkg", format!("Cannot read the PKG file {e}")).with("error", e.to_string())
+        })?;
     let mut allowed = plan.rels();
     if let Some(r) = record_for(file, &t) {
         allowed.extend(r.files.iter().cloned());
