@@ -25,7 +25,7 @@ FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libqt6core6t64 libqt6network6 libqt6sql6 libqt6sql6-sqlite \
         libqt6concurrent6 libqt6httpserver6 libqt6websockets6 \
-        ca-certificates \
+        ca-certificates sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Qt warns at every start without a UTF-8 locale.
@@ -33,7 +33,7 @@ ENV LANG=C.UTF-8
 
 COPY --from=build /src/build/shadnet /opt/shadnet/shadnet
 COPY --from=build /src/worlds.cfg /src/scoreboards.cfg /src/clientversions.cfg /opt/shadnet/defaults/
-COPY entrypoint.sh /opt/shadnet/entrypoint.sh
+COPY entrypoint.sh entitlements.sql /opt/shadnet/
 RUN sed -i 's/\r$//' /opt/shadnet/entrypoint.sh && chmod +x /opt/shadnet/entrypoint.sh
 
 # shadnet.cfg, db/, logs and score data.

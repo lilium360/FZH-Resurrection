@@ -1,0 +1,19 @@
+# LOGIN, the CONTRACTOR tab (yaw -22, pitch 18), then the carousel's right arrow (yaw -49,
+# pitch 0) every 8 s: four contractors a page, the fourth and fifth pages are the DLC ones.
+1 0.2 worn=1
+45 12 padrot=0,-11,0
+50 0.4 r2 padrot=0,-11,0
+85 4 padrot=-22,18,0
+89 0.4 r2 padrot=-22,18,0
+89.4 5.6 padrot=-22,18,0
+95 5 padrot=-49,0,0
+100 0.5 r2 padrot=-49,0,0
+100.5 7.5 padrot=-49,0,0
+108 0.5 r2 padrot=-49,0,0
+108.5 7.5 padrot=-49,0,0
+116 0.5 r2 padrot=-49,0,0
+116.5 7.5 padrot=-49,0,0
+124 0.5 r2 padrot=-49,0,0
+124.5 7.5 padrot=-49,0,0
+132 0.5 r2 padrot=-49,0,0
+132.5 7.5 padrot=-49,0,0

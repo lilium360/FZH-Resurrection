@@ -202,6 +202,14 @@ share the registration limits. Besides the settings, every address may make 30 a
 20 game logins and 60 relay status requests per 10 minutes. The limit counters are kept in memory and
 cleared by a restart; grants and sessions are kept in `backend-auth.json`.
 
+## Paid content
+
+Every account owns the paid content the game files can load: the DLC contractors and the
+Operation Dark Web pass, as PSN entitlements in shadNet's database. `server/shadnet/entitlements.sql`
+grants them to the accounts there and, through a trigger, to every account created later; it runs
+at each start (Docker: the shadNet container; without Docker: `start.sh`). A server set up before
+it picks it up with `update.sh` (Docker) or `install.sh`, `stop.sh`, `start.sh` (without Docker).
+
 ## Backups
 
 Everything that matters is in the data folder (`/srv/fzh` with Docker, `$FZH_ROOT/data` without):
