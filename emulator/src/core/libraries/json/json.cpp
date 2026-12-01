@@ -573,8 +573,24 @@ void PS4_SYSV_ABI StringDestruct(String* self) {
     self->impl = nullptr;
 }
 
+void PS4_SYSV_ABI StringConstructCopy(String* self, const String* other) {
+    self->impl = new StringImpl{TextOf(other)};
+}
+
 const char* PS4_SYSV_ABI StringCStr(const String* self) {
     return TextOf(self).c_str();
+}
+
+u64 PS4_SYSV_ABI StringSize(const String* self) {
+    return TextOf(self).size();
+}
+
+bool PS4_SYSV_ABI StringEmpty(const String* self) {
+    return TextOf(self).empty();
+}
+
+bool PS4_SYSV_ABI StringEqualsCStr(const String* self, const char* text) {
+    return text != nullptr && TextOf(self) == text;
 }
 
 // --- sce::Json::Value -----------------------------------------------------------------------------
@@ -674,6 +690,17 @@ const Object* PS4_SYSV_ABI ValueGetObject(const Value* self) {
         return &empty;
     }
     return reinterpret_cast<const Object*>(&self->object);
+}
+
+const String* PS4_SYSV_ABI ValueGetString(const Value* self) {
+    // A reference to the String the value holds, valid as long as the value is, as the
+    // firmware's is; anything but a string gives an empty one.
+    static StringImpl empty_contents;
+    static const String empty{&empty_contents};
+    if (self->type != Type::String || self->string == nullptr) {
+        return &empty;
+    }
+    return reinterpret_cast<const String*>(&self->string);
 }
 
 bool PS4_SYSV_ABI ValueToBool(const Value* self) {
@@ -872,7 +899,11 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     add("qSmqLXXCPas", StringConstruct);
     add("9KUZFjI1IxA", StringConstructFrom);
     add("cG1VE2HMl6c", StringDestruct);
+    add("0CAesfH963Q", StringConstructCopy);
     add("L1KAkYWml-M", StringCStr);
+    add("UVBkipSD2sw", StringSize);
+    add("wM4LO2iK3s8", StringEmpty);
+    add("VbFjEs--uiA", StringEqualsCStr);
 
     add("qBMjqyBn3OM", ValueConstruct);
     add("UeuWT+yNdCQ", ValueConstructBool);
@@ -890,6 +921,7 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     add("DIxvoy7Ngvk", ValueGetInteger);
     add("sn4HNCtNRzY", ValueGetUInteger);
     add("3qrge7L-AU4", ValueGetReal);
+    add("epJ6x2LV0kU", ValueGetString);
     add("IlsmvBtMkak", ValueGetObject);
     add("a-aMMUXqrN0", ValueToBool);
     add("RBw+4NukeGQ", ValueCount);
