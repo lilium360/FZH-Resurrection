@@ -38,6 +38,7 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
   asyncShaders: { t: "tog" },
   pixelDensity: { t: "sel", o: PIXEL_DENSITIES },
   sharpness: { t: "sld", a: [0, 1, 0.05] },
+  brightness: { t: "sld", a: [50, 120, 5], u: "%" },
   fieldOfView: { t: "sld", a: [50, 100, 1], u: "%" },
   shadowQuality: { t: "seg", o: SHADOW_QUALITIES },
   anisotropicFiltering: { t: "seg", o: ANISOTROPIC_FILTERS, x: "notVerified" },
