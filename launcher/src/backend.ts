@@ -55,6 +55,8 @@ export interface Settings {
   frameStats: boolean;
   /** Mod: no "face the camera" warning when the player turns round (optional game patch). */
   modFreeTurn: boolean;
+  /** Mod: the other controller near the foregrip aims the Aim controller along both hands (SHADPS4_VR_TWO_HAND=1). */
+  modTwoHandAim: boolean;
   usePrivateServer: boolean;
   privateServer: string;
 }
@@ -82,6 +84,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fpsCounter: false,
   frameStats: false,
   modFreeTurn: false,
+  modTwoHandAim: false,
   usePrivateServer: false,
   privateServer: "",
 };
