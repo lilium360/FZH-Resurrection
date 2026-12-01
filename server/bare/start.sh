@@ -29,6 +29,7 @@ launch() { # name, working folder, command...
 alive shadnet || cp -f "$FZH_ROOT/bin/shadnet" "$FZH_ROOT/data/shadnet/shadnet"
 launch shadnet "$FZH_ROOT/data/shadnet" "$FZH_ROOT/data/shadnet/shadnet"
 sleep 2
+"$PYTHON" "$FZH_ROOT/app/apply_entitlements.py" "$FZH_ROOT/data/shadnet/db/shadnet.db" "$FZH_ROOT/app/entitlements.sql" || true
 export FZH_GAME_LOGIN FZH_SESSION_HOURS FZH_REGISTER_PER_DAY FZH_REGISTER_COOLDOWN \
     FZH_REGISTER_GLOBAL_PER_HOUR FZH_RESERVED_NAMES FZH_TRUSTED_PROXY_HEADER FZH_TRUSTED_PROXIES \
     FZH_RELAY_LIST

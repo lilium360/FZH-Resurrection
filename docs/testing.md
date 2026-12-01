@@ -18,6 +18,7 @@ On the same PC, with shadNet built from `server/shadnet/` (or a Linux machine wi
 ```
 python server/backend/backend.py --data run/backend-data.json --log run/backend-requests.log
 python server/relay/relay.py --host 127.0.0.1
+python server/shadnet/apply_entitlements.py <shadNet folder>/db/shadnet.db
 FZH_REGISTRATION_KEY=<key> python server/account/create_account.py 127.0.0.1 31313 Player1 player1@example.invalid
 ```
 
@@ -56,6 +57,7 @@ changes, to drive a running game.
 | `solo.txt` | LOGIN, TRAINING > SOLO (no network needed) |
 | `public-match-first.txt`, `public-match-second.txt` | a public TRAINING match between two instances; the second picks PUBLIC later and finds the first one's room |
 | `private-lobby.txt` | LOGIN, TRAINING > PRIVATE |
+| `contractors.txt` | LOGIN, the CONTRACTOR tab, then page by page to the DLC contractors |
 | `invite-host.txt`, `invite-host-slow.txt`, `invite-guest.txt` | invitation between two instances (below) |
 | `warmup.txt` | the shader cache warm-up, also bundled with the launcher |
 
