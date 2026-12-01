@@ -51,7 +51,8 @@ Set-ConfigValue $cfg 'Input' 'special_pad_class' 9
 Set-ConfigValue $cfg 'Audio' 'sdl_mic_device' $(if (-not $NoMicrophone -and ($VR -or $Microphone)) { 'Default Device' } else { 'None' })
 # Two instances on one PC need different P2P ports.
 Set-ConfigValue $cfg 'General' 'p2p_port' (3657 + [Math]::Max($Instance, 1))
-$cfg | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $config -Encoding UTF8
+# Without a byte order mark, which Set-Content -Encoding UTF8 writes in Windows PowerShell 5.
+[IO.File]::WriteAllText($config, ($cfg | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
 
 $env:SHADPS4_VR = '1'
 $env:SHADPS4_OPENXR = if ($VR) { '1' } else { '0' }

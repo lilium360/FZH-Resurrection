@@ -155,8 +155,13 @@ pub fn edit_host_overrides(existing: Value, server: &str) -> Value {
     Value::Object(map)
 }
 
+/// A file saved with a UTF-8 byte order mark (Windows PowerShell 5's `Set-Content -Encoding UTF8`,
+/// some editors) is read like one without.
 pub fn read_json(path: &Path) -> Value {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).ok())
+        .unwrap_or(Value::Null)
 }
 
 pub fn write_json(path: &Path, v: &Value) -> Res<()> {
@@ -292,6 +297,18 @@ mod tests {
         let after = edit_config(Value::Null, &Settings { controller: "pad".into(), ..Settings::default() }, "127.0.0.1");
         assert_eq!(after["Input"]["use_special_pad"], false);
         assert_eq!(after["General"]["shadnet_server"], "127.0.0.1:31313");
+    }
+
+    #[test]
+    fn a_config_with_a_byte_order_mark_keeps_its_keys() {
+        let root = std::env::temp_dir().join(format!("fzh-bom-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("config.json"), b"\xEF\xBB\xBF{\"General\": {\"extra_dmem_in_mbytes\": 2048}}").unwrap();
+        apply(&root, &Settings::default()).unwrap();
+        let after = read_json(&root.join("config.json"));
+        assert_eq!(after["General"]["extra_dmem_in_mbytes"], 2048);
+        assert_eq!(after["General"]["shad_net_enabled"], true);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

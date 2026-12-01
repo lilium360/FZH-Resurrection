@@ -56,7 +56,9 @@ void OnControllerRead();
 
 /// Called once the title is known and before its memory is set up. A title that is to draw
 /// larger pictures than on the console (SHADPS4_TITLE_EYE_WIDTH=<pixels>, the width of the
-/// largest, 1440 on the console) needs more memory than the console has.
+/// largest, 1440 on the console) needs more memory than the console has. So does Firewall Zero
+/// Hour (CUSA11182) at the higher pixel densities and with MSAA or TAA, as the paks in its mods
+/// folder set them.
 void Prepare();
 
 /// Called when the title's executable is in memory, before any of it runs: the sizes the title
