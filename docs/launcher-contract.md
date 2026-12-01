@@ -193,7 +193,7 @@ Settings (UI key, allowed values, UI default, how it reaches the game):
 | `modFreeTurn` | bool | false | Mods screen, "Disable the FACE CAMERA warning". Switches `isEnabled` of the patch named `No turn-around warning` when the patch files are installed (`instance::with_patch_enabled`); the emulator reads one patch file per game, so optional patches live in the same XML. |
 | `frameRate` | `60 90 120` | `90` | 90/120: env `SHADPS4_VR_REFRESH_RATE` = value, plus pak entries (below). 60: no pak entries and `SHADPS4_VR_REFRESH_RATE` empty. |
 | `asyncShaders` | bool | true | env `SHADPS4_ASYNC_PIPELINES` 1/0. |
-| `pixelDensity` | `default 0.5 0.7 0.85 1.2 1.4 1.6 1.8 2.0` | `default` | pak `vr.PixelDensity=<v>` unless default (with `default` the engine's own value applies). |
+| `pixelDensity` | `default 0.5 0.7 0.85 1.2 1.4 1.6 1.8 2.0` | `default` | pak `vr.PixelDensity=<v>` unless default (with `default` the engine's own value applies). The emulator reads this and `r.DefaultFeature.AntiAliasing` from the paks in the mods folder and grows the console's memory for the heavier combinations (`known_title.cpp`, `Firewall::ExtraMemoryMb`: none up to 1.6 without antialiasing, 2560 MB at 2.0 with MSAA, at most 4096); a larger `General.extra_dmem_in_mbytes` in `config.json` stays. |
 | `sharpness` | 0..1 step 0.05 | 0 | env `SHADPS4_VR_SHARPEN` (`%g`). |
 | `fieldOfView` | 50..100, whole number | 100 | env `SHADPS4_VR_FOV` (empty at 100). |
 | `shadowQuality` | `default 0` | `default` | pak `r.ShadowQuality=0` turns dynamic shadows off. Measured: 0 removes them, 5 shows no gain over the game's 3, so only off is offered. |

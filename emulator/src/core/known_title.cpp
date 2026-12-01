@@ -4,11 +4,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -771,6 +775,206 @@ private:
 
 PhysicsWatch physics_watch;
 
+// Firewall Zero Hour, CUSA11182. The launcher sets its pixel density and antialiasing in a pak
+// of its own in the game's mods folder, in PS4Engine.ini's [SystemSettings]. Both make the
+// pictures it draws larger, and the console's memory runs out for them: the game stops with
+// "Ran out of memory" (281 MB asked for after LOGIN at density 2.0 with MSAA).
+namespace Firewall {
+
+constexpr std::string_view PaksFolder = "firewall/content/paks";
+constexpr std::string_view EngineIni = "firewall/Config/PS4/PS4Engine.ini";
+
+struct Pictures {
+    double density{1.0};
+    s32 antialiasing{-1}; // r.DefaultFeature.AntiAliasing: 0 none, 1 FXAA, 2 TAA, 3 MSAA
+};
+
+bool SameText(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) ==
+                      std::tolower(static_cast<unsigned char>(y));
+           });
+}
+
+/// The entry of an Unreal Engine 4 pak (versions 3 and 4, index not encrypted) whose path ends
+/// in `name`, when it is stored uncompressed, as the launcher's are.
+std::optional<std::string> PakEntry(const std::filesystem::path& pak, std::string_view name) {
+    std::ifstream file{pak, std::ios::binary};
+    std::array<char, 45> footer{};
+    if (!file.seekg(-static_cast<std::streamoff>(footer.size()), std::ios::end) ||
+        !file.read(footer.data(), footer.size())) {
+        return std::nullopt;
+    }
+    const auto at = [](const char* p, auto value) {
+        std::memcpy(&value, p, sizeof(value));
+        return value;
+    };
+    const u32 version = at(footer.data() + 5, u32{});
+    const u64 index_offset = at(footer.data() + 9, u64{});
+    const u64 index_size = at(footer.data() + 17, u64{});
+    if (footer[0] != 0 || at(footer.data() + 1, u32{}) != 0x5A6F12E1 || version < 3 ||
+        version > 4 || index_size > (16u << 20)) {
+        return std::nullopt;
+    }
+    std::string index(index_size, '\0');
+    if (!file.seekg(index_offset) || !file.read(index.data(), index.size())) {
+        return std::nullopt;
+    }
+    size_t pos = 0;
+    const auto take = [&](size_t n) -> const char* {
+        if (index.size() - pos < n) {
+            return nullptr;
+        }
+        pos += n;
+        return index.data() + pos - n;
+    };
+    const auto number = [&](auto value) -> std::optional<decltype(value)> {
+        const char* p = take(sizeof(value));
+        return p != nullptr ? std::optional{at(p, value)} : std::nullopt;
+    };
+    const auto text = [&]() -> std::optional<std::string_view> {
+        const auto length = number(s32{});
+        if (!length || *length < 0) { // UTF-16 names: none in the launcher's paks
+            return std::nullopt;
+        }
+        const char* p = take(*length);
+        if (p == nullptr) {
+            return std::nullopt;
+        }
+        const std::string_view s{p, static_cast<size_t>(*length)};
+        return s.substr(0, s.find('\0'));
+    };
+    if (!text()) {
+        return std::nullopt;
+    }
+    const auto count = number(s32{});
+    for (s32 i = 0; count && i < *count; ++i) {
+        const auto path = text();
+        const auto offset = number(u64{});
+        const auto size = number(u64{});
+        number(u64{});
+        const auto method = number(s32{});
+        if (!path || !offset || !size || !method || take(20) == nullptr) {
+            return std::nullopt;
+        }
+        if (*method != 0) {
+            const auto blocks = number(s32{});
+            if (!blocks || *blocks < 0 || take(static_cast<size_t>(*blocks) * 16) == nullptr) {
+                return std::nullopt;
+            }
+        }
+        const auto encrypted = number(u8{});
+        if (!encrypted || take(4) == nullptr) {
+            return std::nullopt;
+        }
+        if (path->size() < name.size() ||
+            !SameText(path->substr(path->size() - name.size()), name)) {
+            continue;
+        }
+        if (*method != 0 || *encrypted != 0 || *size > (16u << 20)) {
+            return std::nullopt;
+        }
+        // The data follows a copy of the entry's record: 53 bytes for one stored uncompressed.
+        std::string data(*size, '\0');
+        if (!file.seekg(*offset + 53) || !file.read(data.data(), data.size())) {
+            return std::nullopt;
+        }
+        return data;
+    }
+    return std::nullopt;
+}
+
+/// The last value of `key` in [`section`] of an ini file.
+std::optional<std::string> IniValue(std::string_view ini, std::string_view section,
+                                    std::string_view key) {
+    std::optional<std::string> value;
+    bool inside = false;
+    while (!ini.empty()) {
+        const size_t end = std::min(ini.find('\n'), ini.size());
+        std::string_view line = ini.substr(0, end);
+        ini.remove_prefix(std::min(end + 1, ini.size()));
+        const auto trim = [](std::string_view s) {
+            const size_t first = s.find_first_not_of(" \t\r");
+            return first == std::string_view::npos
+                       ? std::string_view{}
+                       : s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
+        };
+        line = trim(line);
+        if (line.starts_with('[')) {
+            inside = line.size() == section.size() + 2 && line.ends_with(']') &&
+                     SameText(line.substr(1, section.size()), section);
+            continue;
+        }
+        const size_t equals = line.find('=');
+        if (inside && equals != std::string_view::npos && SameText(trim(line.substr(0, equals)), key)) {
+            value = std::string{trim(line.substr(equals + 1))};
+        }
+    }
+    return value;
+}
+
+/// What the paks in the game's mods folder set; a later pak (by name) wins, as in the game.
+Pictures ReadPictures() {
+    Pictures pictures;
+    std::filesystem::path mods = Common::ElfInfo::Instance().GetGameFolder();
+    mods += "-mods";
+    std::error_code error;
+    std::vector<std::filesystem::path> paks;
+    for (const auto& entry :
+         std::filesystem::directory_iterator{mods / PaksFolder, error}) {
+        if (entry.is_regular_file(error) && SameText(entry.path().extension().string(), ".pak")) {
+            paks.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(paks);
+    for (const auto& pak : paks) {
+        const auto ini = PakEntry(pak, EngineIni);
+        if (!ini) {
+            continue;
+        }
+        if (const auto v = IniValue(*ini, "SystemSettings", "vr.PixelDensity")) {
+            pictures.density = std::atof(v->c_str());
+        }
+        if (const auto v = IniValue(*ini, "SystemSettings", "r.DefaultFeature.AntiAliasing")) {
+            pictures.antialiasing = std::atoi(v->c_str());
+        }
+    }
+    return pictures;
+}
+
+/// What the console's memory has to grow by for the pictures, in MB.
+/// Measured with an emulated headset (pool memory in use at its highest, after LOGIN and in a
+/// TRAINING match on Hangar): what each setting adds over the game's own grows with the
+/// pixels, d², MSAA's most. The game's own settings leave about 1430 MB of the console's
+/// memory free in a match; what a setting adds beyond that, less 512 MB kept free besides, is
+/// what the memory grows by. Density 1.6 with MSAA, which ran out two minutes into a match,
+/// gets 1280 MB; 2.0 with MSAA, which ran out after LOGIN, 2560 MB.
+s32 ExtraMemoryMb(const Pictures& pictures) {
+    const double pixels = std::clamp(pictures.density, 0.1, 4.0);
+    const double d2 = pixels * pixels;
+    double added = 0.0;
+    switch (pictures.antialiasing) {
+    case 2:
+        added = 854.0 * d2 - 578.0;
+        break;
+    case 3:
+        added = 1028.0 * d2 - 662.0;
+        break;
+    default:
+        added = 448.0 * (d2 - 1.0);
+        break;
+    }
+    constexpr double FreeInMatch = 1430.0;
+    constexpr double KeptFree = 512.0;
+    const double needed = added - FreeInMatch + KeptFree;
+    if (needed <= 0.0) {
+        return 0;
+    }
+    return std::min(static_cast<s32>(std::ceil(needed / 256.0)) * 256, 4096);
+}
+
+} // namespace Firewall
+
 } // namespace
 
 void OnControllerRead() {
@@ -884,6 +1088,23 @@ u32 FramePace() {
 }
 
 void Prepare() {
+    if (Common::ElfInfo::Instance().GameSerial() == "CUSA11182") {
+        const Firewall::Pictures pictures = Firewall::ReadPictures();
+        const s32 extra = Firewall::ExtraMemoryMb(pictures);
+        if (extra == 0) {
+            return;
+        }
+        // A larger amount set by hand stays. As a value for this game only, it is never saved
+        // into config.json, where it would outlast the settings it was worked out for.
+        if (EmulatorSettings.GetExtraDmemInMBytes() < extra) {
+            EmulatorSettings.SetExtraDmemInMBytes(extra, true);
+        }
+        LOG_INFO(Core,
+                 "The title draws at a pixel density of {} with antialiasing {}: its memory grows "
+                 "by {} MB",
+                 pictures.density, pictures.antialiasing, EmulatorSettings.GetExtraDmemInMBytes());
+        return;
+    }
     if (Common::ElfInfo::Instance().GameSerial() != "CUSA12392") {
         return;
     }
