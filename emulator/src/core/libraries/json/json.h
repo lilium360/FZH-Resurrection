@@ -84,7 +84,11 @@ struct Iterator {
 void PS4_SYSV_ABI StringConstruct(String* self);
 void PS4_SYSV_ABI StringConstructFrom(String* self, const char* text);
 void PS4_SYSV_ABI StringDestruct(String* self);
+void PS4_SYSV_ABI StringConstructCopy(String* self, const String* other);
 const char* PS4_SYSV_ABI StringCStr(const String* self);
+u64 PS4_SYSV_ABI StringSize(const String* self);
+bool PS4_SYSV_ABI StringEmpty(const String* self);
+bool PS4_SYSV_ABI StringEqualsCStr(const String* self, const char* text);
 
 void PS4_SYSV_ABI ValueConstruct(Value* self);
 void PS4_SYSV_ABI ValueConstructBool(Value* self, bool boolean);
@@ -102,6 +106,7 @@ const bool* PS4_SYSV_ABI ValueGetBoolean(const Value* self);
 const s64* PS4_SYSV_ABI ValueGetInteger(const Value* self);
 const u64* PS4_SYSV_ABI ValueGetUInteger(const Value* self);
 const double* PS4_SYSV_ABI ValueGetReal(const Value* self);
+const String* PS4_SYSV_ABI ValueGetString(const Value* self);
 const Object* PS4_SYSV_ABI ValueGetObject(const Value* self);
 bool PS4_SYSV_ABI ValueToBool(const Value* self);
 s32 PS4_SYSV_ABI ValueCount(const Value* self);
