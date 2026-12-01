@@ -88,6 +88,9 @@ pub struct Settings {
     pub frame_stats: bool,
     /// Mod: the optional game patch that removes the "face the camera" warning.
     pub mod_free_turn: bool,
+    /// Mod: the other controller near the foregrip aims the Aim controller with both hands
+    /// (`SHADPS4_VR_TWO_HAND=1`, Aim controller only).
+    pub mod_two_hand_aim: bool,
     pub use_private_server: bool,
     pub private_server: String,
 }
@@ -117,6 +120,7 @@ impl Default for Settings {
             fps_counter: false,
             frame_stats: false,
             mod_free_turn: false,
+            mod_two_hand_aim: false,
             use_private_server: false,
             private_server: String::new(),
         }
@@ -197,6 +201,7 @@ impl Settings {
             fps_counter: self.fps_counter,
             frame_stats: self.frame_stats,
             mod_free_turn: self.mod_free_turn,
+            mod_two_hand_aim: self.mod_two_hand_aim,
             use_private_server: self.use_private_server,
             private_server,
         })
@@ -316,6 +321,7 @@ impl Settings {
                 "0,0,0".into()
             },
         ));
+        env.push(("SHADPS4_VR_TWO_HAND", if aim && self.mod_two_hand_aim { "1" } else { "" }.into()));
         env.push(("SHADPS4_ASYNC_PIPELINES", if self.async_shaders { "1" } else { "0" }.into()));
         env.push((
             "SHADPS4_CONSOLE_LANGUAGE",
@@ -566,6 +572,18 @@ mod tests {
         let tilted = Settings { grip_pitch: 12.5, grip_yaw: -3.0, grip_roll: 1.0, ..Settings::default() };
         assert_eq!(env_map(&tilted)["SHADPS4_XR_PAD_ROTATION"], "12.5,-3,1");
         assert_eq!(env_map(&Settings { controller: "pad".into(), ..tilted })["SHADPS4_XR_PAD_ROTATION"], "0,0,0");
+    }
+
+    #[test]
+    fn two_hand_aim_only_with_the_aim_controller() {
+        assert_eq!(env_map(&Settings::default())["SHADPS4_VR_TWO_HAND"], "");
+        let on = Settings { mod_two_hand_aim: true, ..Settings::default() };
+        assert_eq!(env_map(&on)["SHADPS4_VR_TWO_HAND"], "1");
+        assert_eq!(env_map(&Settings { controller: "pad".into(), ..on.clone() })["SHADPS4_VR_TWO_HAND"], "");
+        let warm: std::collections::HashMap<_, _> = on.warmup_environment("w.txt").into_iter().collect();
+        assert_eq!(warm["SHADPS4_VR_TWO_HAND"], "");
+        assert!(Settings::from_stored(&json!({"modTwoHandAim": true})).mod_two_hand_aim);
+        assert!(!Settings::from_stored(&json!({"modTwoHandAim": "yes"})).mod_two_hand_aim);
     }
 
     #[test]

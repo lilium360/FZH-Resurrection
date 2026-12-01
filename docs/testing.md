@@ -3,7 +3,9 @@
 ## Unit checks
 
 See [building.md](building.md): `npm run typecheck`, `npm run check:i18n`, `npm test` and
-`cargo test --lib` in `launcher/`. The pak tests compare the Rust output byte for byte with golden
+`cargo test --lib` in `launcher/`. `emulator\build.ps1` also builds and runs `vr_checks`
+(`emulator/tests/vr/`), checks of the VR helpers that need no headset; the build fails when one
+fails. The pak tests compare the Rust output byte for byte with golden
 files written by `tools/modpak.py` (`launcher/src-tauri/tests/fixtures/`); regenerate them with:
 
 ```
@@ -32,7 +34,7 @@ launcher, start the game once from it, then:
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\run.ps1 [-VR] [-Aim] [-Seconds 120] [-InputScript tools\input\login.txt]
-powershell -ExecutionPolicy Bypass -File tools\test-run.ps1 -Name login1 -Seconds 110 -InputScript tools\input\login.txt
+powershell -ExecutionPolicy Bypass -File tools\test-run.ps1 -Name login1 -Seconds 110 -InputScript tools\input\login.txt [-Aim]
 powershell -ExecutionPolicy Bypass -File tools\warmup-cache.ps1
 ```
 
@@ -47,7 +49,8 @@ One step per line: `<start seconds> <hold seconds> <input>...`, times from emula
 starts a comment. Inputs: button names (`cross`, `circle`, `square`, `triangle`, `up`, `down`,
 `left`, `right`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, `options`, `touchpad`), sticks (`lx=`, `ly=`,
 `rx=`, `ry=`, 0..255, 128 centred), `worn=1` (headset on), `padrot=yaw,pitch,roll` (controller
-direction in degrees, kept until changed). The emulator's `src/input/scripted_input.h` lists the
+direction in degrees, kept until changed), `pad=x,y,z,yaw,pitch,roll` (its place too, metres from
+the resting head), `offhand=x,y,z` (the other hand, for two-hand aiming). The emulator's `src/input/scripted_input.h` lists the
 rest. With `FZH_LIVE_INPUT=<file>`, `run.ps1` passes a script the emulator re-reads whenever it
 changes, to drive a running game.
 
@@ -59,6 +62,7 @@ changes, to drive a running game.
 | `private-lobby.txt` | LOGIN, TRAINING > PRIVATE |
 | `contractors.txt` | LOGIN, the CONTRACTOR tab, then page by page to the DLC contractors |
 | `invite-host.txt`, `invite-host-slow.txt`, `invite-guest.txt` | invitation between two instances (below) |
+| `two-hand.txt` | LOGIN, then the Aim held still while the other hand comes to the foregrip, moves and leaves: run with `-Aim` and `SHADPS4_VR_TWO_HAND=1`, the weapon turns towards that hand and back |
 | `warmup.txt` | the shader cache warm-up, also bundled with the launcher |
 
 The menu positions assume the pad is still while a screen loads: the game takes the pad's pose at

@@ -4,12 +4,13 @@
 # and prints a summary (exit, first crash line, backend requests of this run, screenshots).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\test-run.ps1 -Name login1 [-Seconds 110]
-#              [-InputScript tools\input\login.txt] [-Shots 10,25] [-Instance 1]
+#              [-InputScript tools\input\login.txt] [-Shots 10,25] [-Instance 1] [-Aim]
 #              [-BackendLog path\backend-requests.log] [-OutDir test-runs] [-DataDir dir]
 #
 # -BackendLog: the request log of a backend you run locally; without it no requests are listed.
 param([string]$Name = 'run', [int]$Seconds = 110, [int]$Instance = 1, [string]$InputScript = '',
-      [string]$Shots = '10,25', [string]$BackendLog = '', [string]$OutDir = '', [string]$DataDir = '')
+      [string]$Shots = '10,25', [string]$BackendLog = '', [string]$OutDir = '', [string]$DataDir = '',
+      [switch]$Aim)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -26,9 +27,10 @@ New-Item -ItemType Directory -Force $out | Out-Null
 Get-ChildItem $shotsDir -Filter *.png -ErrorAction SilentlyContinue | Remove-Item -Force
 
 $env:SHADPS4_SHOT_SECONDS = $Shots
+$runArgs = @('-Seconds', $Seconds, '-InputScript', (Resolve-Path $InputScript).Path, '-Instance', $Instance, '-DataDir', $DataDir)
+if ($Aim) { $runArgs += '-Aim' }
 try {
-    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run.ps1') -Seconds $Seconds `
-        -InputScript (Resolve-Path $InputScript).Path -Instance $Instance -DataDir $DataDir | Select-Object -Last 1
+    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run.ps1') @runArgs | Select-Object -Last 1
 } finally {
     Remove-Item Env:SHADPS4_SHOT_SECONDS -ErrorAction SilentlyContinue
 }

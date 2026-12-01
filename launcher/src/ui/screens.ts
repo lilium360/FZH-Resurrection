@@ -97,7 +97,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
   mods() {
     return (
       head(th("screen.mods.title"), th("screen.mods.subtitle")) +
-      `<div class="b-two" style="margin-top:22px"><div class="b-col">${box(th("screen.mods.comfort"), ["modFreeTurn"])}</div></div>`
+      `<div class="b-two" style="margin-top:22px"><div class="b-col">${box(th("screen.mods.comfort"), ["modFreeTurn"])}</div><div class="b-col">${box(th("screen.mods.aiming"), ["modTwoHandAim"], S.controller !== "aim")}</div></div>`
     );
   },
 

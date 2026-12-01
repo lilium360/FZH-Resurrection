@@ -124,7 +124,8 @@
     "mods": {
       "title": "Mod",
       "subtitle": "Modifiche facoltative al gioco. Tutte spente all'inizio.",
-      "comfort": "Comfort"
+      "comfort": "Comfort",
+      "aiming": "Mira"
     },
     "gamepad": {
       "title": "Controller",
@@ -294,6 +295,7 @@
     "antialiasing": { "label": "Antialiasing", "note": "Predefinita: nessuno, come sulla PS4 base. TAA smussa di più ma ammorbidisce l'immagine: alza la Nitidezza per compensare. MSAA resta nitido, con un effetto leggero." },
     "fpsCounter": { "label": "Contatore FPS", "note": "Fotogrammi al secondo, mostrato nella finestra di gioco." },
     "modFreeTurn": { "label": "Disattiva l'avviso FACE CAMERA", "note": "Toglie la scritta FACE CAMERA con le frecce, che copre la visuale quando ti giri di spalle. Vale dal prossimo avvio del gioco." },
+    "modTwoHandAim": { "label": "Mira a due mani", "note": "Avvicina l'altro controller all'impugnatura anteriore per mirare con entrambe le mani; allontanalo per tornare a una mano. Solo con l'Aim controller; vale dal prossimo avvio del gioco." },
     "frameStats": { "label": "Diagnostica fotogrammi", "note": "Registra i tempi dei fotogrammi per la diagnosi." },
     "usePrivateServer": { "label": "Usa un server privato", "note": "Se spento, giochi sul server della community." },
     "privateServer": { "label": "Indirizzo del server", "note": "Incolla l'indirizzo così come te l'ha dato chi gestisce il server." }

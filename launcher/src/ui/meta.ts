@@ -45,6 +45,7 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
   fpsCounter: { t: "tog" },
   frameStats: { t: "tog" },
   modFreeTurn: { t: "tog" },
+  modTwoHandAim: { t: "tog" },
   usePrivateServer: { t: "tog" },
   privateServer: { t: "txt" },
 };

@@ -29,6 +29,7 @@
 #include "core/vr/late_frame_wait.h"
 #include "core/vr/openxr_banner_quad.h"
 #include "core/vr/openxr_host.h"
+#include "core/vr/two_hand_aim.h"
 #include "input/controller.h"
 #include "input/pad_gestures.h"
 #include "input/pad_source.h"
@@ -426,6 +427,9 @@ struct OpenXrHost::Impl {
     int pad_hand{1};
     XrVector3f pad_offset{};
     Quat pad_rotation{};
+    // SHADPS4_VR_TWO_HAND=1: the other hand on the foregrip aims the weapon with this one.
+    std::optional<TwoHandAim> two_hand;
+    bool two_hand_held{};
     // The buttons already written to the log as pressed (one line a press, not one a frame).
     u32 logged_buttons{};
     XrActionSet action_set{XR_NULL_HANDLE};
@@ -1049,6 +1053,10 @@ struct OpenXrHost::Impl {
         stick_finger.Reset();
         gestures.Reset();
         view_turn.Reset();
+        if (two_hand) {
+            two_hand->Reset();
+            two_hand_held = false;
+        }
         if (blowing) {
             blowing = false;
             Input::SetBlowing(false);
@@ -1381,6 +1389,25 @@ struct OpenXrHost::Impl {
             XR_SUCCEEDED(xrLocateSpace(controller_space, local_space, time, &location)) &&
             (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0 &&
             (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+        if (located && two_hand) {
+            const auto at = [](const std::optional<XrVector3f>& p) -> std::optional<Vec3> {
+                return p ? std::optional<Vec3>{Vec3{p->x, p->y, p->z}} : std::nullopt;
+            };
+            const XrQuaternionf& aim = location.pose.orientation;
+            const Quat turned = two_hand->Update(
+                static_cast<double>(time) * 1e-9, Quat{aim.x, aim.y, aim.z, aim.w},
+                at(LocateGrip(pad_hand, time)), at(LocateGrip(1 - pad_hand, time)));
+            if (two_hand->Blend() > 0.0f) {
+                location.pose.orientation = {turned.x, turned.y, turned.z, turned.w};
+                // The holding controller's own turning is not the weapon's any more.
+                velocity.velocityFlags &= ~XR_SPACE_VELOCITY_ANGULAR_VALID_BIT;
+            }
+            if (two_hand->Holding() != two_hand_held) {
+                two_hand_held = two_hand->Holding();
+                LOG_INFO(Core_Vr, "Two-hand aiming: the other hand {} the foregrip",
+                         two_hand_held ? "took" : "let go of");
+            }
+        }
         if (located) {
             // SHADPS4_XR_PAD_ROTATION turns the gamepad in the controller's own directions.
             // SHADPS4_XR_PAD_OFFSET, where the gamepad is taken to be from the point the
@@ -2819,6 +2846,19 @@ bool OpenXrHost::Connect() {
                                             about(1.0f, 0.0f, 0.0f, pitch * ToRadians)),
                                    about(0.0f, 0.0f, 1.0f, -roll * ToRadians)));
         }
+    }
+    if (EnvFlag("SHADPS4_VR_TWO_HAND", false)) {
+        TwoHandAim::Settings two_hand;
+        two_hand.foregrip = EnvFloat("SHADPS4_VR_TWO_HAND_FOREGRIP", two_hand.foregrip);
+        two_hand.grab = EnvFloat("SHADPS4_VR_TWO_HAND_GRAB", two_hand.grab);
+        two_hand.release =
+            std::max(EnvFloat("SHADPS4_VR_TWO_HAND_RELEASE", two_hand.release), two_hand.grab);
+        two_hand.fade = EnvFloat("SHADPS4_VR_TWO_HAND_FADE", two_hand.fade);
+        impl->two_hand.emplace(two_hand);
+        LOG_INFO(Core_Vr,
+                 "Two-hand aiming on: foregrip {:.2f} m ahead, taken within {:.2f} m, let go "
+                 "beyond {:.2f} m, {:.2f} s to turn",
+                 two_hand.foregrip, two_hand.grab, two_hand.release, two_hand.fade);
     }
     impl->predict_ms = EnvFloat("SHADPS4_XR_PREDICT_MS", 20.0f);
     impl->lose_after = EnvFloat("SHADPS4_XR_LOSE_AFTER", 0.0f);
