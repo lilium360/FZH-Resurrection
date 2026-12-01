@@ -289,6 +289,7 @@
     "asyncShaders": { "label": "Background shader compilation", "note": "Prevents stutter. Some objects may pop in a few frames late." },
     "pixelDensity": { "label": "Pixel density", "note": "1.0 = 2688×1512 (PS4 native) · 1.4 = 3764×2117 · 2.0 = 5376×3024." },
     "sharpness": { "label": "Sharpness", "note": "Counteracts the softness from TAA and upscaling." },
+    "brightness": { "label": "Brightness", "note": "Adjusts the overall brightness; lower it if your headset shows grey blacks. Applies the next time the game starts." },
     "fieldOfView": { "label": "Field of view", "note": "Narrower means sharper, with a black border." },
     "shadowQuality": { "label": "Dynamic shadows", "note": "Off removes the shadows of moving objects. The maps use precomputed lighting, so the difference is small." },
     "anisotropicFiltering": { "label": "Anisotropic filtering", "note": "Keeps angled surfaces sharp." },

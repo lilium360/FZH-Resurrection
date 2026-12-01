@@ -45,6 +45,8 @@ export interface Settings {
   asyncShaders: boolean;
   pixelDensity: PixelDensity;
   sharpness: number;
+  /** Percent, 100 for the picture as the game draws it (SHADPS4_VR_BRIGHTNESS). */
+  brightness: number;
   fieldOfView: number;
   shadowQuality: ShadowQuality;
   anisotropicFiltering: AnisotropicFiltering;
@@ -77,6 +79,7 @@ export const DEFAULT_SETTINGS: Settings = {
   asyncShaders: true,
   pixelDensity: "default",
   sharpness: 0,
+  brightness: 100,
   fieldOfView: 100,
   shadowQuality: "default",
   anisotropicFiltering: "default",

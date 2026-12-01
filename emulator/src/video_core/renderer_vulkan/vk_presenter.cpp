@@ -58,6 +58,30 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format for
     return static_cast<bool>(props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eBlitDst);
 }
 
+// SHADPS4_VR_BRIGHTNESS=<50..120>: the player's brightness in percent, 100 for the picture as the
+// game draws it. It shifts the gamma the game sets (post_process.frag encodes with the exponent
+// 1 / (3.4 - gamma)) by one for every 40 points below 100: with the game's usual 1.0, 60 gives
+// gamma 2.0. Whatever the game sets later keeps the shift.
+static HostPasses::PostProcessingPass::Settings WithPlayerBrightness(
+    HostPasses::PostProcessingPass::Settings settings) {
+    static const float shift = [] {
+        const char* value = std::getenv("SHADPS4_VR_BRIGHTNESS");
+        if (value == nullptr || *value == '\0') {
+            return 0.0f;
+        }
+        char* end = nullptr;
+        const float percent = std::strtof(value, &end);
+        if (end == value || *end != '\0' || !std::isfinite(percent)) {
+            return 0.0f;
+        }
+        return (100.0f - std::clamp(percent, 50.0f, 120.0f)) / 40.0f;
+    }();
+    if (shift != 0.0f) {
+        settings.gamma = std::clamp(settings.gamma + shift, 0.1f, 3.0f);
+    }
+    return settings;
+}
+
 [[nodiscard]] vk::ImageSubresourceLayers MakeImageSubresourceLayers() {
     return vk::ImageSubresourceLayers{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -826,7 +850,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 
     image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
                                  fsr_settings, frame->is_hdr);
-    pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
+    pp_pass.Render(cmdbuf, image_view, image_size, *frame, WithPlayerBrightness(pp_settings));
 
     DebugState.game_resolution = {image_size.width, image_size.height};
     DebugState.output_resolution = {frame->width, frame->height};
@@ -1042,7 +1066,7 @@ HmdFrames Presenter::PrepareHmdFrame(std::span<const AmdGpu::Image, 2> eye_textu
         return value != nullptr ? std::clamp(static_cast<float>(std::atof(value)), 0.0f, 1.0f)
                                 : 0.0f;
     }();
-    auto hmd_settings = pp_settings;
+    auto hmd_settings = WithPlayerBrightness(pp_settings);
     hmd_settings.sharpen = sharpen;
     if (frame != nullptr) {
         const auto bounds = Core::Vr::SpectatorContentRect(frame->width, frame->height,

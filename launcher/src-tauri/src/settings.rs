@@ -78,6 +78,8 @@ pub struct Settings {
     pub async_shaders: bool,
     pub pixel_density: String,
     pub sharpness: f64,
+    /// Percent, 100 for the picture as the game draws it (`SHADPS4_VR_BRIGHTNESS`).
+    pub brightness: f64,
     pub field_of_view: f64,
     pub shadow_quality: String,
     pub anisotropic_filtering: String,
@@ -113,6 +115,7 @@ impl Default for Settings {
             async_shaders: true,
             pixel_density: "default".into(),
             sharpness: 0.0,
+            brightness: 100.0,
             field_of_view: 100.0,
             shadow_quality: "default".into(),
             anisotropic_filtering: "default".into(),
@@ -194,6 +197,7 @@ impl Settings {
             async_shaders: self.async_shaders,
             pixel_density: choice("meta.pixelDensity.label", "Pixel density", &self.pixel_density, PIXEL_DENSITIES)?,
             sharpness: range("meta.sharpness.label", "Sharpness", self.sharpness, 0.0, 1.0)?,
+            brightness: range("meta.brightness.label", "Brightness", self.brightness, 50.0, 120.0)?,
             field_of_view: fov,
             shadow_quality: choice("meta.shadowQuality.label", "Shadow quality", &self.shadow_quality, SHADOW_QUALITIES)?,
             anisotropic_filtering: choice("meta.anisotropicFiltering.label", "Anisotropic filtering", &self.anisotropic_filtering, ANISOTROPIC_FILTERS)?,
@@ -333,6 +337,7 @@ impl Settings {
         env.push(("SHADPS4_SHADNET_UDP_PORT", udp));
         env.push(("SHADPS4_P2P_RELAY", at.relay_override().unwrap_or_default()));
         env.push(("SHADPS4_VR_SHARPEN", fmt_g(self.sharpness)));
+        env.push(("SHADPS4_VR_BRIGHTNESS", fmt_g(self.brightness)));
         env.push((
             "SHADPS4_VR_FOV",
             if self.field_of_view == 100.0 { String::new() } else { format!("{}", self.field_of_view as i64) },
@@ -459,6 +464,7 @@ mod tests {
         assert_eq!(e["SHADPS4_ASYNC_PIPELINES"], "1");
         assert_eq!(e["SHADPS4_CONSOLE_LANGUAGE"], "");
         assert_eq!(e["SHADPS4_VR_SHARPEN"], "0");
+        assert_eq!(e["SHADPS4_VR_BRIGHTNESS"], "100");
         assert_eq!(e["SHADPS4_VR_FOV"], "");
         assert_eq!(e["SHADPS4_VR_REFRESH_RATE"], "90");
         assert_eq!(e["SHADPS4_OPENXR"], "1");
@@ -555,6 +561,7 @@ mod tests {
             controller: "pad".into(),
             game_language: "it-IT".into(),
             sharpness: 0.5,
+            brightness: 75.0,
             field_of_view: 80.0,
             frame_rate: "60".into(),
             async_shaders: false,
@@ -564,6 +571,7 @@ mod tests {
         assert_eq!(e["SHADPS4_XR_PAD_OFFSET"], "0,0,0");
         assert_eq!(e["SHADPS4_CONSOLE_LANGUAGE"], "it-IT");
         assert_eq!(e["SHADPS4_VR_SHARPEN"], "0.5");
+        assert_eq!(e["SHADPS4_VR_BRIGHTNESS"], "75");
         assert_eq!(e["SHADPS4_VR_FOV"], "80");
         assert_eq!(e["SHADPS4_VR_REFRESH_RATE"], "");
         assert_eq!(e["SHADPS4_ASYNC_PIPELINES"], "0");
@@ -647,6 +655,9 @@ mod tests {
         assert!(bad.normalized().is_err());
         let bad = Settings { frame_rate: "75".into(), ..Settings::default() };
         assert!(bad.normalized().is_err());
+        for bad in [49.0, 121.0, f64::NAN] {
+            assert!(Settings { brightness: bad, ..Settings::default() }.normalized().is_err(), "{bad}");
+        }
         let ok = Settings { private_server: "  203.0.113.4 ".into(), ..Settings::default() }.normalized().unwrap();
         assert_eq!(ok.private_server, "203.0.113.4");
     }
@@ -657,12 +668,15 @@ mod tests {
             "frameRate": "120",
             "pixelDensity": "9.9",
             "sharpness": 2,
+            "brightness": 40,
             "gripUp": 0.1,
             "unknown": true
         }));
         assert_eq!(s.frame_rate, "120");
         assert_eq!(s.pixel_density, "default");
         assert_eq!(s.sharpness, 0.0);
+        assert_eq!(s.brightness, 100.0);
+        assert_eq!(Settings::from_stored(&json!({"brightness": 60})).brightness, 60.0);
         assert_eq!(s.grip_up, 0.1);
         assert_eq!(Settings::from_stored(&json!("garbage")), Settings::default());
     }

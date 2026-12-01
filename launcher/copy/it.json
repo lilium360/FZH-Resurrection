@@ -289,6 +289,7 @@
     "asyncShaders": { "label": "Compilazione shader in sottofondo", "note": "Evita gli scatti. Alcuni oggetti possono comparire con qualche fotogramma di ritardo." },
     "pixelDensity": { "label": "Densità pixel", "note": "1.0 = 2688×1512 (nativo PS4) · 1.4 = 3764×2117 · 2.0 = 5376×3024." },
     "sharpness": { "label": "Nitidezza", "note": "Compensa la morbidezza del TAA e dell'upscaling." },
+    "brightness": { "label": "Luminosità", "note": "Regola la luminosità complessiva; abbassala se il visore mostra i neri grigi. Vale dal prossimo avvio del gioco." },
     "fieldOfView": { "label": "Campo visivo", "note": "Più stretto significa più nitido, con un bordo nero." },
     "shadowQuality": { "label": "Ombre dinamiche", "note": "Spente tolgono le ombre degli oggetti in movimento. Le mappe hanno luci precalcolate: la differenza è piccola." },
     "anisotropicFiltering": { "label": "Filtro anisotropico", "note": "Mantiene nitide le superfici inclinate." },
