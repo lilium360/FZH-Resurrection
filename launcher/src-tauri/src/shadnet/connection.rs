@@ -1,7 +1,8 @@
-//! One TCP connection to a shadNet server: the ServerInfo handshake, then a reader thread that
-//! matches replies to requests by packet id and hands notifications to a callback.
+//! One connection to a shadNet server, over TCP or WebSocket: the ServerInfo handshake, then a
+//! reader thread that matches replies to requests by packet id and hands notifications to a callback.
 
 use super::packet::{self, Header, HEADER_SIZE};
+use super::ws;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
@@ -29,9 +30,15 @@ pub enum Event {
     Closed,
 }
 
+/// Over WebSocket a ping this often keeps the connection open through proxies, and a server
+/// silent for the idle time is taken for gone.
+const WEB_PING_INTERVAL: Duration = Duration::from_secs(30);
+const WEB_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
 pub struct Connection {
     stream: TcpStream,
-    writer: Mutex<TcpStream>,
+    writer: Arc<Mutex<TcpStream>>,
+    web: bool,
     pending: Arc<Mutex<HashMap<u64, Sender<Reply>>>>,
     next_id: AtomicU64,
     closed: Arc<(Mutex<bool>, Condvar)>,
@@ -81,6 +88,7 @@ impl Connection {
     pub fn open(
         host: &str,
         port: u16,
+        web: bool,
         timeout: Duration,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Result<Arc<Connection>, NetError> {
@@ -89,8 +97,18 @@ impl Connection {
         let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(20)).with_interval(Duration::from_secs(5));
         let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&keepalive);
         stream.set_read_timeout(Some(timeout)).map_err(|e| NetError::Protocol(e.to_string()))?;
-        let (header, payload) = read_packet(&mut stream).map_err(|e| match e.kind() {
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => NetError::Timeout,
+        let clone = |s: &TcpStream| s.try_clone().map_err(|e| NetError::Protocol(e.to_string()));
+        let control = clone(&stream)?;
+        let writer = Arc::new(Mutex::new(clone(&stream)?));
+        let timed_out = |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+        let mut reader: Box<dyn Read + Send> = if web {
+            ws::handshake(&mut stream, host, port).map_err(|e| if timed_out(&e) { NetError::Timeout } else { NetError::Protocol(e.to_string()) })?;
+            Box::new(ws::Reader::new(stream, writer.clone()))
+        } else {
+            Box::new(stream)
+        };
+        let (header, payload) = read_packet(&mut reader).map_err(|e| match e.kind() {
+            _ if timed_out(&e) => NetError::Timeout,
             _ => NetError::Protocol(format!("no ServerInfo: {e}")),
         })?;
         match packet::server_info_version(&header, &payload) {
@@ -98,12 +116,12 @@ impl Connection {
             Some(v) => return Err(NetError::Protocol(format!("server protocol version {v}, expected 1"))),
             None => return Err(NetError::Protocol("the server did not start with ServerInfo".into())),
         }
-        stream.set_read_timeout(None).map_err(|e| NetError::Protocol(e.to_string()))?;
-        stream.set_write_timeout(Some(timeout)).map_err(|e| NetError::Protocol(e.to_string()))?;
-        let clone = |s: &TcpStream| s.try_clone().map_err(|e| NetError::Protocol(e.to_string()));
+        control.set_read_timeout(web.then_some(WEB_IDLE_TIMEOUT)).map_err(|e| NetError::Protocol(e.to_string()))?;
+        control.set_write_timeout(Some(timeout)).map_err(|e| NetError::Protocol(e.to_string()))?;
         let conn = Arc::new(Connection {
-            writer: Mutex::new(clone(&stream)?),
-            stream: clone(&stream)?,
+            writer: writer.clone(),
+            stream: control,
+            web,
             pending: Arc::new(Mutex::new(HashMap::new())),
             next_id: AtomicU64::new(1),
             closed: Arc::new((Mutex::new(false), Condvar::new())),
@@ -111,8 +129,21 @@ impl Connection {
         });
         let pending = conn.pending.clone();
         let closed = conn.closed.clone();
+        if web {
+            let closed = conn.closed.clone();
+            std::thread::spawn(move || loop {
+                let guard = closed.0.lock().unwrap();
+                let (guard, _) = closed.1.wait_timeout_while(guard, WEB_PING_INTERVAL, |c| !*c).unwrap();
+                if *guard {
+                    break;
+                }
+                drop(guard);
+                if writer.lock().unwrap().write_all(&ws::frame(ws::PING, &[])).is_err() {
+                    break;
+                }
+            });
+        }
         std::thread::spawn(move || {
-            let mut reader = stream;
             while let Ok((header, payload)) = read_packet(&mut reader) {
                 match header.kind {
                     packet::REPLY => {
@@ -150,6 +181,7 @@ impl Connection {
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, tx);
         let bytes = packet::request(command, id, payload);
+        let bytes = if self.web { ws::frame(ws::BINARY, &bytes) } else { bytes };
         if self.writer.lock().unwrap().write_all(&bytes).is_err() {
             self.pending.lock().unwrap().remove(&id);
             return Err(NetError::Closed);
@@ -228,7 +260,7 @@ mod tests {
             s.write_all(&reply(packet::TERMINATE, h.id, 0, &[])).unwrap();
         });
         let (tx, rx) = mpsc::channel();
-        let conn = Connection::open("127.0.0.1", port, Duration::from_secs(2), move |e| {
+        let conn = Connection::open("127.0.0.1", port, false, Duration::from_secs(2), move |e| {
             let _ = tx.send(match e {
                 Event::Notification(k, p) => Some((k, p)),
                 Event::Closed => None,
@@ -247,6 +279,40 @@ mod tests {
         assert_eq!(conn.request(packet::ADD_FRIEND, &[], Duration::from_millis(100)), Err(NetError::Closed));
     }
 
+    #[test]
+    fn the_same_exchange_over_websocket() {
+        use ws::tests::{accept, client_frame, server_frame};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            accept(&mut s);
+            s.write_all(&server_frame(ws::BINARY, &server_info())).unwrap();
+            let (opcode, bytes) = client_frame(&mut s);
+            let (h, body) = read_packet(&mut &bytes[..]).unwrap();
+            assert_eq!((opcode, h.kind, h.command), (ws::BINARY, packet::REQUEST, packet::ADD_FRIEND));
+            assert_eq!(packet::read_blob(&body).unwrap(), crate::shadnet::proto::friend_command("Bob"));
+            let mut n = packet::request(proto_lost(), 0, &packet::blob(&crate::shadnet::proto::friend_command("Bob")));
+            n[0] = packet::NOTIFICATION;
+            s.write_all(&server_frame(ws::BINARY, &n)).unwrap();
+            s.write_all(&server_frame(ws::BINARY, &reply(packet::ADD_FRIEND, h.id, 26, &[]))).unwrap();
+            let (h, _) = read_packet(&mut &client_frame(&mut s).1[..]).unwrap();
+            assert_eq!(h.command, packet::TERMINATE);
+            s.write_all(&server_frame(ws::BINARY, &reply(packet::TERMINATE, h.id, 0, &[]))).unwrap();
+        });
+        let (tx, rx) = mpsc::channel();
+        let conn = Connection::open("127.0.0.1", port, true, Duration::from_secs(2), move |e| {
+            let _ = tx.send(matches!(e, Event::Notification(..)));
+        })
+        .unwrap();
+        let r = conn.request(packet::ADD_FRIEND, &packet::blob(&crate::shadnet::proto::friend_command("Bob")), Duration::from_secs(2));
+        assert_eq!(r, Ok(Reply { error: 26, payload: vec![] }));
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        conn.close();
+        assert!(conn.is_closed());
+        server.join().unwrap();
+    }
+
     fn proto_lost() -> u16 {
         crate::shadnet::proto::FRIEND_LOST
     }
@@ -260,7 +326,7 @@ mod tests {
             s.write_all(&reply(0, 0, 0, &[1, 2, 3, 4])).unwrap();
             std::thread::sleep(Duration::from_millis(200));
         });
-        let r = Connection::open("127.0.0.1", port, Duration::from_secs(2), |_| {});
+        let r = Connection::open("127.0.0.1", port, false, Duration::from_secs(2), |_| {});
         assert!(matches!(r, Err(NetError::Protocol(_))));
         server.join().unwrap();
         assert!(!port_open("127.0.0.1", port, Duration::from_millis(300)));

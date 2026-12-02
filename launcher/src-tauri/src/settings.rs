@@ -21,7 +21,7 @@ pub fn former_servers() -> Vec<&'static str> {
 }
 
 fn former_list(list: &str) -> Vec<&str> {
-    list.split(',').map(str::trim).filter(|a| !a.contains('/') && Server::parse(a).is_some()).collect()
+    list.split(',').map(str::trim).filter(|a| Server::services(a) == *a && Server::parse(a).is_some()).collect()
 }
 
 /// "community server" for the build-time default, else "private server <address>".
@@ -333,7 +333,7 @@ impl Settings {
         ));
         env.push(("SHADPS4_FRAME_STATS", if self.frame_stats { "1" } else { "" }.into()));
         let at = Server::of(&self.server());
-        let udp = if at.matching == crate::instance::SHADNET_PORT + 1 { String::new() } else { at.matching.to_string() };
+        let udp = if at.web || at.matching == crate::instance::SHADNET_PORT + 1 { String::new() } else { at.matching.to_string() };
         env.push(("SHADPS4_SHADNET_UDP_PORT", udp));
         env.push(("SHADPS4_P2P_RELAY", at.relay_override().unwrap_or_default()));
         env.push(("SHADPS4_VR_SHARPEN", fmt_g(self.sharpness)));
