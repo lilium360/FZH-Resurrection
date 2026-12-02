@@ -1,10 +1,12 @@
-//! shadNet client: framing (`packet`), messages (`proto`), the TCP connection (`connection`), the
-//! friends list (`friends`) and the commands the launcher sends, with their errors as user messages.
+//! shadNet client: framing (`packet`), messages (`proto`), the connection over TCP or WebSocket
+//! (`connection`, `ws`), the friends list (`friends`) and the commands the launcher sends, with their
+//! errors as user messages.
 
 pub mod connection;
 pub mod friends;
 pub mod packet;
 pub mod proto;
+pub mod ws;
 
 use crate::error::{BackendError, Res};
 use crate::instance::Server;

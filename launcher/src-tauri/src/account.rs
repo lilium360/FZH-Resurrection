@@ -298,7 +298,7 @@ impl Account {
         let gen = self.next_gen();
         let handle = env.clone();
         let at = Server::of(host);
-        let conn = Connection::open(&at.host, at.game, shadnet::CONNECT_TIMEOUT, move |e| Account::on_event(&handle, gen, e))
+        let conn = Connection::open(&at.host, at.game, at.web, shadnet::CONNECT_TIMEOUT, move |e| Account::on_event(&handle, gen, e))
             .map_err(|e| shadnet::net_error(host, &e))?;
         let result = (|| {
             let reply = shadnet::login(&conn, host, &c.npid, &c.password)?;
