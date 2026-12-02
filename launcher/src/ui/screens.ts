@@ -127,6 +127,10 @@ export const SCREENS: Record<ScreenId, () => string> = {
           th("screen.advanced.hostUnavailable"),
           `<button class="tog" data-host role="switch" aria-checked="false" aria-label="${hostLabel}" disabled><i></i></button>`,
         );
+    const volunteers =
+      !SAVED.usePrivateServer && !pub.online && !pub.network
+        ? `<div class="b-ready hold" role="status"><span class="nb">${I("alert", 14)}</span><div><b>${th("screen.advanced.freeHostTitle")}</b><small>${th("screen.advanced.freeHostNote")} <button class="b-link" data-link="volunteers">${th("screen.advanced.freeHostLink")}</button></small></div></div>`
+        : "";
     const saved = SAVED.usePrivateServer && SAVED.privateServer;
     const privStatus = saved
       ? `<div class="b-rows b-pad"><h6>${th("screen.advanced.privateServer")}</h6><div class="b-cache"><i class="dot ${pub.online ? "ok" : ""}"></i>${status}</div><p class="b-note">${th("screen.advanced.privateAskOwner", { address: SAVED.privateServer })}</p></div>`
@@ -139,7 +143,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
        ? canHost
          ? `<div class="b-grid">${svc("network")}${svc("progression")}${svc("relay")}</div>`
          : privStatus
-       : `<div class="b-rows b-pad"><h6>${th("screen.advanced.officialServer")}</h6><div class="b-cache"><i class="dot ${pub.online ? "ok" : ""}"></i>${status}</div><p class="b-note">${th(pub.online ? "screen.advanced.nothingToSetUp" : "screen.advanced.cannotReachOfficial")}</p></div>`
+       : `<div class="b-rows b-pad"><h6>${th("screen.advanced.officialServer")}</h6><div class="b-cache"><i class="dot ${pub.online ? "ok" : ""}"></i>${status}</div><p class="b-note">${th(pub.online ? "screen.advanced.nothingToSetUp" : "screen.advanced.cannotReachOfficial")}</p>${volunteers}</div>`
    }<div data-relays-box>${relaysBox()}</div>`
     );
   },

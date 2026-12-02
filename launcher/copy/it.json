@@ -155,6 +155,9 @@
       "offline": "Offline",
       "nothingToSetUp": "Niente da configurare: accedi e gioca.",
       "cannotReachOfficial": "Il server della community non risponde. Controlla la connessione.",
+      "freeHostTitle": "Il server della community è ospitato su un servizio gratuito",
+      "freeHostNote": "Può restare offline per ore o giorni e il suo funzionamento non è garantito. Cerchiamo volontari che ospitino il server e i relay su VPS stabili.",
+      "freeHostLink": "Scopri come aiutare",
       "privateEnterAddress": "Inserisci l'indirizzo e salva. Il launcher verifica se il server risponde.",
       "privateAskOwner": "{address} — chiedi a chi lo gestisce se resta offline.",
       "hostOnNote": "Gli amici che scelgono questo PC come server privato si collegano qui. Ha effetto subito."

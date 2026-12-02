@@ -155,6 +155,9 @@
       "offline": "Offline",
       "nothingToSetUp": "Nothing to set up: sign in and play.",
       "cannotReachOfficial": "Cannot reach the community server. Check your connection.",
+      "freeHostTitle": "The community server runs on a free hosting service",
+      "freeHostNote": "It can stay offline for hours or days, and its working is not guaranteed. We are looking for volunteers to host the server and relays on a stable VPS.",
+      "freeHostLink": "Find out how to help",
       "privateEnterAddress": "Type the address and save. The launcher checks whether the server responds.",
       "privateAskOwner": "{address} — ask the owner if it stays offline.",
       "hostOnNote": "Friends who choose this PC as their private server connect here. Takes effect at once."

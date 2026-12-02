@@ -36,6 +36,8 @@ const LICENCE_URL: &str = "https://github.com/lilium360/FZH-Resurrection/blob/ma
 const ISSUES_URL: &str = "https://github.com/lilium360/FZH-Resurrection/issues/new/choose";
 /// How to host a relay for the community.
 const RELAYS_URL: &str = "https://github.com/lilium360/FZH-Resurrection#help-wanted-servers-and-relays";
+/// The call for volunteers to host the community server and relays on a stable VPS.
+const VOLUNTEERS_URL: &str = "https://github.com/lilium360/FZH-Resurrection/discussions/7";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,11 +179,12 @@ pub fn install_update(app: AppHandle) -> Res<()> {
 #[tauri::command]
 pub fn open_link(app: AppHandle, state: State<'_, AppState>, target: String) -> Res<()> {
     match target.as_str() {
-        "source" | "licence" | "issues" | "relays" => {
+        "source" | "licence" | "issues" | "relays" | "volunteers" => {
             let url = match target.as_str() {
                 "source" => SOURCE_URL,
                 "licence" => LICENCE_URL,
                 "relays" => RELAYS_URL,
+                "volunteers" => VOLUNTEERS_URL,
                 _ => ISSUES_URL,
             };
             app.opener().open_url(url, None::<&str>).map_err(|e| BackendError::internal(format!("Cannot open the link: {e}")))
