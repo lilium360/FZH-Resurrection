@@ -1,0 +1,20 @@
+{
+  "name": "shadnet-cloudflare",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "proto": "pbjs -t static-module -w es6 --no-create --no-verify --no-convert --no-delimited --no-typeurl --no-service --no-beautify --no-comments -o src/proto/shadnet.js ../../emulator/src/shadnet/shadnet.proto",
+    "dev": "wrangler dev",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "protobufjs": "^8.8.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.2",
+    "protobufjs-cli": "^2.7.1",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.170.0"
+  }
+}

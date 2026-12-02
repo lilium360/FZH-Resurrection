@@ -1,0 +1,22 @@
+import { handleBackend, statelessBackend } from "./backend/index.js";
+import { qtJson } from "./qjson.js";
+import { handleWebApi, isWebApiPath } from "./webapi/index.js";
+
+// One hostname serves the WebSocket, shadNet's WebAPI and backend.py. A path one of the WebAPI's
+// routes takes, or under one of its prefixes (/v1/, /v2/, /v3/, /2.0/, /vl/, and /status itself),
+// is the WebAPI's; everything else is backend.py's.
+
+// In the Worker: what it answers without the Hub, or null.
+export async function answerWithoutHub(request, url) {
+    if (isWebApiPath(request.method, url.pathname)) {
+        return url.pathname === "/status" ? qtJson(200, { ok: true, service: "shadnet-webapi" }) : null;
+    }
+    return statelessBackend(request, url);
+}
+
+// In the Hub.
+export function handleHttp(hub, request) {
+    const url = new URL(request.url);
+    if (isWebApiPath(request.method, url.pathname)) return handleWebApi(hub, request, url);
+    return handleBackend(hub, request, url);
+}
