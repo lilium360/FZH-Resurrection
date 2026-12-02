@@ -17,6 +17,7 @@ import {
   keysBox,
   logBox,
   recognised,
+  natBox,
   relaysBox,
   row,
   trh,
@@ -144,7 +145,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
          ? `<div class="b-grid">${svc("network")}${svc("progression")}${svc("relay")}</div>`
          : privStatus
        : `<div class="b-rows b-pad"><h6>${th("screen.advanced.officialServer")}</h6><div class="b-cache"><i class="dot ${pub.online ? "ok" : ""}"></i>${status}</div><p class="b-note">${th(pub.online ? "screen.advanced.nothingToSetUp" : "screen.advanced.cannotReachOfficial")}</p>${volunteers}</div>`
-   }<div data-relays-box>${relaysBox()}</div>`
+   }<div data-relays-box>${relaysBox()}</div><div data-nat-box>${natBox()}</div>`
     );
   },
 

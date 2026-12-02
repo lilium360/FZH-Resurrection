@@ -76,6 +76,7 @@ export function createTauriBackend(): Backend {
 
     getServerStatus: () => call("get_server_status"),
     getRelays: () => call("get_relays"),
+    getNatType: () => call("get_nat_type"),
     getHosting: () => call("get_hosting"),
     startHosting: () => call("start_hosting"),
     stopHosting: () => call("stop_hosting"),

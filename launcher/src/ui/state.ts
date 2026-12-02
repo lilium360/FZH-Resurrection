@@ -11,6 +11,7 @@ import {
   type InstallInfo,
   type InstallPlan,
   type InstallProgress,
+  type NatType,
   type RelayList,
   type Leftover,
   type Msg,
@@ -122,6 +123,8 @@ export const UPD = {
 };
 
 /** The relay list of `server` ("" for the community server). data: undefined until the first answer, null when the server has no list; failed: the last request got no answer; asked: when the last request started. */
+/** The NAT type, asked once per start. data: undefined until the first answer. */
+export const NAT = { data: undefined as NatType | undefined, busy: false };
 export const RELAYS = { server: "", data: undefined as RelayList | null | undefined, failed: false, asked: 0, busy: false };
 
 export const ts = (): string => new Date().toTimeString().slice(0, 8);

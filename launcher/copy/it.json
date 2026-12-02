@@ -348,6 +348,20 @@
     "retry": "Riprova"
   },
 
+  "nat": {
+    "title": "Tipo di NAT",
+    "checking": "Controllo la connessione…",
+    "unknown": "Non sono riuscito a controllare la connessione: i server di prova non hanno risposto.",
+    "retry": "Riprova",
+    "type1": "Tipo 1",
+    "type2": "Tipo 2",
+    "type3": "Tipo 3",
+    "note1": "Questo computer è collegato direttamente a internet. Puoi giocare con tutti.",
+    "note2": "Sei dietro un router che gli altri giocatori riescono a raggiungere. Puoi giocare con tutti.",
+    "note3": "Il tuo router assegna una porta diversa a ogni connessione, quindi gli altri giocatori non possono raggiungerti direttamente. Ti colleghi passando da un altro giocatore che fa da relay, e una partita può non partire quando non ce n'è nessuno disponibile.",
+    "open": "Per avere il Tipo 2: attiva UPnP nelle impostazioni del router, oppure inoltra la porta UDP 3658 verso questo computer. Se il tuo operatore condivide un solo indirizzo pubblico tra più clienti (CG-NAT), chiedigli un indirizzo IP pubblico."
+  },
+
   "key": { "friendsPanel": "Pannello amici", "fpsCounter": "Contatore FPS" },
   "keyNote": "Queste scorciatoie funzionano sulla finestra di gioco, sul monitor.",
 

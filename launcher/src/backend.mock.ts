@@ -603,6 +603,12 @@ export function createMockBackend(hooks: MockHooks): Backend {
         return { online: false, players: null, region: "", network: false, progression: false };
       return { online: true, players: 128, region: "", network: true, progression: true };
     },
+    /** `?nat=0`..`3` in the page address picks the type; 2 without it. */
+    async getNatType() {
+      await wait(600);
+      const n = Number(new URLSearchParams(location.search).get("nat") ?? 2);
+      return { type: (n >= 0 && n <= 3 ? n : 2) as 0 | 1 | 2 | 3 };
+    },
     /** The community server lists relays, one offline and one not checked yet; a private server has no list, and one whose address starts with `offline` cannot be asked. */
     async getRelays() {
       await wait(300);
