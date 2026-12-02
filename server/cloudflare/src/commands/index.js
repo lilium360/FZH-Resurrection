@@ -25,7 +25,7 @@ import {
     recordScore,
     recordScoreData,
 } from "./score.js";
-import { requestSignalingInfos, setSignalingAddr } from "./signaling.js";
+import { getRelays, requestSignalingInfos, setSignalingAddr } from "./signaling.js";
 import { tssGetData } from "./tss.js";
 import { syncTrophies, unlockTrophy } from "./trophy.js";
 import {
@@ -105,4 +105,5 @@ export const dispatcher = new Dispatcher({ onComIdCommand: touchGame })
     .register(Command.TssGetData, tssGetData, withComId)
     .register(Command.UnlockTrophy, unlockTrophy, withComId)
     .register(Command.SyncTrophies, syncTrophies, withComId)
-    .register(Command.SetSignalingAddr, setSignalingAddr);
+    .register(Command.SetSignalingAddr, setSignalingAddr)
+    .register(Command.GetRelays, getRelays);

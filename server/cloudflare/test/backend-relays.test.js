@@ -4,9 +4,18 @@ import { resetLimits } from "./helpers.js";
 import { http, inHub, uniqueIp } from "./http-helpers.js";
 
 // backend/tests/test_relays.py. The list comes from the RELAY_LIST variable and is not probed.
+// The deployed server leaves it empty (the players serve the relays), so the tests set one.
+
+const LIST = JSON.stringify([
+    { address: "relay-a.example:31316", region: "Europe", location: "Stockholm, Sweden", operator: "someone" },
+    { address: "relay-b.example:31316", region: "Asia", location: "Singapore", operator: "someone" },
+]);
 
 beforeEach(async () => {
     await resetLimits();
+    await inHub((hub) => {
+        hub.relaySource = staticRelaySource(LIST);
+    });
 });
 
 describe("relay list", () => {
@@ -24,19 +33,10 @@ describe("relay list", () => {
     });
 
     it("answers 404 when the server publishes no list", async () => {
-        const saved = await inHub((hub) => {
-            const before = hub.relaySource;
-            hub.relaySource = staticRelaySource("");
-            return before === undefined;
+        await inHub((hub) => {
+            hub.relaySource = staticRelaySource(hub.backendConfig.relayList);
         });
-        expect(saved).toBe(false);
-        try {
-            expect((await http("GET", "/status/v1/relays", { ip: uniqueIp() })).status).toBe(404);
-        } finally {
-            await inHub((hub) => {
-                hub.relaySource = staticRelaySource(hub.backendConfig.relayList);
-            });
-        }
+        expect((await http("GET", "/status/v1/relays", { ip: uniqueIp() })).status).toBe(404);
     });
 
     it("takes only GET and leaves the other status paths to the WebAPI", async () => {

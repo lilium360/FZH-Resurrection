@@ -39,6 +39,8 @@ export function signedInSession(account, appearOffline, peerAddr, matching, { ti
         peerAddr,
         sigAddr: "",
         sigPort: 0,
+        relayServing: false,
+        relayConfirmedAt: 0,
         matching,
         titleId: boundedTitle(titleId),
         titleName: boundedTitle(titleName),
