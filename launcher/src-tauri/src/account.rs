@@ -1122,6 +1122,60 @@ mod tests {
         assert_eq!((pc.remembered(OLD).as_deref(), pc.stored()), (Some("Synthetic_1"), None));
     }
 
+    /// The launcher's part against a real server, skipped unless asked for:
+    ///
+    ///   FZH_LIVE_SERVER=ws://host cargo test --lib live_server -- --ignored --nocapture
+    ///
+    /// It registers an account, signs in, reads the status and the friends, gets the play grant
+    /// and deletes the account. With FZH_LIVE_USERS=<users.json> it signs in as that file's
+    /// account instead and leaves it alone, so a game started next with it finds the grant.
+    #[test]
+    #[ignore]
+    fn live_server() {
+        let Ok(server) = std::env::var("FZH_LIVE_SERVER") else { return };
+        let pc = Pc::new("live");
+        pc.go(A, &server);
+        let existing = std::env::var("FZH_LIVE_USERS").ok().and_then(|path| users::account(&instance::read_json(std::path::Path::new(&path))));
+        let id = match &existing {
+            Some(c) => {
+                pc.signed_in(&server, &c.npid, &c.password);
+                c.npid.clone()
+            }
+            None => {
+                let mut random = [0u8; 4];
+                getrandom::fill(&mut random).unwrap();
+                let id = format!("Live_{:08x}", u32::from_le_bytes(random));
+                let r = pc.test.account.register(&pc.env, &id).unwrap();
+                assert!(r.problem.is_none(), "{:?}", r.problem);
+                assert_eq!(r.session.unwrap().online_id, id);
+                id
+            }
+        };
+        let (conn, host) = pc.test.account.ensure(&pc.env).unwrap();
+        assert!(pc.test.account.is_connected(&pc.env));
+        let status = pc.test.account.server_status(&pc.env);
+        assert!(status.online && status.network && status.progression, "{status:?}");
+        pc.test.account.get_friends(&pc.env).unwrap();
+        let code = shadnet::authorization_code(&conn, &host, PLAY_CLIENT, PLAY_SCOPE).unwrap();
+        match backend_api::play(&host, &code.code).unwrap() {
+            Play::Granted(g) => {
+                println!("play granted to {} for {} s", g.online_id, g.expires_in);
+                assert_eq!(g.online_id, id);
+            }
+            Play::NotOffered => panic!("the server offers no play grant"),
+        }
+        assert_eq!(pc.test.account.play_grant(&pc.env).unwrap(), None);
+        if existing.is_none() {
+            let c = credentials(&pc.env).unwrap();
+            let mut payload = c.npid.into_bytes();
+            payload.push(0);
+            payload.extend(c.password.into_bytes());
+            payload.push(0);
+            let reply = conn.request(3, &payload, std::time::Duration::from_secs(10)).unwrap();
+            println!("account deleted: {reply:?}");
+        }
+    }
+
     /// A shadNet server on this PC that answers the next `Login` with `error`; its address.
     fn refusing_server(error: u8) -> String {
         use std::io::{Read, Write};
