@@ -588,6 +588,18 @@ u64 ShadNetClient::SetSignalingAddr(const std::string& addr, u16 port) {
     return SubmitRequest(CommandType::SetSignalingAddr, MakeProtoPayload(req));
 }
 
+u64 ShadNetClient::GetRelays(bool serving,
+                             const std::vector<std::pair<std::string, u16>>& reachable) {
+    shadnet::GetRelaysRequest req;
+    req.set_serving(serving);
+    for (const auto& [addr, port] : reachable) {
+        auto* relay = req.add_reachable();
+        relay->set_addr(addr);
+        relay->set_port(port);
+    }
+    return SubmitRequest(CommandType::GetRelays, MakeProtoPayload(req));
+}
+
 static std::vector<u8> MakeComIdPayload(const std::string& com_id, const std::string& proto_bytes) {
     std::vector<u8> payload;
     payload.reserve(12 + 4 + proto_bytes.size());
@@ -679,6 +691,22 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
             if (payload.empty() || static_cast<ErrorType>(payload[0]) != ErrorType::NoError)
                 LOG_WARNING(ShadNet, "The server refused our public UDP address");
             break;
+        case CommandType::GetRelays: {
+            shadnet::GetRelaysReply pb;
+            if (payload.empty() || static_cast<ErrorType>(payload[0]) != ErrorType::NoError ||
+                !pb.ParseFromString(ExtractBlob(payload, 1))) {
+                LOG_DEBUG(ShadNet, "No relay list from the server");
+                break;
+            }
+            std::vector<std::pair<std::string, u16>> relays;
+            for (const auto& relay : pb.relays()) {
+                relays.emplace_back(relay.addr(), static_cast<u16>(relay.port()));
+            }
+            if (onRelays) {
+                onRelays(relays);
+            }
+            break;
+        }
         default:
             if (onAsyncReply) {
                 // Every reply body starts with an ErrorType byte.

@@ -832,3 +832,20 @@ message SetSignalingAddrRequest {
     string addr = 1; // dotted IPv4
     uint32 port = 2;
 }
+
+// Command 1001, not in upstream shadNet. Players serve the P2P relay from their own P2P port;
+// the server only keeps the list. The request says whether the caller serves one and which of
+// the listed relays answered it; the reply is the list to use, the ones known to answer first.
+message RelayAddr {
+    string addr = 1; // dotted IPv4
+    uint32 port = 2;
+}
+
+message GetRelaysRequest {
+    bool serving = 1;
+    repeated RelayAddr reachable = 2;
+}
+
+message GetRelaysReply {
+    repeated RelayAddr relays = 1;
+}

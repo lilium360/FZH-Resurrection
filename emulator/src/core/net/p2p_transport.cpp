@@ -100,6 +100,10 @@ constexpr auto RelayRttSlack = std::chrono::milliseconds(5); // closer than this
 constexpr size_t RelayMaxUnconfirmed = 3;
 constexpr size_t RelayMaxPaths = 256;
 constexpr size_t MaxPlainQueue = 8;
+// The relay served to other players, with the limits of the standalone one.
+constexpr auto ServedLifetime = std::chrono::seconds(30);
+constexpr size_t ServedMaxClients = 64;
+constexpr size_t ServedMaxPacket = 2048;
 
 constexpr u32 Bit(size_t i) {
     return 1u << i;
@@ -120,6 +124,17 @@ Endpoint GetRelayAddress(const u8* bytes) {
     std::memcpy(&in->sin_addr, bytes, 4);
     std::memcpy(&in->sin_port, bytes + 4, 2);
     return e;
+}
+
+bool SameIPv4(const Endpoint& a, const Endpoint& b) {
+    return a.Family() == AF_INET && b.Family() == AF_INET &&
+           reinterpret_cast<const sockaddr_in*>(&a.addr)->sin_addr.s_addr ==
+               reinterpret_cast<const sockaddr_in*>(&b.addr)->sin_addr.s_addr;
+}
+
+bool IsRelayPacket(std::span<const u8> packet) {
+    return packet.size() >= RelayHeaderSize &&
+           std::memcmp(packet.data(), RelayMagic.data(), RelayMagic.size()) == 0;
 }
 
 std::string Describe(const Endpoint& e) {
@@ -328,7 +343,7 @@ std::optional<Clock::time_point> Transport::EarliestDeadline() const {
     }
     if (relay_ && !relay_identity_.empty()) {
         for (const RelayServer& relay : relays_) {
-            if (!earliest || relay.next_register < *earliest) {
+            if (relay.address.Family() != 0 && (!earliest || relay.next_register < *earliest)) {
                 earliest = relay.next_register;
             }
         }
@@ -419,6 +434,69 @@ void Transport::SetRelay(const std::optional<RelayConfig>& config) {
     kick_.Signal();
 }
 
+void Transport::UpdateRelays(const std::vector<Endpoint>& relays) {
+    std::scoped_lock lock{mutex_};
+    if (!relay_) {
+        return;
+    }
+    for (size_t i = 0; i < relays_.size(); ++i) {
+        const Endpoint& address = relays_[i].address;
+        if (address.Family() == 0 || std::ranges::find(relays, address) != relays.end()) {
+            continue;
+        }
+        LOG_INFO(Lib_Net, "P2P relay {}: no longer listed", Describe(address));
+        relays_[i] = RelayServer{};
+        for (auto& [_, path] : relay_paths_) {
+            path.relay_rx[i].reset();
+            if (path.relay == i) {
+                path.relay.reset();
+            }
+        }
+    }
+    for (const Endpoint& address : relays) {
+        if (address.Family() != AF_INET || RelayIndex(address)) {
+            continue;
+        }
+        const RelayServer added{.address = address, .next_register = Clock::now()};
+        const auto vacant = std::ranges::find_if(
+            relays_, [](const RelayServer& relay) { return relay.address.Family() == 0; });
+        if (vacant != relays_.end()) {
+            *vacant = added;
+        } else if (relays_.size() < MaxRelays) {
+            relays_.push_back(added);
+        }
+    }
+    relay_->relays.clear();
+    for (const RelayServer& relay : relays_) {
+        if (relay.address.Family() != 0) {
+            relay_->relays.push_back(relay.address);
+        }
+    }
+    kick_.Signal();
+}
+
+std::vector<Endpoint> Transport::ReachableRelays() const {
+    std::scoped_lock lock{mutex_};
+    const u32 usable = UsableRelays(Clock::now());
+    std::vector<Endpoint> reachable;
+    for (size_t i = 0; i < relays_.size(); ++i) {
+        if (usable & Bit(i)) {
+            reachable.push_back(relays_[i].address);
+        }
+    }
+    return reachable;
+}
+
+void Transport::ServeRelay(bool on) {
+    std::scoped_lock lock{mutex_};
+    serve_relay_ = on;
+    if (!on) {
+        relay_clients_.clear();
+        relay_client_addresses_.clear();
+        relay_client_names_.clear();
+    }
+}
+
 void Transport::SetRelayIdentity(std::vector<Endpoint> addresses) {
     std::erase_if(addresses, [](const Endpoint& e) { return e.Family() != AF_INET; });
     if (addresses.size() > RelayMaxIdentities) {
@@ -451,6 +529,16 @@ u32 Transport::UsableRelays(Clock::time_point now) const {
     return usable;
 }
 
+u32 Transport::ListedRelays() const {
+    u32 listed = 0;
+    for (size_t i = 0; i < relays_.size(); ++i) {
+        if (relays_[i].address.Family() != 0) {
+            listed |= Bit(i);
+        }
+    }
+    return listed;
+}
+
 // Lowest round trip first; relays never measured come last.
 u32 Transport::FastestRelays(u32 candidates, size_t count) const {
     u32 chosen = 0;
@@ -479,6 +567,9 @@ void Transport::RelayTimer(Clock::time_point now) {
         return;
     }
     for (RelayServer& relay : relays_) {
+        if (relay.address.Family() == 0) {
+            continue;
+        }
         const bool usable = RelayUsable(relay, now);
         if (relay.usable && !usable) {
             LOG_WARNING(Lib_Net, "P2P relay {}: no answer, not used until it answers again",
@@ -519,7 +610,8 @@ std::optional<size_t> Transport::RelayIndex(const Endpoint& endpoint) const {
 }
 
 bool Transport::IsRelayablePeer(const Endpoint& endpoint) const {
-    if (endpoint.Family() != AF_INET || RelayIndex(endpoint)) {
+    // A relay address can be a peer too: players serve the relay from their P2P port.
+    if (endpoint.Family() != AF_INET) {
         return false;
     }
     const u32 ip = ntohl(reinterpret_cast<const sockaddr_in*>(&endpoint.addr)->sin_addr.s_addr);
@@ -610,13 +702,17 @@ void Transport::ChooseRoute(const Endpoint& to, Clock::time_point now, bool* dir
     }
     PeerPath& path = relay_paths_[to];
     path.last_used = now;
-    const u32 usable = UsableRelays(now);
+    u32 usable = UsableRelays(now);
+    u32 listed = ListedRelays();
+    if (const auto self = RelayIndex(to)) { // the peer's own relay does not lead to it
+        usable &= ~Bit(*self);
+        listed &= ~Bit(*self);
+    }
     if (relay_->relay_only) {
         // Before the server has told us our address there is nothing to send as.
         *direct = false;
         if (!relay_identity_.empty()) {
-            const u32 all = static_cast<u32>(Bit(relays_.size()) - 1);
-            *relays = ChooseRelays(path, to, now, usable != 0 ? usable : all);
+            *relays = ChooseRelays(path, to, now, usable != 0 ? usable : listed);
         }
         return;
     }
@@ -656,30 +752,145 @@ void Transport::OnReceive(std::span<const u8> packet, const Endpoint& from, Cloc
         }
         return;
     }
-    if (relay_) {
-        if (const auto relay = RelayIndex(from)) {
-            HandleRelayPacket(*relay, packet, now);
+    if (IsRelayPacket(packet)) {
+        const u8 kind = packet[RelayMagic.size()];
+        if (kind == RelayRegister || kind == RelaySend) {
+            if (serve_relay_) {
+                ServeRelayPacket(packet, from, now);
+            }
+        } else if (relay_) {
+            if (const auto relay = RelayIndex(from)) {
+                HandleRelayPacket(*relay, packet, now);
+            }
+        }
+        return;
+    }
+    if (relay_ && IsRelayablePeer(from)) {
+        if (relay_->relay_only || relay_->block_direct) {
             return;
         }
-        if (IsRelayablePeer(from)) {
-            if (relay_->relay_only || relay_->block_direct) {
-                return;
-            }
-            if (const auto it = relay_paths_.find(from); it != relay_paths_.end()) {
-                it->second.last_direct_rx = now;
-                it->second.unanswered_since.reset();
-            }
+        if (const auto it = relay_paths_.find(from); it != relay_paths_.end()) {
+            it->second.last_direct_rx = now;
+            it->second.unanswered_since.reset();
         }
     }
     HandlePacket(packet, from, now);
 }
 
-void Transport::HandleRelayPacket(size_t index, std::span<const u8> packet,
-                                  Clock::time_point now) {
-    if (packet.size() < RelayHeaderSize ||
-        std::memcmp(packet.data(), RelayMagic.data(), RelayMagic.size()) != 0) {
+void Transport::SweepRelayClients(Clock::time_point now) {
+    relay_clients_swept_ = now;
+    for (auto it = relay_clients_.begin(); it != relay_clients_.end();) {
+        if (it->second.until >= now) {
+            ++it;
+            continue;
+        }
+        const Endpoint real = it->second.real;
+        if (const auto own = relay_client_addresses_.find(real);
+            own != relay_client_addresses_.end()) {
+            std::erase(own->second, it->first);
+            if (own->second.empty()) {
+                relay_client_addresses_.erase(own);
+                std::erase_if(relay_client_names_, [&](const auto& entry) {
+                    return entry.first.first == real || entry.first.second == real;
+                });
+            }
+        }
+        it = relay_clients_.erase(it);
+    }
+}
+
+// Same rules as the standalone relay: only registered senders reach registered addresses, and an
+// address can only be registered from its own IP.
+void Transport::ServeRelayPacket(std::span<const u8> packet, const Endpoint& from,
+                                 Clock::time_point now) {
+    if (from.Family() != AF_INET || packet.size() > ServedMaxPacket) {
         return;
     }
+    if (now - relay_clients_swept_ >= std::chrono::seconds(1)) {
+        SweepRelayClients(now);
+    }
+    const auto body = packet.subspan(RelayHeaderSize);
+    if (packet[RelayMagic.size()] == RelayRegister) {
+        if (body.empty()) {
+            return;
+        }
+        const size_t count = std::min<size_t>(body[0], RelayMaxIdentities);
+        if (body.size() < 1 + count * RelayAddressSize) {
+            return;
+        }
+        std::vector<Endpoint> accepted;
+        for (size_t i = 0; i < count; ++i) {
+            const Endpoint address = GetRelayAddress(body.data() + 1 + i * RelayAddressSize);
+            if (address.Port() == 0 || !SameIPv4(address, from) ||
+                std::ranges::find(accepted, address) != accepted.end()) {
+                continue;
+            }
+            const auto current = relay_clients_.find(address);
+            if (current == relay_clients_.end() && relay_clients_.size() >= ServedMaxClients) {
+                continue;
+            }
+            if (current == relay_clients_.end() || !(current->second.real == from)) {
+                LOG_INFO(Lib_Net, "P2P relay served: {} registered from {}", Describe(address),
+                         Describe(from));
+                if (current != relay_clients_.end()) {
+                    if (const auto old = relay_client_addresses_.find(current->second.real);
+                        old != relay_client_addresses_.end()) {
+                        std::erase(old->second, address);
+                    }
+                }
+            }
+            relay_clients_[address] = {from, now + ServedLifetime};
+            accepted.push_back(address);
+        }
+        if (!accepted.empty()) {
+            relay_client_addresses_[from] = accepted; // the first is the main one
+        }
+        std::vector<u8> reply(RelayMagic.begin(), RelayMagic.end());
+        reply.push_back(RelayRegisterAck);
+        reply.push_back(static_cast<u8>(accepted.size()));
+        PutRelayAddress(reply, from);
+        SendDirect(reply, from);
+        return;
+    }
+    if (body.size() < 2 * RelayAddressSize) {
+        return;
+    }
+    const auto own = relay_client_addresses_.find(from);
+    if (own == relay_client_addresses_.end() || own->second.empty()) {
+        return;
+    }
+    const Endpoint destination = GetRelayAddress(body.data());
+    const auto entry = relay_clients_.find(destination);
+    if (entry == relay_clients_.end() || entry->second.until < now) {
+        return;
+    }
+    const Endpoint destination_real = entry->second.real;
+    // The destination must see the sender under the address it knows it by: the one it writes
+    // to itself, if it already did; else the declared one, if it really is the sender's.
+    relay_client_names_[{from, destination_real}] = destination;
+    const auto is_own = [&](const Endpoint& address) {
+        return std::ranges::find(own->second, address) != own->second.end();
+    };
+    Endpoint sender = own->second.front();
+    if (const auto named = relay_client_names_.find({destination_real, from});
+        named != relay_client_names_.end() && is_own(named->second)) {
+        sender = named->second;
+    } else if (const Endpoint declared = GetRelayAddress(body.data() + RelayAddressSize);
+               is_own(declared)) {
+        sender = declared;
+    }
+    std::vector<u8> forwarded;
+    forwarded.reserve(packet.size());
+    forwarded.insert(forwarded.end(), RelayMagic.begin(), RelayMagic.end());
+    forwarded.push_back(RelayReceive);
+    PutRelayAddress(forwarded, sender);
+    const auto data = body.subspan(2 * RelayAddressSize);
+    forwarded.insert(forwarded.end(), data.begin(), data.end());
+    SendDirect(forwarded, destination_real);
+}
+
+void Transport::HandleRelayPacket(size_t index, std::span<const u8> packet,
+                                  Clock::time_point now) {
     RelayServer& relay = relays_[index];
     const auto body = packet.subspan(RelayHeaderSize);
     switch (packet[RelayMagic.size()]) {

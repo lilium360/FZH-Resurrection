@@ -75,13 +75,24 @@ u32 IpStringToAddr(std::string_view ip) {
     return a | (b << 8) | (c << 16) | (d << 24);
 }
 
+std::string DottedAddr(u32 addr) { // network order
+    const u32 ip = Net::sceNetNtohl(addr);
+    return fmt::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
+}
+
+// A relay just listed needs a few seconds to answer before the next request can report it.
+constexpr auto RelayListInterval = std::chrono::seconds{15};
+
 // A server reached over WebSocket has no UDP listener to see our address at: a public STUN
-// server is asked instead, from the P2P port, and the server is told the answer.
+// server is asked instead, from the P2P port, and the server is told the answer. It has no relay
+// either: the players serve it to each other and the server keeps the list.
 void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
                       std::shared_ptr<std::atomic<bool>> stop) {
     Common::SetCurrentThreadName("Np:PublicAddr");
     u32 reported_addr = 0;
     u16 reported_port = 0;
+    const bool serving = Net::ServeP2PRelay(true);
+    auto next_relay_list = std::chrono::steady_clock::time_point{};
     while (!stop->load() && client->IsConnected()) {
         u32 addr = 0;
         u16 port = 0;
@@ -90,13 +101,20 @@ void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
             if (addr != reported_addr || port != reported_port) {
                 reported_addr = addr;
                 reported_port = port;
-                const u32 ip = Net::sceNetNtohl(addr);
-                const std::string dotted = fmt::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 0xff,
-                                                       (ip >> 8) & 0xff, ip & 0xff);
+                const std::string dotted = DottedAddr(addr);
                 LOG_INFO(Lib_NpMatching2, "Public UDP address {}:{} (STUN), reported to the server",
                          dotted, Net::sceNetNtohs(port));
                 client->SetSignalingAddr(dotted, Net::sceNetNtohs(port));
             }
+        }
+        if (const auto now = std::chrono::steady_clock::now();
+            reported_port != 0 && now >= next_relay_list) {
+            next_relay_list = now + RelayListInterval;
+            std::vector<std::pair<std::string, u16>> reachable;
+            for (const auto& [relay_addr, relay_port] : Net::GetP2PReachableRelays()) {
+                reachable.emplace_back(DottedAddr(relay_addr), Net::sceNetNtohs(relay_port));
+            }
+            client->GetRelays(serving, reachable);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds{100});
     }
@@ -938,7 +956,17 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
     }
     client->onRoomEvent = [](const ShadNet::NotifyRoomEvent& n) { HandleRoomEvent(n); };
     client->onRoomMessage = [](const ShadNet::NotifyRoomMessage& n) { HandleRoomMessage(n); };
+    if (!websocket) {
+        Net::ServeP2PRelay(false);
+    }
     if (matching2_enabled && websocket) {
+        client->onRelays = [](const std::vector<std::pair<std::string, u16>>& relays) {
+            std::vector<std::pair<u32, u16>> list;
+            for (const auto& [addr, port] : relays) {
+                list.emplace_back(IpStringToAddr(addr), Net::sceNetHtons(port));
+            }
+            Net::SetP2PPlayerRelays(list);
+        };
         auto stop = std::make_shared<std::atomic<bool>>(false);
         {
             std::lock_guard lock(g_mm.mutex);

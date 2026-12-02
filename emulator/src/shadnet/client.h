@@ -127,6 +127,7 @@ enum class CommandType : u16 {
     SyncTrophies = 302,
     // Not in upstream shadNet: servers without a UDP listener are told our public UDP address.
     SetSignalingAddr = 1000,
+    GetRelays = 1001,
 };
 
 enum class NotificationType : u16 {
@@ -364,6 +365,8 @@ public:
     std::function<void(const NotifyWebApiPushEvent&)> onWebApiPushEvent;
     std::function<void(const NotifyServiceUnavailable&)> onServiceUnavailable;
     std::function<void(const NotifyClientRejected&)> onClientRejected;
+    // The answer to GetRelays: dotted IPv4 address and port (host order) of each relay.
+    std::function<void(const std::vector<std::pair<std::string, u16>>&)> onRelays;
     // Async reply callback.
     //   cmd    —command this reply is for (matches the request's cmd)
     //   pkt_id —packet id echoed back from the original request header
@@ -390,6 +393,9 @@ public:
     u64 GetAuthorizationCode(const std::string& client_id, const std::string& scope);
     // Our public UDP address as a STUN server sees it. addr is dotted IPv4, port in host order.
     u64 SetSignalingAddr(const std::string& addr, u16 port);
+    // Asks for the relays other players serve, saying whether we serve one ourselves and which
+    // of the relays listed before answered us. The answer comes through onRelays.
+    u64 GetRelays(bool serving, const std::vector<std::pair<std::string, u16>>& reachable);
 
 private:
     void ConnectThread();
