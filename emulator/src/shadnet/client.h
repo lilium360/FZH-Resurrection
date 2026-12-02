@@ -6,6 +6,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <semaphore>
@@ -44,6 +45,13 @@ static constexpr u32 SHAD_CONNECT_RETRY_BACKOFF_MS =
     1000; // base backoff, doubled per retry (cap 8s)
 static constexpr u32 SHAD_PROTOCOL_VERSION = 1;
 static constexpr u32 SHAD_MAX_PACKET_SIZE = 0x800000; // 8 MiB
+// WebSocket servers: a ping this often keeps the connection open through proxies, and a server
+// silent for the receive timeout is taken for gone.
+static constexpr u32 SHAD_WS_PING_INTERVAL_MS = 30000;
+static constexpr u32 SHAD_WS_RECV_TIMEOUT_MS = 90000;
+static constexpr char SHAD_WS_PATH[] = "/shadnet";
+
+class WebSocketStream;
 
 // Protocol enumerations (must match shadnet server protocol.h)
 enum class PacketType : u8 {
@@ -117,6 +125,8 @@ enum class CommandType : u16 {
     // Trophies
     UnlockTrophy = 301,
     SyncTrophies = 302,
+    // Not in upstream shadNet: servers without a UDP listener are told our public UDP address.
+    SetSignalingAddr = 1000,
 };
 
 enum class NotificationType : u16 {
@@ -324,6 +334,10 @@ public:
     }
     u32 GetAddrLocal() const;
     u32 GetAddrServer() const;
+    // True when the server is reached over WebSocket; such a server has no UDP listener.
+    bool IsWebSocket() const {
+        return m_websocket;
+    }
     bool IsMatching2Enabled() const;
     // True on the thread that reads replies. Code running there must not wait for a reply.
     static bool OnReaderThread();
@@ -374,6 +388,8 @@ public:
     u64 LookupOnlineId(const std::string& npid);
     // Single-use authorization code for a game's backend (sceNpAuthGetAuthorizationCode)
     u64 GetAuthorizationCode(const std::string& client_id, const std::string& scope);
+    // Our public UDP address as a STUN server sees it. addr is dotted IPv4, port in host order.
+    u64 SetSignalingAddr(const std::string& addr, u16 port);
 
 private:
     void ConnectThread();
@@ -402,6 +418,8 @@ private:
     static u64 GetLE64(const u8* p);
 
     ShadSocketHandle m_sock = SHAD_INVALID_SOCK;
+    bool m_websocket = false;
+    std::unique_ptr<WebSocketStream> m_ws;
     std::string m_host;
     u16 m_port = 31313;
     std::string m_npid;

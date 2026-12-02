@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <utility>
@@ -237,7 +239,145 @@ int ChannelRecvFrom(size_t channel, void* buf, u32 len, u32* from_addr, u16* fro
     return static_cast<int>(n);
 }
 
+constexpr std::array<u8, 4> StunCookie{0x21, 0x12, 0xa4, 0x42};
+constexpr size_t StunHeaderSize = 20;
+constexpr u16 StunBindingSuccess = 0x0101;
+constexpr u16 StunMappedAddress = 0x0001;
+constexpr u16 StunXorMappedAddress = 0x0020;
+constexpr u16 DefaultStunPort = 3478;
+constexpr auto StunRetryInterval = std::chrono::seconds{2};
+constexpr auto StunRefreshInterval = std::chrono::seconds{20};
+constexpr auto StunResolveInterval = std::chrono::seconds{30};
+constexpr int StunUnansweredLimit = 5;
+
+struct StunState {
+    std::mutex mutex;
+    std::optional<P2P::Endpoint> server;
+    std::chrono::steady_clock::time_point next_resolve{};
+    std::chrono::steady_clock::time_point next_request{};
+    std::array<u8, 12> transaction{};
+    int unanswered = 0;
+    bool answered = false;
+};
+
+std::optional<P2P::Endpoint> ResolveStunServer() {
+    const char* env = std::getenv("SHADPS4_STUN_SERVER");
+    std::string host = env && env[0] != '\0' ? env : "stun.cloudflare.com";
+    u16 port = DefaultStunPort;
+    if (const auto colon = host.rfind(':'); colon != std::string::npos) {
+        const int value = std::atoi(host.c_str() + colon + 1);
+        port = value > 0 && value <= 0xffff ? static_cast<u16>(value) : DefaultStunPort;
+        host.erase(colon);
+    }
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* found = nullptr;
+    if (!Host::Initialize() || getaddrinfo(host.c_str(), nullptr, &hints, &found) != 0 ||
+        found == nullptr) {
+        LOG_ERROR(Lib_Net, "STUN: cannot resolve '{}'", host);
+        return std::nullopt;
+    }
+    const u32 addr = reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(found);
+    LOG_INFO(Lib_Net, "STUN server {}:{}", host, port);
+    return MakeEndpoint(addr, sceNetHtons(port));
+}
+
+// The mapped address of a binding success response to `transaction`, in network order.
+bool ParseStunAnswer(std::span<const u8> packet, const std::array<u8, 12>& transaction, u32* addr,
+                     u16* port) {
+    if (packet.size() < StunHeaderSize || ((packet[0] << 8) | packet[1]) != StunBindingSuccess ||
+        std::memcmp(packet.data() + 4, StunCookie.data(), StunCookie.size()) != 0 ||
+        std::memcmp(packet.data() + 8, transaction.data(), transaction.size()) != 0) {
+        return false;
+    }
+    const size_t end =
+        std::min(packet.size(), StunHeaderSize + ((size_t{packet[2]} << 8) | packet[3]));
+    bool found = false;
+    for (size_t pos = StunHeaderSize; pos + 4 <= end;) {
+        const u16 type = static_cast<u16>((packet[pos] << 8) | packet[pos + 1]);
+        const size_t len = (size_t{packet[pos + 2]} << 8) | packet[pos + 3];
+        const u8* value = packet.data() + pos + 4;
+        if (pos + 4 + len > end) {
+            break;
+        }
+        // Family 1 is IPv4: one reserved byte, the family, the port, the address.
+        const bool is_xor = type == StunXorMappedAddress;
+        if ((is_xor || (type == StunMappedAddress && !found)) && len >= 8 && value[1] == 0x01) {
+            std::array<u8, 6> raw{};
+            std::memcpy(raw.data(), value + 2, raw.size());
+            if (is_xor) {
+                raw[0] ^= StunCookie[0];
+                raw[1] ^= StunCookie[1];
+                for (size_t i = 0; i < 4; ++i) {
+                    raw[2 + i] ^= StunCookie[i];
+                }
+            }
+            std::memcpy(port, raw.data(), 2);
+            std::memcpy(addr, raw.data() + 2, 4);
+            found = true;
+            if (is_xor) {
+                break;
+            }
+        }
+        pos += 4 + ((len + 3) & ~size_t{3});
+    }
+    return found && *addr != 0 && *port != 0;
+}
+
 } // namespace
+
+bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
+    const auto transport = RunningTransport();
+    if (!transport) {
+        return false;
+    }
+    static StunState stun;
+    std::scoped_lock lock{stun.mutex};
+    const auto now = std::chrono::steady_clock::now();
+    if (!stun.server) {
+        if (now < stun.next_resolve) {
+            return false;
+        }
+        stun.next_resolve = now + StunResolveInterval;
+        stun.server = ResolveStunServer();
+        stun.unanswered = 0;
+        if (!stun.server) {
+            return false;
+        }
+    }
+
+    bool got = false;
+    std::vector<u8> packet;
+    while (transport->RecvPlain(&packet)) {
+        if (ParseStunAnswer(packet, stun.transaction, mapped_addr, mapped_port)) {
+            got = true;
+            stun.answered = true;
+            stun.unanswered = 0;
+            stun.next_request = now + StunRefreshInterval;
+        }
+    }
+
+    if (now >= stun.next_request) {
+        if (++stun.unanswered > StunUnansweredLimit) {
+            // Its address may have changed, or it is down: look the name up again.
+            stun.server.reset();
+            stun.answered = false;
+            return got;
+        }
+        static std::mt19937 rng{std::random_device{}()};
+        for (u8& b : stun.transaction) {
+            b = static_cast<u8>(rng());
+        }
+        std::array<u8, StunHeaderSize> request{0x00, 0x01, 0x00, 0x00};
+        std::memcpy(request.data() + 4, StunCookie.data(), StunCookie.size());
+        std::memcpy(request.data() + 8, stun.transaction.data(), stun.transaction.size());
+        transport->SendPlain(request, *stun.server);
+        stun.next_request = now + StunRetryInterval;
+    }
+    return got;
+}
 
 void ConfigureP2P(u16 udp_port, u32 advertised_addr) {
     auto& state = P2PStateInstance();
