@@ -379,6 +379,10 @@ impl Settings {
             // PS4), which silences FXAA and TAA: this turns it on for them. MSAA needs none.
             if let Some(quality) = [Some(0), Some(4), Some(3), None][i] {
                 v.push(format!("r.PostProcessAAQuality={quality}"));
+            } else {
+                // With MSAA the game's capsule shadows leave every lit surface of a map black
+                // in the emulator (only emissive ones stay): they are turned off with it.
+                v.push("r.CapsuleShadows=0".into());
             }
         }
         v
@@ -624,7 +628,7 @@ mod tests {
         assert!(e[0].ends_with("Render120Scanout120"));
         assert_eq!(&e[e.len() - 2..], &["r.DefaultFeature.AntiAliasing=0", "r.PostProcessAAQuality=0"]);
         let msaa = Settings { antialiasing: "msaa".into(), frame_rate: "60".into(), ..Settings::default() };
-        assert_eq!(msaa.engine_entries(), vec!["r.DefaultFeature.AntiAliasing=3"]);
+        assert_eq!(msaa.engine_entries(), vec!["r.DefaultFeature.AntiAliasing=3", "r.CapsuleShadows=0"]);
         assert!(Settings { antialiasing: "fxaa".into(), ..Settings::default() }.normalized().is_err());
         assert!(Settings { shadow_quality: "5".into(), ..Settings::default() }.normalized().is_err());
         assert!(Settings { frame_rate: "60".into(), ..Settings::default() }.engine_entries().is_empty());
