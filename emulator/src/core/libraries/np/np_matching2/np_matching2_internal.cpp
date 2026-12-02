@@ -1487,23 +1487,24 @@ void SetInitialized(bool initialized) {
     NpHandler::GetInstance().GetMatching2State().initialized.store(initialized);
 }
 
-void StoreRequestCallback(const std::shared_ptr<ContextObject>& ctx,
-                          const OrbisNpMatching2RequestOptParam* requestOpt) {
-    ctx->per_request_callback = nullptr;
-    ctx->per_request_callback_arg = nullptr;
+namespace {
+thread_local RequestCallbackInfo t_request_callback{};
+}
+
+RequestCallbackScope::RequestCallbackScope(const OrbisNpMatching2RequestOptParam* requestOpt) {
+    t_request_callback = {};
     if (requestOpt && requestOpt->callback) {
-        ctx->per_request_callback = requestOpt->callback;
-        ctx->per_request_callback_arg = requestOpt->arg;
+        t_request_callback = {requestOpt->callback, requestOpt->arg};
     }
 }
 
+RequestCallbackScope::~RequestCallbackScope() {
+    t_request_callback = {};
+}
+
 RequestCallbackInfo ConsumeRequestCallback(const std::shared_ptr<ContextObject>& ctx) {
-    RequestCallbackInfo cb{};
-    if (ctx->per_request_callback) {
-        cb.callback = ctx->per_request_callback;
-        cb.arg = ctx->per_request_callback_arg;
-        ctx->per_request_callback = nullptr;
-        ctx->per_request_callback_arg = nullptr;
+    RequestCallbackInfo cb = std::exchange(t_request_callback, {});
+    if (cb.callback) {
         return cb;
     }
 

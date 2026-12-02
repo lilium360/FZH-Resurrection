@@ -198,8 +198,6 @@ struct ContextObject : std::enable_shared_from_this<ContextObject> {
     void* context_callback_arg = nullptr;
     OrbisNpMatching2RequestCallback default_request_callback = nullptr;
     void* default_request_callback_arg = nullptr;
-    OrbisNpMatching2RequestCallback per_request_callback = nullptr;
-    void* per_request_callback_arg = nullptr;
     OrbisNpMatching2RoomEventCallback room_event_callback = nullptr;
     void* room_event_callback_arg = nullptr;
     OrbisNpMatching2RoomMessageCallback room_message_callback = nullptr;
@@ -321,8 +319,17 @@ OrbisNpMatching2RequestId AllocRequestId();
 
 bool IsInitialized();
 void SetInitialized(bool initialized);
-void StoreRequestCallback(const std::shared_ptr<ContextObject>& ctx,
-                          const OrbisNpMatching2RequestOptParam* requestOpt);
+// Holds the requestOpt callback of the request being issued on this thread until the request
+// is submitted. Guest threads issue requests on the same context concurrently, so the
+// callback must not be parked in the shared ContextObject.
+class RequestCallbackScope {
+public:
+    explicit RequestCallbackScope(const OrbisNpMatching2RequestOptParam* requestOpt);
+    ~RequestCallbackScope();
+    RequestCallbackScope(const RequestCallbackScope&) = delete;
+    RequestCallbackScope& operator=(const RequestCallbackScope&) = delete;
+};
+
 RequestCallbackInfo ConsumeRequestCallback(const std::shared_ptr<ContextObject>& ctx);
 
 void* BuildCreateJoinRoomPayload(ContextObject& ctx, CallbackPayload& payload,
