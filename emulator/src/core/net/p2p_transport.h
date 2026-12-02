@@ -220,6 +220,11 @@ public:
     Error SendSignaling(std::span<const u8> data, const Endpoint& to);
     bool RecvSignaling(size_t channel, std::vector<u8>* data, Endpoint* from);
 
+    // Packets of a service that does not speak our framing (a public STUN server): sent as
+    // they are, and what that address sends back is kept apart from peer traffic.
+    Error SendPlain(std::span<const u8> data, const Endpoint& to);
+    bool RecvPlain(std::vector<u8>* data);
+
     void SetOutgoingLossForTesting(double probability);
 
     // nullopt turns the relay off.
@@ -301,6 +306,8 @@ private:
     std::map<ConnectionKey, std::shared_ptr<Connection>> connections_;
     std::map<u16, int> stream_vports_in_use_;
     std::vector<std::deque<std::pair<std::vector<u8>, Endpoint>>> signaling_;
+    std::optional<Endpoint> plain_peer_;
+    std::deque<std::vector<u8>> plain_;
     u16 next_stream_port_ = 49152;    // 49152-65535
     u16 next_datagram_vport_ = 32768; // 32768-49999
     u64 iss_state_;

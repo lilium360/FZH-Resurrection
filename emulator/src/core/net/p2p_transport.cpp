@@ -99,6 +99,7 @@ constexpr auto RelaySettledWindow = std::chrono::seconds(1);
 constexpr auto RelayRttSlack = std::chrono::milliseconds(5); // closer than this: list order wins
 constexpr size_t RelayMaxUnconfirmed = 3;
 constexpr size_t RelayMaxPaths = 256;
+constexpr size_t MaxPlainQueue = 8;
 
 constexpr u32 Bit(size_t i) {
     return 1u << i;
@@ -264,6 +265,22 @@ bool Transport::RecvSignaling(size_t channel, std::vector<u8>* data, Endpoint* f
     *data = std::move(queue.front().first);
     *from = queue.front().second;
     queue.pop_front();
+    return true;
+}
+
+Error Transport::SendPlain(std::span<const u8> data, const Endpoint& to) {
+    std::scoped_lock lock{mutex_};
+    plain_peer_ = to;
+    return SendDirect(data, to);
+}
+
+bool Transport::RecvPlain(std::vector<u8>* data) {
+    std::scoped_lock lock{mutex_};
+    if (plain_.empty()) {
+        return false;
+    }
+    *data = std::move(plain_.front());
+    plain_.pop_front();
     return true;
 }
 
@@ -633,6 +650,12 @@ void Transport::ChooseRoute(const Endpoint& to, Clock::time_point now, bool* dir
 }
 
 void Transport::OnReceive(std::span<const u8> packet, const Endpoint& from, Clock::time_point now) {
+    if (plain_peer_ && from == *plain_peer_) {
+        if (plain_.size() < MaxPlainQueue) {
+            plain_.emplace_back(packet.begin(), packet.end());
+        }
+        return;
+    }
     if (relay_) {
         if (const auto relay = RelayIndex(from)) {
             HandleRelayPacket(*relay, packet, now);

@@ -25,6 +25,7 @@ struct ProbeInfo {
     u32 server_version = 0;
 };
 
+// host may carry the "ws://" scheme of a WebSocket server.
 ProbeInfo ProbeServer(const std::string& host, u16 port, u32 timeout_ms = SHAD_PROBE_TIMEOUT_MS);
 
 } // namespace ShadNet

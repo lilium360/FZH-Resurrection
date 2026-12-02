@@ -71,7 +71,9 @@ void NpHandler::ResetMatching2Caches() {
 
 std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
     const std::string server_str = EmulatorSettings.GetShadNetServer();
-    u16 port = 31313; // default port
+    // "ws://host[:port]" names a WebSocket server; the scheme stays in the returned host.
+    const size_t scheme_end = server_str.starts_with("ws://") ? 5 : 0;
+    u16 port = scheme_end != 0 ? 80 : 31313; // default port
     if (server_str.empty()) {
         LOG_ERROR(NpHandler,
                   "shadNet server address is empty,set the shadNet server field in settings. "
@@ -80,7 +82,7 @@ std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
     }
     std::string host = server_str;
     const auto colon = server_str.rfind(':');
-    if (colon != std::string::npos) {
+    if (colon != std::string::npos && colon >= scheme_end) {
         host = server_str.substr(0, colon);
         const std::string port_str = server_str.substr(colon + 1);
         try {

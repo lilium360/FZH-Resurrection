@@ -18,6 +18,9 @@ void Start();
 void Stop();
 void AddContextRef();
 void ReleaseContextRef();
+// Our UDP address as the internet sees it (network order), learnt from the signaling server's
+// echo or from a public STUN server.
+void SetExternalAddress(u32 addr, u16 port);
 
 s32 ActivateSig1(NpSignaling::OrbisNpSignalingContextId ctx_id, const OrbisNpId& peer_npid,
                  const OrbisNpOnlineId& peer_online_id,

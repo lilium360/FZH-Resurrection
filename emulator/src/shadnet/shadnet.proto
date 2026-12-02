@@ -825,3 +825,10 @@ message SyncTrophiesReply {
 message SetClientVersionRequest {
     string version = 1; 
 }
+
+// Command 1000, not in upstream shadNet. The client's public UDP endpoint as a public STUN
+// server sees it, for servers that have no UDP listener to learn it themselves.
+message SetSignalingAddrRequest {
+    string addr = 1; // dotted IPv4
+    uint32 port = 2;
+}

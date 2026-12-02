@@ -1317,6 +1317,10 @@ void ActivationThreadMain() {
 
 } // namespace
 
+void SetExternalAddress(u32 addr, u16 port) {
+    HandleStunEcho({.ext_ip = addr, .ext_port = port});
+}
+
 void Start() {
     auto& state = NpHandler::GetInstance().GetSignalingState();
     std::lock_guard lock(state.runtime_thread_mutex);

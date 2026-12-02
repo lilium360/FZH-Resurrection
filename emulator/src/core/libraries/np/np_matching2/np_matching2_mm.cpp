@@ -3,6 +3,7 @@
 
 #include <thread>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
+#include "common/thread.h"
 #include "core/libraries/net/net.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
@@ -58,6 +60,9 @@ struct MmClientState {
     std::mutex sig_mutex;
     std::condition_variable sig_cv;
     std::map<u64, std::pair<ShadNet::ErrorType, std::vector<u8>>> sig_replies;
+
+    // Set to end the public address thread of the current client, which runs detached.
+    std::shared_ptr<std::atomic<bool>> public_addr_stop;
 };
 
 MmClientState g_mm;
@@ -68,6 +73,41 @@ u32 IpStringToAddr(std::string_view ip) {
         return 0;
     }
     return a | (b << 8) | (c << 16) | (d << 24);
+}
+
+// A server reached over WebSocket has no UDP listener to see our address at: a public STUN
+// server is asked instead, from the P2P port, and the server is told the answer.
+void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
+                      std::shared_ptr<std::atomic<bool>> stop) {
+    Common::SetCurrentThreadName("Np:PublicAddr");
+    u32 reported_addr = 0;
+    u16 reported_port = 0;
+    while (!stop->load() && client->IsConnected()) {
+        u32 addr = 0;
+        u16 port = 0;
+        if (Net::P2PStunStep(&addr, &port)) {
+            SignalingHandler::SetExternalAddress(addr, port);
+            if (addr != reported_addr || port != reported_port) {
+                reported_addr = addr;
+                reported_port = port;
+                const u32 ip = Net::sceNetNtohl(addr);
+                const std::string dotted = fmt::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 0xff,
+                                                       (ip >> 8) & 0xff, ip & 0xff);
+                LOG_INFO(Lib_NpMatching2, "Public UDP address {}:{} (STUN), reported to the server",
+                         dotted, Net::sceNetNtohs(port));
+                client->SetSignalingAddr(dotted, Net::sceNetNtohs(port));
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    }
+}
+
+void StopPublicAddrThread() {
+    std::lock_guard lock(g_mm.mutex);
+    if (g_mm.public_addr_stop) {
+        g_mm.public_addr_stop->store(true);
+        g_mm.public_addr_stop.reset();
+    }
 }
 
 bool IsMatching2BackendDisabled() {
@@ -835,6 +875,8 @@ void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType er
 
 void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
                         std::string_view server_host, u16 tcp_port) {
+    StopPublicAddrThread();
+    const bool websocket = client && client->IsWebSocket();
     u32 server_addr = 0;
     u16 server_udp_port = 0;
     bool matching2_enabled = false;
@@ -856,6 +898,11 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
             }
         }
         g_mm.server_udp_port = matching2_enabled ? Libraries::Net::sceNetHtons(udp_port) : 0;
+        if (websocket) {
+            // Nothing listens on UDP there: no ping to it, and no relay next to it.
+            g_mm.server_addr = 0;
+            g_mm.server_udp_port = 0;
+        }
         server_addr = g_mm.server_addr;
         server_udp_port = g_mm.server_udp_port;
     }
@@ -891,9 +938,18 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
     }
     client->onRoomEvent = [](const ShadNet::NotifyRoomEvent& n) { HandleRoomEvent(n); };
     client->onRoomMessage = [](const ShadNet::NotifyRoomMessage& n) { HandleRoomMessage(n); };
+    if (matching2_enabled && websocket) {
+        auto stop = std::make_shared<std::atomic<bool>>(false);
+        {
+            std::lock_guard lock(g_mm.mutex);
+            g_mm.public_addr_stop = stop;
+        }
+        std::thread(PublicAddrThread, client, std::move(stop)).detach();
+    }
 }
 
 void ClearMmShadNetClient() {
+    StopPublicAddrThread();
     std::shared_ptr<ShadNet::ShadNetClient> old_client;
     {
         std::lock_guard lock(g_mm.mutex);

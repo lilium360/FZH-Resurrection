@@ -6,6 +6,7 @@
 #include "common/logging/log.h"
 #include "shadnet/client.h" // socket platform typedefs + protocol constants
 #include "shadnet/server_probe.h"
+#include "shadnet/ws_stream.h"
 
 #ifdef _WIN32
 #pragma comment(lib, "Ws2_32.lib")
@@ -41,8 +42,10 @@ static bool ProbeRecvN(ShadSocketHandle sock, u8* buf, u32 n) {
     return true;
 }
 
-ProbeInfo ProbeServer(const std::string& host, u16 port, u32 timeout_ms) {
+ProbeInfo ProbeServer(const std::string& address, u16 port, u32 timeout_ms) {
     ProbeInfo info{};
+    std::string host = address;
+    const bool websocket = StripWebSocketScheme(host);
 
     if (host.empty()) {
         LOG_WARNING(ShadNet, "probe skipped: empty shadNet host");
@@ -131,8 +134,17 @@ ProbeInfo ProbeServer(const std::string& host, u16 port, u32 timeout_ms) {
 
     info.result = ProbeResult::ProtocolError;
 
+    WebSocketStream ws{sock};
+    if (websocket && !ws.Handshake(host, port, SHAD_WS_PATH)) {
+        SHAD_CLOSE(sock);
+        return info;
+    }
+    const auto recv_n = [&](u8* buf, u32 n) {
+        return websocket ? ws.Recv(buf, n) : ProbeRecvN(sock, buf, n);
+    };
+
     u8 hdr[SHAD_HEADER_SIZE];
-    if (!ProbeRecvN(sock, hdr, SHAD_HEADER_SIZE)) {
+    if (!recv_n(hdr, SHAD_HEADER_SIZE)) {
         SHAD_CLOSE(sock);
         LOG_WARNING(ShadNet, "probe: {}:{} reachable but no ServerInfo header received", host,
                     port);
@@ -154,7 +166,7 @@ ProbeInfo ProbeServer(const std::string& host, u16 port, u32 timeout_ms) {
     }
     const u32 payload_sz = total_sz - SHAD_HEADER_SIZE;
     std::vector<u8> payload(payload_sz);
-    if (payload_sz > 0 && !ProbeRecvN(sock, payload.data(), payload_sz)) {
+    if (payload_sz > 0 && !recv_n(payload.data(), payload_sz)) {
         SHAD_CLOSE(sock);
         LOG_WARNING(ShadNet, "probe: {}:{} ServerInfo payload read failed", host, port);
         return info;

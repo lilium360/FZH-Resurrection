@@ -1463,6 +1463,8 @@ set(SHADNET src/shadnet/client.cpp
             src/shadnet/client.h
             src/shadnet/server_probe.cpp
             src/shadnet/server_probe.h
+            src/shadnet/ws_stream.cpp
+            src/shadnet/ws_stream.h
             "${SHADNET_PROTO_OUT}/shadnet.pb.cc"
 )
 

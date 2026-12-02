@@ -26,6 +26,12 @@ void ConfigureP2PRelay(u32 server_addr, u16 server_udp_port);
 // Our address as the signaling server sees it (STUN echo): what peers are told to send to.
 void SetP2PObservedAddress(u32 addr, u16 port);
 
+// Public STUN, for a signaling server that cannot see our UDP address itself. Call it often: it
+// sends a binding request from the P2P port when one is due and returns true when an answer has
+// come in, with the address the internet sees us at (network order). The server is
+// stun.cloudflare.com:3478 unless SHADPS4_STUN_SERVER=host[:port] names another.
+bool P2PStunStep(u32* mapped_addr, u16* mapped_port);
+
 // Used by NP signaling/matching.
 bool EnsureP2PTransport();
 bool P2PTransportIsReady();

@@ -13,6 +13,7 @@
 #include "common/scm_rev.h"
 #include "common/thread.h"
 #include "shadnet.pb.h"
+#include "shadnet/ws_stream.h"
 
 #ifdef _WIN32
 #pragma comment(lib, "Ws2_32.lib")
@@ -67,6 +68,7 @@ ShadNetClient::~ShadNetClient() {
 void ShadNetClient::Start(const std::string& host, u16 port, const std::string& npid,
                           const std::string& password, const std::string& token) {
     m_host = host;
+    m_websocket = StripWebSocketScheme(m_host);
     m_port = port;
     m_npid = npid;
     m_password = password;
@@ -272,7 +274,18 @@ void ShadNetClient::WriterThread() {
     Common::SetCurrentThreadName("ShadNet:Writer");
     while (!m_terminate) {
         std::unique_lock lock(m_mutex_send_queue);
-        m_cv_send_queue.wait(lock, [&] { return m_terminate.load() || !m_send_queue.empty(); });
+        const auto ready = [&] { return m_terminate.load() || !m_send_queue.empty(); };
+        if (!m_ws) {
+            m_cv_send_queue.wait(lock, ready);
+        } else if (!m_cv_send_queue.wait_for(
+                       lock, std::chrono::milliseconds(SHAD_WS_PING_INTERVAL_MS), ready)) {
+            lock.unlock();
+            if (m_connected && !m_ws->SendPing()) {
+                LOG_ERROR(ShadNet, "WriterThread ping failed");
+                return;
+            }
+            continue;
+        }
         if (m_terminate)
             break;
         std::vector<std::vector<u8>> batch;
@@ -378,7 +391,8 @@ bool ShadNetClient::DoConnect() {
     if (::getpeername(m_sock, reinterpret_cast<struct sockaddr*>(&peer), &plen) == 0)
         m_addr_server.store(peer.sin_addr.s_addr);
 
-    LOG_INFO(ShadNet, "TCP connected to {}:{}", m_host, m_port);
+    LOG_INFO(ShadNet, "TCP connected to {}:{}{}", m_host, m_port,
+             m_websocket ? " (WebSocket)" : "");
 
     // Apply receive timeout for the ServerInfo handshake.
     // Cleared after success so ReaderThread's RecvN blocks indefinitely as intended.
@@ -390,6 +404,16 @@ bool ShadNetClient::DoConnect() {
 #endif
     ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&so_rcv),
                  sizeof(so_rcv));
+
+    m_ws.reset();
+    if (m_websocket) {
+        m_ws = std::make_unique<WebSocketStream>(m_sock);
+        if (!m_ws->Handshake(m_host, m_port, SHAD_WS_PATH)) {
+            DoDisconnect();
+            m_state = ShadNetState::FailureServerInfo;
+            return false;
+        }
+    }
 
     // ServerInfo handshake
     u8 hdr[SHAD_HEADER_SIZE];
@@ -427,14 +451,16 @@ bool ShadNetClient::DoConnect() {
     }
     LOG_INFO(ShadNet, "ServerInfo OK (protocol v{})", SHAD_PROTOCOL_VERSION);
 
-    // Clear the receive timeout ReaderThread handles the socket from here.
+    // Clear the receive timeout ReaderThread handles the socket from here. A WebSocket server
+    // answers our pings, so there the timeout stays and tells us the server is gone.
+    const u32 idle_ms = m_ws ? SHAD_WS_RECV_TIMEOUT_MS : 0;
 #ifdef _WIN32
-    DWORD no_timeout = 0;
+    DWORD idle_timeout = static_cast<DWORD>(idle_ms);
 #else
-    struct timeval no_timeout{0, 0};
+    struct timeval idle_timeout{static_cast<long>(idle_ms / 1000), 0};
 #endif
-    ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&no_timeout),
-                 sizeof(no_timeout));
+    ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&idle_timeout),
+                 sizeof(idle_timeout));
 
     m_connected = true;
     return true;
@@ -453,6 +479,8 @@ void ShadNetClient::DoDisconnect() {
 }
 
 bool ShadNetClient::RecvN(u8* buf, u32 n) {
+    if (m_ws)
+        return !m_terminate && m_ws->Recv(buf, n);
     u32 received = 0;
     while (received < n) {
         if (m_terminate)
@@ -467,6 +495,8 @@ bool ShadNetClient::RecvN(u8* buf, u32 n) {
 }
 
 bool ShadNetClient::SendAll(const std::vector<u8>& data) {
+    if (m_ws)
+        return m_ws->SendBinary(data.data(), data.size());
     std::lock_guard lock(m_mutex_send_direct);
     int sent = 0;
     const int total = static_cast<int>(data.size());
@@ -549,6 +579,13 @@ u64 ShadNetClient::GetAuthorizationCode(const std::string& client_id, const std:
     req.set_client_id(client_id);
     req.set_scope(scope);
     return SubmitRequest(CommandType::GetAuthorizationCode, MakeProtoPayload(req));
+}
+
+u64 ShadNetClient::SetSignalingAddr(const std::string& addr, u16 port) {
+    shadnet::SetSignalingAddrRequest req;
+    req.set_addr(addr);
+    req.set_port(port);
+    return SubmitRequest(CommandType::SetSignalingAddr, MakeProtoPayload(req));
 }
 
 static std::vector<u8> MakeComIdPayload(const std::string& com_id, const std::string& proto_bytes) {
@@ -637,6 +674,10 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
             break;
         case CommandType::GetServerFeatures:
             HandleServerFeaturesReply(payload);
+            break;
+        case CommandType::SetSignalingAddr:
+            if (payload.empty() || static_cast<ErrorType>(payload[0]) != ErrorType::NoError)
+                LOG_WARNING(ShadNet, "The server refused our public UDP address");
             break;
         default:
             if (onAsyncReply) {
