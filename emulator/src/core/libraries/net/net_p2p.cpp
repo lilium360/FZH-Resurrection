@@ -62,6 +62,7 @@ struct P2PState {
     std::optional<P2P::RelayConfig> relay;
     u32 observed_addr = 0; // network order, from the server's STUN echo
     u16 observed_port = 0;
+    bool serve_relay = false;
 };
 
 constexpr u16 DefaultRelayPort = 31316;
@@ -98,6 +99,7 @@ void ApplyRelay(const P2PState& state, const SystemHooks& hooks) {
     if (state.transport) {
         state.transport->SetRelay(state.relay);
         state.transport->SetRelayIdentity(RelayIdentity(state, hooks));
+        state.transport->ServeRelay(state.serve_relay);
     }
 }
 
@@ -464,6 +466,68 @@ void ConfigureP2PRelay(u32 server_addr, u16 server_udp_port) {
     std::scoped_lock lock{state.mutex};
     state.relay = std::move(config);
     ApplyRelay(state, hooks);
+}
+
+void SetP2PPlayerRelays(const std::vector<std::pair<u32, u16>>& relays) {
+    if (const char* env = std::getenv("SHADPS4_P2P_RELAY"); env != nullptr && env[0] != '\0') {
+        return;
+    }
+    const auto hooks = GetSystemHooks();
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    std::vector<P2P::Endpoint> list;
+    for (const auto& [addr, port] : relays) {
+        // A relay at our own address would be ourselves, or a neighbour behind the same router.
+        if (addr != 0 && port != 0 && addr != state.observed_addr && list.size() < P2P::MaxRelays) {
+            list.push_back(MakeEndpoint(addr, port));
+        }
+    }
+    if (!state.relay) {
+        const char* only = std::getenv("SHADPS4_P2P_RELAY_ONLY");
+        const char* block = std::getenv("SHADPS4_P2P_BLOCK_DIRECT");
+        state.relay.emplace();
+        state.relay->relay_only = only != nullptr && only[0] == '1';
+        state.relay->block_direct = block != nullptr && block[0] == '1';
+        state.relay->relays = std::move(list);
+        LOG_INFO(Lib_Net, "P2P relay: {} served by other players", state.relay->relays.size());
+        ApplyRelay(state, hooks);
+        return;
+    }
+    if (state.relay->relays != list) {
+        LOG_INFO(Lib_Net, "P2P relay: {} served by other players", list.size());
+    }
+    state.relay->relays = std::move(list);
+    if (state.transport) {
+        state.transport->UpdateRelays(state.relay->relays);
+    }
+}
+
+std::vector<std::pair<u32, u16>> GetP2PReachableRelays() {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    std::vector<std::pair<u32, u16>> reachable;
+    if (state.transport) {
+        for (const P2P::Endpoint& relay : state.transport->ReachableRelays()) {
+            const auto* in = reinterpret_cast<const sockaddr_in*>(&relay.addr);
+            reachable.emplace_back(in->sin_addr.s_addr, in->sin_port);
+        }
+    }
+    return reachable;
+}
+
+bool ServeP2PRelay(bool on) {
+    const char* env = std::getenv("SHADPS4_P2P_SERVE_RELAY");
+    on = on && !(env != nullptr && env[0] == '0');
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (state.serve_relay != on) {
+        state.serve_relay = on;
+        LOG_INFO(Lib_Net, "P2P relay for other players: {}", on ? "served from the P2P port" : "off");
+    }
+    if (state.transport) {
+        state.transport->ServeRelay(on);
+    }
+    return on;
 }
 
 void SetP2PObservedAddress(u32 addr, u16 port) {

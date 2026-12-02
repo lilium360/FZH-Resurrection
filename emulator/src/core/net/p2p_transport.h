@@ -232,6 +232,14 @@ public:
     // Addresses peers know us by (what the signaling server hands out), primary first. The
     // relay forwards packets sent to any of them.
     void SetRelayIdentity(std::vector<Endpoint> addresses);
+    // Replaces the relay list while peers are routed: relays that stay keep their state. Does
+    // nothing while the relay is off.
+    void UpdateRelays(const std::vector<Endpoint>& relays);
+    // The relays that answer our registrations.
+    std::vector<Endpoint> ReachableRelays() const;
+    // Makes this socket a relay for other players: it answers their registrations and forwards
+    // packets between registered addresses.
+    void ServeRelay(bool on);
 
 private:
     friend class DatagramSocket;
@@ -239,6 +247,8 @@ private:
 
     Transport(int family, std::unique_ptr<Codec> codec, const TransportConfig& config);
 
+    // A slot whose address has no family is vacant: relay sets index relays_, so a relay that
+    // leaves the list frees its slot instead of shifting the others.
     struct RelayServer {
         Endpoint address;
         Clock::time_point next_register{};
@@ -270,6 +280,9 @@ private:
     bool IsRelayablePeer(const Endpoint& endpoint) const;
     bool RelayUsable(const RelayServer& relay, Clock::time_point now) const;
     u32 UsableRelays(Clock::time_point now) const;
+    u32 ListedRelays() const;
+    void ServeRelayPacket(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
+    void SweepRelayClients(Clock::time_point now);
     u32 FastestRelays(u32 candidates, size_t count) const;
     // Picks the route for a packet to a peer. Direct and relays can both be set while no relay
     // is confirmed.
@@ -318,6 +331,19 @@ private:
     std::vector<RelayServer> relays_;
     std::vector<Endpoint> relay_identity_;
     std::map<Endpoint, PeerPath> relay_paths_;
+
+    // Relay served to other players. A client registers the addresses peers know it by; the
+    // address its packets come from is where theirs are forwarded.
+    struct RelayClient {
+        Endpoint real;
+        Clock::time_point until;
+    };
+    bool serve_relay_ = false;
+    std::map<Endpoint, RelayClient> relay_clients_;                    // by registered address
+    std::map<Endpoint, std::vector<Endpoint>> relay_client_addresses_; // by real address
+    // (sender's real, destination's real) -> the destination's address the sender used.
+    std::map<std::pair<Endpoint, Endpoint>, Endpoint> relay_client_names_;
+    Clock::time_point relay_clients_swept_{};
 
     std::thread thread_;
     std::atomic<bool> stop_{false};
