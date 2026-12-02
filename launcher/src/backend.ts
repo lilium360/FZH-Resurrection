@@ -295,6 +295,11 @@ export interface RelayList {
   relays: Relay[];
 }
 
+/** The player's NAT type as PlayStation names it: 1 open, 2 moderate, 3 strict; 0 when it could not be checked. */
+export interface NatType {
+  type: 0 | 1 | 2 | 3;
+}
+
 export interface HostingState {
   running: boolean;
   services: { network: boolean; progression: boolean; relay: boolean };
@@ -465,6 +470,8 @@ export interface Backend {
   getServerStatus(): Promise<ServerStatus>;
   /** Null when the server in use publishes no relay list; fails when it cannot be asked. */
   getRelays(): Promise<RelayList | null>;
+  /** Asks two public STUN servers; takes a few seconds when they do not answer. */
+  getNatType(): Promise<NatType>;
   getHosting(): Promise<HostingState>;
   startHosting(): Promise<HostingState>;
   stopHosting(): Promise<HostingState>;

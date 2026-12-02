@@ -348,6 +348,20 @@
     "retry": "Try again"
   },
 
+  "nat": {
+    "title": "NAT type",
+    "checking": "Checking your connection…",
+    "unknown": "Could not check your connection: the test servers did not answer.",
+    "retry": "Try again",
+    "type1": "Type 1",
+    "type2": "Type 2",
+    "type3": "Type 3",
+    "note1": "This computer is connected directly to the internet. You can play with everyone.",
+    "note2": "You are behind a router that other players can reach. You can play with everyone.",
+    "note3": "Your router gives every connection a different port, so other players cannot reach you directly. You connect through another player acting as a relay, and a match may fail to start when none is available.",
+    "open": "To get Type 2: turn on UPnP in the router settings, or forward UDP port 3658 to this computer. If your provider shares one public address among several customers (CG-NAT), ask it for a public IP address."
+  },
+
   "key": { "friendsPanel": "Friends panel", "fpsCounter": "FPS counter" },
   "keyNote": "These shortcuts work on the game window on the monitor.",
 

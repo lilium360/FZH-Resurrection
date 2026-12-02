@@ -1036,6 +1036,12 @@ pub async fn get_relays(app: AppHandle) -> Res<Option<crate::backend_api::RelayL
     blocking(&app, |a| crate::backend_api::relays(&store::load_settings(&a.state::<AppState>().layout.settings_json()).server())).await
 }
 
+/// The player's NAT type, from two public STUN servers.
+#[tauri::command]
+pub async fn get_nat_type(app: AppHandle) -> Res<crate::nat::Nat> {
+    blocking(&app, |_| Ok(crate::nat::detect())).await
+}
+
 /// Commands whose controls the UI keeps disabled (docs/launcher-contract.md, "Status").
 macro_rules! not_yet {
     ($($name:ident => $key:literal, $what:literal),* $(,)?) => {

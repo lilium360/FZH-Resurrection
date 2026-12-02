@@ -9,6 +9,7 @@ import {
   discard,
   install,
   checkUpdate,
+  loadNat,
   loadRelays,
   downloadUpdate,
   go,
@@ -76,6 +77,10 @@ async function onClick(e: MouseEvent): Promise<void> {
   }
   if (q("[data-relays]")) {
     await loadRelays(0);
+    return;
+  }
+  if (q("[data-nat]")) {
+    await loadNat(true);
     return;
   }
   if ((b = q("[data-choose]"))) {

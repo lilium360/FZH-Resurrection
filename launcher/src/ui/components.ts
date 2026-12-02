@@ -3,7 +3,7 @@ import { CONTROLLER_BUTTONS, type DumpInfo, type Friend, type Msg, type PickKind
 import { escapeHtml, has, html, number, size, t, th, tr } from "../i18n";
 import { I } from "./icons";
 import { KEYS, M, fileName, type SettingKey } from "./meta";
-import { APP, CACHE, CHECK, F, PR, RELAYS, SAVED, UPD, app, installing, missing, needsInstall, pkgChosen, S, type AvatarChoice } from "./state";
+import { APP, CACHE, CHECK, F, NAT, PR, RELAYS, SAVED, UPD, app, installing, missing, needsInstall, pkgChosen, S, type AvatarChoice } from "./state";
 
 export const esc = escapeHtml;
 
@@ -402,9 +402,22 @@ export function relaysBody(): string {
 
 /** The relay section. Not shown while the switch differs from the saved choice, nor for a private server without a list. */
 export const relaysBox = (): string =>
-  S.usePrivateServer !== SAVED.usePrivateServer || (SAVED.usePrivateServer && !RELAYS.data?.relays.length)
+  S.usePrivateServer !== SAVED.usePrivateServer || RELAYS.data === null || (SAVED.usePrivateServer && !RELAYS.data?.relays.length)
     ? ""
     : `<div class="b-rows b-pad" style="margin-top:12px"><h6>${th("relays.title")}</h6><p class="b-note">${th("relays.intro")}</p><div data-relays-body>${relaysBody()}</div></div>`;
+
+/** The player's NAT type; for type 3, how to open it. */
+export function natBox(): string {
+  const type = NAT.data?.type;
+  const body =
+    type === undefined
+      ? `<p class="b-note">${th("nat.checking")}</p>`
+      : type === 0
+        ? `<p class="b-note">${th("nat.unknown")} <button class="b-link" data-nat>${th("nat.retry")}</button></p>`
+        : `<div class="b-cache"><i class="dot ${type === 3 ? "bad" : "ok"}"></i>${th(`nat.type${type}`)}</div><p class="b-note">${th(`nat.note${type}`)}</p>` +
+          (type === 3 ? `<p class="b-note">${th("nat.open")}</p>` : "");
+  return `<div class="b-rows b-pad" style="margin-top:12px"><h6>${th("nat.title")}</h6>${body}</div>`;
+}
 
 export interface FriendRow {
   id: string;

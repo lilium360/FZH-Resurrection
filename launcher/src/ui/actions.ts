@@ -1,10 +1,10 @@
 import { BackendError, errorMessage, type Invite, type Msg, type PickKind, type Registration, type Session } from "../backend";
 import { t, th, tr } from "../i18n";
 import { avatarPng } from "./avatar";
-import { gb, recognised, relaysBox } from "./components";
+import { gb, natBox, recognised, relaysBox } from "./components";
 import { fileName, type ScreenId } from "./meta";
 import { ask, cancelAction, closeModal, confirmIt, refresh, render, root, toast } from "./overlay";
-import { DP, F, PR, REC, RELAYS, S, SAVED, UPD, app, applyFiles, applySession, backend, dirty, dirtyP, installing, log, logMsg, needsInstall } from "./state";
+import { DP, F, NAT, PR, REC, RELAYS, S, SAVED, UPD, app, applyFiles, applySession, backend, dirty, dirtyP, installing, log, logMsg, needsInstall } from "./state";
 
 export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -78,9 +78,31 @@ export async function loadRelays(maxAge = RELAYS_FRESH): Promise<void> {
   showRelays();
 }
 
+/** Asks for the NAT type once; `again` asks anew. */
+export async function loadNat(again = false): Promise<void> {
+  if (NAT.busy || (NAT.data && !again)) return;
+  NAT.busy = true;
+  NAT.data = undefined;
+  const show = () => {
+    const el = root.querySelector("[data-nat-box]");
+    if (el) el.innerHTML = natBox();
+  };
+  show();
+  try {
+    NAT.data = await backend.getNatType();
+  } catch {
+    NAT.data = { type: 0 };
+  }
+  NAT.busy = false;
+  show();
+}
+
 function open(to: ScreenId): void {
   app.scr = to;
-  if (to === "advanced") void loadRelays();
+  if (to === "advanced") {
+    void loadRelays();
+    void loadNat();
+  }
 }
 
 export function go(to: ScreenId): void {

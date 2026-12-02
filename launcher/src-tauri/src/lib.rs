@@ -13,6 +13,7 @@ pub mod install;
 mod instance;
 pub mod layout;
 mod modpak;
+mod nat;
 mod pak;
 pub mod pfs;
 pub mod recovery;
@@ -189,6 +190,7 @@ pub fn run() {
             commands::remove_friend,
             commands::get_server_status,
             commands::get_relays,
+            commands::get_nat_type,
             commands::get_hosting,
             commands::start_hosting,
             commands::stop_hosting,
