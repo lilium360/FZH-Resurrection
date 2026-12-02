@@ -90,7 +90,7 @@ int PS4_SYSV_ABI sceNpMatching2CreateJoinRoom(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -117,7 +117,7 @@ int PS4_SYSV_ABI sceNpMatching2JoinRoom(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -146,7 +146,7 @@ int PS4_SYSV_ABI sceNpMatching2CreateJoinRoomA(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -399,7 +399,7 @@ int PS4_SYSV_ABI sceNpMatching2GetWorldInfoList(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -427,7 +427,7 @@ int PS4_SYSV_ABI sceNpMatching2LeaveRoom(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -456,7 +456,7 @@ int PS4_SYSV_ABI sceNpMatching2SearchRoom(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -485,7 +485,7 @@ int PS4_SYSV_ABI sceNpMatching2SetUserInfo(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -513,7 +513,7 @@ int PS4_SYSV_ABI sceNpMatching2SendRoomMessage(OrbisNpMatching2ContextId ctxId, 
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -542,7 +542,7 @@ int PS4_SYSV_ABI sceNpMatching2SetRoomDataExternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -571,7 +571,7 @@ int PS4_SYSV_ABI sceNpMatching2SetRoomDataInternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -764,7 +764,7 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomDataExternalList(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -792,7 +792,7 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomDataInternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
 
@@ -837,7 +837,7 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomMemberDataExternalList(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -866,7 +866,7 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomMemberDataInternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
 
@@ -915,7 +915,7 @@ int PS4_SYSV_ABI sceNpMatching2GetUserInfoListA(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -944,7 +944,7 @@ int PS4_SYSV_ABI sceNpMatching2GetUserInfoList(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -983,7 +983,7 @@ int PS4_SYSV_ABI sceNpMatching2JoinRoomA(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -1012,7 +1012,7 @@ int PS4_SYSV_ABI sceNpMatching2KickoutRoomMember(OrbisNpMatching2ContextId ctxId
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -1063,7 +1063,7 @@ int PS4_SYSV_ABI sceNpMatching2SetRoomMemberDataInternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    const RequestCallbackScope request_callback(requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     const DispatchHold dispatch_hold;
@@ -1101,7 +1101,8 @@ int PS4_SYSV_ABI sceNpMatching2SignalingGetPingInfo(OrbisNpMatching2ContextId ct
     }
 
     const auto* request = static_cast<const OrbisNpMatching2SignalingGetPingInfoRequest*>(reqParam);
-    StoreRequestCallback(ctx, static_cast<const OrbisNpMatching2RequestOptParam*>(optParam));
+    const RequestCallbackScope request_callback(
+        static_cast<const OrbisNpMatching2RequestOptParam*>(optParam));
     const OrbisNpMatching2RequestId request_id = AllocRequestId();
     *reqId = request_id;
 
