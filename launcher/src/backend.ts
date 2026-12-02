@@ -342,7 +342,7 @@ export interface LogLine {
 }
 
 /** The source repository, its licence, the bundled licence texts, the page where a problem report is filed, how to host a relay. */
-export type ExternalLink = "source" | "licence" | "licences" | "issues" | "relays";
+export type ExternalLink = "source" | "licence" | "licences" | "issues" | "relays" | "volunteers";
 
 export type BackendErrorCode =
   | "invalid_input"
