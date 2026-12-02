@@ -12,7 +12,5 @@ new_sqlite_classes = ["Hub"]
 
 [vars]
 GAME_LOGIN = "grant"
-RELAY_LIST = '''[
-  {"address": "se-sto07.tryaltare.ai:25179", "region": "Europe", "location": "Stockholm, Sweden", "operator": "lilium360"},
-  {"address": "sg-sgp08.altare.global:25380", "region": "Asia", "location": "Singapore", "operator": "lilium360"}
-]'''
+# No dedicated relays: the players serve the relay themselves (command 1001).
+RELAY_LIST = ""

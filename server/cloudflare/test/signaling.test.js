@@ -42,6 +42,68 @@ describe("SetSignalingAddr", () => {
     });
 });
 
+describe("GetRelays", () => {
+    const relays = async (client, serving, reachable = []) => {
+        const r = await call(client, Command.GetRelays, shadnet.GetRelaysRequest, { serving, reachable });
+        expect(r.error).toBe(ErrorType.NoError);
+        const p = r.payload;
+        const len = new DataView(p.buffer, p.byteOffset + 1, 4).getUint32(0, true);
+        return shadnet.GetRelaysReply.decode(p.subarray(5, 5 + len)).relays.map((x) => `${x.addr}:${x.port}`);
+    };
+
+    it("lists the other players that serve a relay, the ones somebody reached first", async () => {
+        const title = newTitle();
+        const [a, b, c, d] = [await player(title), await player(title), await player(title), await player(title)];
+        await report(a, "203.0.113.1", 1001);
+        await report(b, "203.0.113.2", 1002);
+        await report(c, "203.0.113.3", 1003);
+        await report(d, "203.0.113.3", 2003);
+
+        expect(await relays(a, true)).toEqual([]);
+        expect(await relays(b, true)).toEqual(["203.0.113.1:1001"]);
+        // Not serving: listed to nobody. Behind the caller's own address: not listed to it.
+        expect(await relays(c, false)).toHaveLength(2);
+        expect(await relays(d, true)).toHaveLength(2);
+        expect((await relays(a, true)).sort()).toEqual(["203.0.113.2:1002", "203.0.113.3:2003"]);
+        expect(await relays(c, false)).not.toContain("203.0.113.3:2003");
+
+        // c reached b: every list now starts with b. A report about an address nobody serves
+        // from, or about a relay behind the reporter's own address, changes nothing.
+        const reached = [
+            { addr: "203.0.113.2", port: 1002 },
+            { addr: "198.51.100.1", port: 9 },
+            { addr: "203.0.113.3", port: 2003 },
+        ];
+        expect((await relays(c, false, reached))[0]).toBe("203.0.113.2:1002");
+        for (let i = 0; i < 8; i++) {
+            expect((await relays(a, true))[0]).toBe("203.0.113.2:1002");
+        }
+        expect(await relays(b, true)).toHaveLength(2);
+
+        // A player that stops serving, or leaves, is no longer listed.
+        expect(await relays(b, false)).toHaveLength(2);
+        expect(await relays(c, false)).toEqual(["203.0.113.1:1001"]);
+        closeAll(a);
+        await expect.poll(() => relays(b, false)).toEqual(["203.0.113.3:2003"]);
+        const cut = protoPayload(shadnet.GetRelaysRequest, { reachable: reached }).subarray(0, 9);
+        expect((await b.request(Command.GetRelays, cut)).error).toBe(ErrorType.Malformed);
+        closeAll(b, c, d);
+    });
+
+    it("never lists more than eight", async () => {
+        const title = newTitle();
+        const players = [];
+        for (let i = 0; i < 10; i++) {
+            const p = await player(title);
+            await report(p, `203.0.114.${i + 1}`, 3000 + i);
+            await relays(p, true);
+            players.push(p);
+        }
+        expect(await relays(players[0], true)).toHaveLength(8);
+        closeAll(...players);
+    });
+});
+
 describe("RequestSignalingInfos", () => {
     it("falls back to the connecting IP with port 0, then follows the latest report", async () => {
         const title = newTitle();

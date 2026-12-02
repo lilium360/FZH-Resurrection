@@ -3,6 +3,7 @@ import { findByNpid } from "../matching/room.js";
 import { decodeProto, encodeProto, shadnet } from "../proto.js";
 import { ErrorType } from "../protocol.js";
 import { getSession, setSession, socketOfNpid } from "../session.js";
+import { unixSeconds } from "../clock.js";
 
 // shadNet learns each player's public UDP endpoint from a ping to its own UDP listener and keeps
 // it in udpExt[npid]. Workers have no UDP, so the client asks a public STUN server and reports
@@ -19,6 +20,45 @@ export function setSignalingAddr({ ws, session, reader }) {
     session.sigPort = req.port;
     setSession(ws, session);
     return reply(ErrorType.NoError);
+}
+
+// Players serve the P2P relay from the port they reported. A Worker cannot send UDP to check
+// that one answers, so the players do: each tells which of the listed relays answered it. A
+// relay somebody else reached lately is listed first, in the same order for everyone, so two
+// players that need one find it in both lists; the rest follow in random order to be tried.
+const MAX_RELAYS = 8;
+const RELAY_CONFIRMED_SECONDS = 120;
+
+export function getRelays({ hub, ws, session, reader }) {
+    const req = decodeProto(shadnet.GetRelaysRequest, reader);
+    if (!req) return reply(ErrorType.Malformed);
+    const now = unixSeconds();
+    const reached = new Set(req.reachable.slice(0, MAX_RELAYS).map((r) => `${r.addr}:${r.port}`));
+    const confirmed = [];
+    const untried = [];
+    for (const other of hub.ctx.getWebSockets()) {
+        if (other === ws) continue;
+        const s = getSession(other);
+        // A relay behind the caller's own address is of no use to it, and its word is no proof.
+        if (!s.authenticated || !s.relayServing || !s.sigAddr || s.sigAddr === session.sigAddr) continue;
+        if (reached.has(`${s.sigAddr}:${s.sigPort}`)) {
+            s.relayConfirmedAt = now;
+            setSession(other, s);
+        }
+        (now - s.relayConfirmedAt < RELAY_CONFIRMED_SECONDS ? confirmed : untried).push(s);
+    }
+    if (session.relayServing !== req.serving) {
+        session.relayServing = req.serving;
+        session.relayConfirmedAt = 0;
+        setSession(ws, session);
+    }
+    confirmed.sort((a, b) => (a.npid < b.npid ? -1 : 1));
+    for (let i = untried.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [untried[i], untried[j]] = [untried[j], untried[i]];
+    }
+    const relays = [...confirmed, ...untried].slice(0, MAX_RELAYS).map((s) => ({ addr: s.sigAddr, port: s.sigPort }));
+    return reply(ErrorType.NoError, encodeProto(shadnet.GetRelaysReply, { relays }));
 }
 
 // udpExt[npid]: the endpoint `npid` reported, if it is signed in and reported one.

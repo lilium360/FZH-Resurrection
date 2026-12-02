@@ -72,6 +72,8 @@ export const Command = Object.freeze({
     SyncTrophies: 302,
     // Not in shadNet: replaces its UDP STUN listener (see commands/signaling.js).
     SetSignalingAddr: 1000,
+    // Not in shadNet: the relays served by the players themselves (see commands/signaling.js).
+    GetRelays: 1001,
 });
 
 export const Notification = Object.freeze({
