@@ -2,7 +2,7 @@ import { evictDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plainPng } from "../src/http/backend/avatar.js";
 import { hubStub, uniqueName } from "./client.js";
-import { closeAll, resetLimits, sql } from "./helpers.js";
+import { closeAll, newAccount, resetLimits, signIn, sql } from "./helpers.js";
 import { authCode, http, inHub, tokenOf, uniqueIp } from "./http-helpers.js";
 import { player } from "./storage-helpers.js";
 
@@ -156,6 +156,19 @@ describe("game authentication", () => {
         const r = await play(c, ip);
         expect([r.status, r.json]).toEqual([200, { accountId: String(c.userId), onlineId: c.npid, address: ip, expiresIn: 12 * 3600 }]);
         expect(r.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    it("also grants play from the address of the account's signed-in session", async () => {
+        const session = uniqueIp();
+        const account = await newAccount();
+        const c = await signIn(account, {}, { "CF-Connecting-IP": session });
+        clients.push(c);
+        c.userId = (await sql("SELECT user_id FROM account WHERE username=?", account.npid))[0].user_id;
+        const ip = uniqueIp();
+        expect((await play(c, ip)).status).toBe(200);
+        expect((await gameLogin(c.userId, session)).status).toBe(200);
+        expect((await gameLogin(c.userId, ip)).status).toBe(200);
+        expect((await gameLogin(c.userId, uniqueIp())).status).toBe(403);
     });
 
     it("refuses bad codes", async () => {

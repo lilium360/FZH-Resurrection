@@ -1,5 +1,6 @@
 import { registerAccount } from "../../commands/account.js";
 import { ErrorType } from "../../protocol.js";
+import { getSession, socketsOfUser } from "../../session.js";
 import { normalizedName } from "./config.js";
 
 // backend.py's account API for the launcher (/account/v1/) and the relay status (/status/v1/).
@@ -108,7 +109,12 @@ function play(hub, ctx) {
     }
     const accountId = String(grant.userId);
     const seconds = hub.backendConfig.sessionSeconds;
-    hub.backend.grant(accountId, onlineId, ctx.ip, seconds);
+    // The launcher's session may come from another address than this request (IPv4 there, IPv6
+    // here), and the game's requests from either: both are the player's.
+    const sessions = socketsOfUser(hub.ctx, grant.userId).map((ws) => getSession(ws).peerAddr);
+    for (const ip of new Set([ctx.ip, ...sessions.filter(Boolean)])) {
+        hub.backend.grant(accountId, onlineId, ip, seconds);
+    }
     return { status: 200, payload: { accountId, onlineId, address: ctx.ip, expiresIn: seconds } };
 }
 
