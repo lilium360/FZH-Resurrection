@@ -215,3 +215,79 @@ describe("recovery", () => {
         expect(log).not.toContain(password);
     });
 });
+
+describe("import of a former server", () => {
+    const KEY = "k".repeat(40);
+    const send = (tables, key = KEY) => http("POST", "/admin/v1/import", { body: { tables }, headers: { Authorization: `Bearer ${key}` } });
+    const withKey = async (run) => {
+        await inHub((hub) => {
+            hub.env.IMPORT_KEY = KEY;
+        });
+        try {
+            return await run();
+        } finally {
+            await inHub((hub) => {
+                delete hub.env.IMPORT_KEY;
+            });
+        }
+    };
+
+    it("does not exist without the secret, and wants it", async () => {
+        expect((await send({})).status).toBe(404);
+        await withKey(async () => {
+            expect((await send({}, "x".repeat(40))).status).toBe(401);
+            expect((await http("PUT", "/admin/v1/import", { headers: { Authorization: `Bearer ${KEY}` } })).status).toBe(405);
+            const columns = (await http("GET", "/admin/v1/import", { headers: { Authorization: `Bearer ${KEY}` } })).json.tables;
+            expect(columns.backend_avatar).toEqual(["online_id_lower", "data", "updated_at"]);
+            expect(columns.account).toContain("user_id");
+            expect(columns.migration).toBeUndefined();
+            expect((await send({})).json).toEqual({ tables: {} });
+        });
+    });
+
+    it("adds rows with their ids, skips the ones already there and refuses what it does not know", async () => {
+        const client = await connect();
+        const existing = await createAccount(client);
+        const [stored] = await sql("SELECT * FROM account WHERE username=?", existing.npid);
+        const blob = (v) => (v instanceof ArrayBuffer ? { base64: btoa(String.fromCharCode(...new Uint8Array(v))) } : v);
+        const row = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, blob(v)]));
+        const npid = uniqueName();
+        const imported = { ...row, user_id: row.user_id + 1000, username: npid, email: `${npid}@example.com`, email_check: `${npid}@example.com`, token: `${npid}-token` };
+        await withKey(async () => {
+            const tables = {
+                account: [imported, row],
+                backend_account: [{ online_id_lower: npid.toLowerCase(), online_id: npid, created_at: "2026-11-01T00:00:00Z" }],
+                backend_avatar: [{ online_id_lower: npid.toLowerCase(), data: { base64: btoa("PNG!") }, updated_at: 5 }],
+                score: [{ communication_id: "NPWR00000", board_id: 77, user_id: row.user_id + 1000, character_id: 0, score: 5, timestamp: { int: "63930975181162711" } }],
+            };
+            const r = await send(tables);
+            expect([r.status, r.json]).toEqual([
+                200,
+                {
+                    tables: {
+                        account: { added: 1, skipped: 1 },
+                        backend_account: { added: 1, skipped: 0 },
+                        backend_avatar: { added: 1, skipped: 0 },
+                        score: { added: 1, skipped: 0 },
+                    },
+                },
+            ]);
+            expect((await send(tables)).json.tables.account).toEqual({ added: 0, skipped: 2 });
+            const avatar = [{ online_id_lower: npid.toLowerCase(), data: { base64: btoa("PNG!") }, updated_at: 6 }];
+            await http("POST", "/admin/v1/import", { body: { tables: { backend_avatar: avatar }, replace: true }, headers: { Authorization: `Bearer ${KEY}` } });
+            expect(await sql("SELECT updated_at FROM backend_avatar WHERE online_id_lower=?", npid.toLowerCase())).toEqual([{ updated_at: 6 }]);
+            const other = uniqueName();
+            const bad = await send({ account: [{ ...imported, user_id: row.user_id + 2000, username: other, nonsense: 1 }] });
+            expect([bad.status, bad.json.error]).toEqual([400, "import_failed"]);
+            expect((await send({ migration: [{ version: 99 }] })).status).toBe(400);
+            expect(await sql("SELECT user_id FROM account WHERE username=?", other)).toEqual([]);
+        });
+        expect((await sql("SELECT user_id FROM account WHERE username=?", npid))[0].user_id).toBe(row.user_id + 1000);
+        expect(new TextDecoder().decode(new Uint8Array((await sql("SELECT data FROM backend_avatar WHERE online_id_lower=?", npid.toLowerCase()))[0].data))).toBe("PNG!");
+        expect(await sql("SELECT CAST(timestamp AS TEXT) AS t FROM score WHERE board_id=77 AND user_id=?", row.user_id + 1000)).toEqual([{ t: "63930975181162711" }]);
+        // The imported account signs in with the password of the row it was copied from.
+        const login = await client.request(Command.Login, loginPayload({ npid, password: existing.password }));
+        expect(login.error).toBe(ErrorType.NoError);
+        client.close();
+    });
+});
