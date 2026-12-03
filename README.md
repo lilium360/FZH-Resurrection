@@ -9,8 +9,9 @@ on a community server or one you host yourself.**
 
 The emulator is a modified [shadPS4](https://github.com/shadps4-emu/shadPS4), built from the
 [Farpoint PC VR fork](https://github.com/evertec82/Farpoint), that renders to the headset through
-OpenXR. A Windows launcher handles game setup, accounts, friends and updates. The server
-(shadNet, a progression backend and a P2P relay) can be hosted by anyone.
+OpenXR. A Windows launcher handles game setup, accounts, friends and updates. The community server
+runs on Cloudflare's free plan; private servers (shadNet, a progression backend and a P2P relay)
+can be hosted by anyone.
 
 > **No game files are included.** Each player needs their own legally obtained dump of the game.
 > This project is not affiliated with or endorsed by First Contact Entertainment or Sony
@@ -19,7 +20,7 @@ OpenXR. A Windows launcher handles game setup, accounts, friends and updates. Th
 > trademarks and copyrights belong to their respective owners.
 
 <p align="center">
-  <a href="#help-wanted-servers-and-relays">Help wanted</a> ·
+  <a href="#how-you-can-help">How you can help</a> ·
   <a href="#status">Status</a> ·
   <a href="#what-you-need">What you need</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -30,17 +31,13 @@ OpenXR. A Windows launcher handles game setup, accounts, friends and updates. Th
   <a href="#credits-and-licence">Credits</a>
 </p>
 
-## Help wanted: servers and relays
+## How you can help
 
-The community server runs on a small free VPS in Stockholm, with one additional relay in Singapore. When two players cannot connect directly their traffic goes through a relay, and the relay's distance from them becomes their latency. Relays in other regions are what is missing, North America first, then South America and Oceania. Running one is lightweight: a single Python script (`server/relay/relay.py`, standard library only), one inbound UDP port (31316 by default), a few megabytes of memory and nothing stored on disk. The emulator registers with every listed relay and two players use the one with the shortest round trip.
+When two players cannot connect directly, their traffic goes through another player who can reach both of them. Every player's emulator serves as a relay from its P2P port while in a match, and the server keeps the list of available relays. If no reachable player is online, two players behind a strict NAT (Type 3) cannot connect to each other.
 
-To add a relay:
+The most useful thing you can do is play with an open NAT. The launcher's Advanced screen shows your NAT type in PlayStation wording: Type 1 (open) or Type 2 (moderate) means other players can reach you and your connection can carry traffic for those who cannot connect directly; Type 3 (strict) means you depend on someone else being reachable. Forwarding the game's P2P UDP port on your router is usually enough to become reachable.
 
-1. Start `relay.py` on your machine and open the UDP port inbound. See [docs/self-hosting.md](docs/self-hosting.md#hosting-only-a-relay) for details.
-2. Check it with `python tools/check-relays.py host:port`.
-3. Add an entry to `server/relay/relays.json` and open a pull request.
-
-The list is compiled into the launcher at release time, so a new relay reaches players with the next release. Up to 8 relays ship per release; the maintainers pick from the list, aiming for one or two per region. If you can offer a whole server rather than a relay, please reach out through [Issues](https://github.com/lilium360/FZH-Resurrection/issues) or [Discussions](https://github.com/lilium360/FZH-Resurrection/discussions).
+For anything else, reach out through [Issues](https://github.com/lilium360/FZH-Resurrection/issues) or [Discussions](https://github.com/lilium360/FZH-Resurrection/discussions).
 
 ## Status
 
@@ -82,17 +79,17 @@ training matches in a window on the monitor, taking 12 to 46 minutes.
 - **Matches.** Public matchmaking and private lobbies run on the server. Invitations to a private
   lobby are sent from the game to friends and answered inside the headset.
 - **Connections.** Matches run directly between players. When players cannot reach each other,
-  their traffic goes through a relay on the server.
+  their traffic goes through another player who can reach both of them.
 
 Accounts belong to the server they were created on. To play on a different server, turn on
 "Use a private server" in the launcher's Advanced screen and enter the address.
 
 ## Hosting a server
 
-A server runs three services: shadNet (the PlayStation Network replacement, handling accounts,
-friends and lobbies), a progression backend (player data, avatars, account registration) and a P2P
-relay. Anyone can run one, on Linux with Docker or as plain processes. A group of friends needs
-little more than one CPU core and 1 GB of memory.
+A private server runs three services: shadNet (the PlayStation Network replacement, handling
+accounts, friends and lobbies), a progression backend (player data, avatars, account registration)
+and a P2P relay. Anyone can run one, on Linux with Docker or as plain processes. A group of
+friends needs little more than one CPU core and 1 GB of memory.
 See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Building from source
@@ -122,7 +119,7 @@ described in [docs/releasing.md](docs/releasing.md).
 |---|---|
 | `emulator/` | Modified shadPS4: OpenXR rendering, the shadNet network stack, peer-to-peer play with relay fallback, the in-headset invitation banner |
 | `launcher/` | Windows launcher (Tauri 2, TypeScript and Rust): game installation and setup, settings, accounts, friends, mods, updates |
-| `server/` | shadNet build recipe, progression backend, relay, account tool, Docker and bare-metal set-ups |
+| `server/` | Community server (Cloudflare Worker and Durable Object), shadNet build recipe, progression backend, relay, account tool, Docker and bare-metal set-ups |
 | `patches/` | Emulator patches for the game executable (update 1.43) |
 | `tools/` | Test scripts, scripted inputs, mod file reference implementation |
 | `docs/` | [Building](docs/building.md), [self-hosting](docs/self-hosting.md), [testing](docs/testing.md), [releasing](docs/releasing.md), [launcher contract](docs/launcher-contract.md) |
