@@ -99,6 +99,10 @@ impl Reader {
         Reader { stream, writer, payload: Vec::new(), pos: 0 }
     }
 
+    pub fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
+        self.stream.set_read_timeout(timeout)
+    }
+
     fn read_frame(&mut self) -> io::Result<()> {
         let mut head = [0u8; 2];
         self.stream.read_exact(&mut head)?;

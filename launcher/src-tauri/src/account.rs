@@ -1156,6 +1156,9 @@ mod tests {
         let status = pc.test.account.server_status(&pc.env);
         assert!(status.online && status.network && status.progression, "{status:?}");
         pc.test.account.get_friends(&pc.env).unwrap();
+        // Longer than the connect timeout: an idle session must stay up.
+        std::thread::sleep(shadnet::CONNECT_TIMEOUT + std::time::Duration::from_secs(3));
+        assert!(pc.test.account.is_connected(&pc.env));
         let code = shadnet::authorization_code(&conn, &host, PLAY_CLIENT, PLAY_SCOPE).unwrap();
         match backend_api::play(&host, &code.code).unwrap() {
             Play::Granted(g) => {
