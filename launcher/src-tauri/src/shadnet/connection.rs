@@ -101,13 +101,20 @@ impl Connection {
         let control = clone(&stream)?;
         let writer = Arc::new(Mutex::new(clone(&stream)?));
         let timed_out = |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
-        let mut reader: Box<dyn Read + Send> = if web {
+        // The idle timeout is set on the handle the reader thread reads from: on Windows one set
+        // on a clone did not reach it, and the session ended after `timeout` without a packet.
+        let (first, mut reader): (_, Box<dyn Read + Send>) = if web {
             ws::handshake(&mut stream, host, port).map_err(|e| if timed_out(&e) { NetError::Timeout } else { NetError::Protocol(e.to_string()) })?;
-            Box::new(ws::Reader::new(stream, writer.clone()))
+            let mut reader = ws::Reader::new(stream, writer.clone());
+            let first = read_packet(&mut reader);
+            reader.set_read_timeout(Some(WEB_IDLE_TIMEOUT)).map_err(|e| NetError::Protocol(e.to_string()))?;
+            (first, Box::new(reader))
         } else {
-            Box::new(stream)
+            let first = read_packet(&mut stream);
+            stream.set_read_timeout(None).map_err(|e| NetError::Protocol(e.to_string()))?;
+            (first, Box::new(stream))
         };
-        let (header, payload) = read_packet(&mut reader).map_err(|e| match e.kind() {
+        let (header, payload) = first.map_err(|e| match e.kind() {
             _ if timed_out(&e) => NetError::Timeout,
             _ => NetError::Protocol(format!("no ServerInfo: {e}")),
         })?;
@@ -116,7 +123,6 @@ impl Connection {
             Some(v) => return Err(NetError::Protocol(format!("server protocol version {v}, expected 1"))),
             None => return Err(NetError::Protocol("the server did not start with ServerInfo".into())),
         }
-        control.set_read_timeout(web.then_some(WEB_IDLE_TIMEOUT)).map_err(|e| NetError::Protocol(e.to_string()))?;
         control.set_write_timeout(Some(timeout)).map_err(|e| NetError::Protocol(e.to_string()))?;
         let conn = Arc::new(Connection {
             writer: writer.clone(),
@@ -311,6 +317,30 @@ mod tests {
         conn.close();
         assert!(conn.is_closed());
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_quiet_session_outlives_the_connect_timeout() {
+        for web in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (done, wait) = mpsc::channel::<()>();
+            let server = std::thread::spawn(move || {
+                let (mut s, _) = listener.accept().unwrap();
+                if web {
+                    ws::tests::accept(&mut s);
+                    s.write_all(&ws::tests::server_frame(ws::BINARY, &server_info())).unwrap();
+                } else {
+                    s.write_all(&server_info()).unwrap();
+                }
+                let _ = wait.recv();
+            });
+            let conn = Connection::open("127.0.0.1", port, web, Duration::from_millis(300), |_| {}).unwrap();
+            std::thread::sleep(Duration::from_millis(900));
+            assert!(!conn.is_closed(), "web {web}");
+            drop(done);
+            server.join().unwrap();
+        }
     }
 
     fn proto_lost() -> u16 {
