@@ -15,7 +15,8 @@ INPUT, in the order the launcher stores them (modPakInputs):
                                     entry is name=value (PS4Engine.ini [SystemSettings]) or
                                     [Section]name=value (DefaultEngine.ini)
   --server=ADDRESS                  anywhere; the machine of the backend (default 127.0.0.1),
-                                    host or host:game:matching:webapi:backend:relay
+                                    host, host:game:matching:webapi:backend:relay or
+                                    ws://host[:port]
 
 Defaults follow the launcher's data folder (FZH_DATA_DIR, else
 %LOCALAPPDATA%\\com.fzh-resurrection.launcher): the pak of the update, else of the base game, in
@@ -29,6 +30,7 @@ VERSION = 4
 DEFAULT_ENGINE = "firewall/Config/DefaultEngine.ini"
 PS4_ENGINE = "firewall/Config/PS4/PS4Engine.ini"
 BACKEND_PORT = 1338
+WEB_SCHEME = "ws://"
 TITLE_ID = "CUSA11182"
 PAKS = os.path.join("firewall", "content", "paks")
 
@@ -129,6 +131,9 @@ def write_pak(files):
 # ---- ini changes ----
 
 def backend_url(server):
+    if server.startswith(WEB_SCHEME):
+        host, _, port = server[len(WEB_SCHEME):].split("/")[0].partition(":")
+        return "http://%s:%d/parse/" % (host, int(port or 80))
     parts = server.split(":")
     host, port = server, BACKEND_PORT
     if len(parts) == 6 and all(p.isdigit() and int(p) > 0 for p in parts[1:]):

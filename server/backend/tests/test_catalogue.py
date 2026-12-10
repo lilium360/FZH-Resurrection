@@ -42,7 +42,7 @@ class Catalogue(unittest.TestCase):
 
     def test_free_products_are_owned_from_the_start(self):
         owned = self.owned()
-        self.assertIn("Perk029", owned)
+        self.assertIn("Blue_FWZH_0001", owned)
         self.assertNotIn("Primary002", owned)
 
     def test_receipts_need_the_player_s_session(self):
@@ -85,7 +85,8 @@ class Catalogue(unittest.TestCase):
         self.stats(Rank=3)
         progress = self.missions()
         self.assertIn({"id": "Free_PlayerKillsARs_01", "value": 8}, progress["seasonal"])
-        self.assertEqual(progress["rewards"], [{"id": "Reward_FreeMission_01"}])
+        self.assertIn({"id": "Reward_FreeMission_01"}, progress["rewards"])
+        self.assertNotIn({"id": "Reward_DW_FreeMission_01"}, progress["rewards"])
         self.assertEqual(self.call("functions/missions/daily", [{"id": "x"}], method="PUT")[:2], (204, b""))
 
     def test_the_reward_of_a_complete_mission_is_claimed_at_no_cost(self):

@@ -99,7 +99,10 @@ function list(hub, ctx, auth, query, [userKey]) {
     );
     if (direction === "desc") rows = rows.reverse();
     const total = rows.length;
-    const first = Math.min(start * size, total);
+    // The game sends the index of the first entry it wants (start=64 after a page of 64). shadNet
+    // multiplies start by size instead and answers that second request with nothing, which the
+    // game repeats without end.
+    const first = Math.min(start, total);
     const last = Math.min(first + size, total);
     const now = unixSeconds();
     const entitlements = rows.slice(first, last).map((e) => toJson(e, now, withActiveFlag));

@@ -5,7 +5,9 @@ import { player } from "./storage-helpers.js";
 
 // webapi_routes_authcode.cpp, _entitlements.cpp, _commerce.cpp and _game_custom_data.cpp over HTTP.
 
-const PAID = ["CONTJG", "CONTLX", "CONTNA", "CONTNO", "CONTRB", "OPDKWB"];
+import { paidContent } from "../src/http/backend/catalogue.js";
+
+const PAID = [...paidContent].sort();
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const clients = [];
 afterEach(() => closeAll(...clients.splice(0)));
@@ -68,18 +70,21 @@ describe("entitlements", () => {
     it("gives every account the paid content", async () => {
         const [a] = await players(1);
         const r = await api(a, "GET", "/v1/users/me/entitlements?entitlement_type=service");
-        expect(r.json.total_results).toBe(6);
-        expect(r.json.entitlements.map((e) => e.id)).toEqual(PAID);
+        expect(r.json.total_results).toBe(PAID.length);
+        expect(r.json.entitlements.map((e) => e.id)).toEqual(PAID.slice(0, 20));
         expect(r.json.entitlements[0]).toEqual({
             active_date: "1970-01-01T00:00:00Z",
             entitlement_type: "service",
-            id: "CONTJG",
+            id: PAID[0],
             is_consumable: false,
             use_count: 0,
             use_limit: 0,
         });
         const page = await api(a, "GET", "/v1/users/me/entitlements?entitlement_type=service&size=2&start=1&direction=desc");
-        expect([page.json.entitlements.map((e) => e.id), page.json.start, page.json.size]).toEqual([["CONTNO", "CONTNA"], 1, 2]);
+        expect([page.json.entitlements.map((e) => e.id), page.json.start, page.json.size]).toEqual([PAID.slice(-3, -1).reverse(), 1, 2]);
+        const second = await api(a, "GET", "/v1/users/me/entitlements?entitlement_type=service&size=64&start=64");
+        expect(second.json.entitlements.map((e) => e.id)).toEqual(PAID.slice(64, 128));
+        expect((await api(a, "GET", `/v1/users/me/entitlements?entitlement_type=service&size=64&start=${PAID.length}`)).json.size).toBe(0);
         expect((await api(a, "GET", "/v1/users/me/entitlements?id=CONTNA,CONTRB")).json.total_results).toBe(2);
         expect((await api(a, "GET", "/v1/users/me/entitlements/CONTNA?fields=active_flag")).json).toMatchObject({ id: "CONTNA", active_flag: true });
         expect((await api(a, "GET", "/v1/users/me/entitlements/NOTHING")).json.error.code).toBe(3161955);

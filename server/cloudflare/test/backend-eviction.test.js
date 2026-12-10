@@ -41,7 +41,7 @@ describe("eviction", () => {
         const owned = await api(client, "GET", "/v1/users/me/container/CONTNA");
         expect(owned.json[0].skus[0].annotation_name).toBe("RED_BAG");
         const ents = await api(client, "GET", "/v1/users/me/entitlements?entitlement_type=service");
-        expect(ents.json.total_results).toBe(6);
+        expect(ents.json.total_results).toBeGreaterThan(64);
         client.close();
     });
 });

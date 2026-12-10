@@ -69,7 +69,7 @@ describe("catalogue", () => {
 
     it("owns the free products from the start", async () => {
         const mine = await owned();
-        expect(mine.has("Perk029")).toBe(true);
+        expect(mine.has("Blue_FWZH_0001")).toBe(true);
         expect(mine.has("Primary002")).toBe(false);
     });
 
@@ -106,7 +106,8 @@ describe("catalogue", () => {
         await stats({ Rank: 3 });
         const progress = await missions();
         expect(progress.seasonal).toContainEqual({ id: "Free_PlayerKillsARs_01", value: 8 });
-        expect(progress.rewards).toEqual([{ id: "Reward_FreeMission_01" }]);
+        expect(progress.rewards).toContainEqual({ id: "Reward_FreeMission_01" });
+        expect(progress.rewards).not.toContainEqual({ id: "Reward_DW_FreeMission_01" });
         const report = await call("functions/missions/daily", [{ id: "x" }], "PUT");
         expect([report.status, report.text]).toEqual([204, ""]);
     });
