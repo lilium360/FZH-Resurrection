@@ -28,6 +28,12 @@
 #include "core/vr/vr_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace Core::KnownTitle {
 
 namespace {
@@ -947,8 +953,10 @@ Pictures ReadPictures() {
 /// TRAINING match on Hangar): what each setting adds over the game's own grows with the
 /// pixels, d², MSAA's most. The game's own settings leave about 1430 MB of the console's
 /// memory free in a match; what a setting adds beyond that, less 512 MB kept free besides, is
-/// what the memory grows by. Density 1.6 with MSAA, which ran out two minutes into a match,
-/// gets 1280 MB; 2.0 with MSAA, which ran out after LOGIN, 2560 MB.
+/// what the memory grows by. A public match on update 1.83 takes about 1250 MB over the lobby
+/// and ran out with the 1430 MB measured in TRAINING (density 1.8 short at 4882 MB of 4864,
+/// 2.0 at 5142 MB of 5120, both without antialiasing set), so 1024 MB less counts as free.
+/// Density 1.8 gets 1280 MB; 2.0, 1536 MB; 2.0 with MSAA, 3584 MB.
 s32 ExtraMemoryMb(const Pictures& pictures) {
     const double pixels = std::clamp(pictures.density, 0.1, 4.0);
     const double d2 = pixels * pixels;
@@ -964,7 +972,7 @@ s32 ExtraMemoryMb(const Pictures& pictures) {
         added = 448.0 * (d2 - 1.0);
         break;
     }
-    constexpr double FreeInMatch = 1430.0;
+    constexpr double FreeInMatch = 406.0;
     constexpr double KeptFree = 512.0;
     const double needed = added - FreeInMatch + KeptFree;
     if (needed <= 0.0) {
@@ -972,6 +980,23 @@ s32 ExtraMemoryMb(const Pictures& pictures) {
     }
     return std::min(static_cast<s32>(std::ceil(needed / 256.0)) * 256, 4096);
 }
+
+/// The memory installed in the PC, in MB; 0 when it cannot be asked.
+u64 InstalledMemoryMb() {
+#ifdef _WIN32
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) ? status.ullTotalPhys / (1024 * 1024) : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGESIZE);
+    return pages > 0 && page_size > 0 ? static_cast<u64>(pages) * page_size / (1024 * 1024) : 0;
+#endif
+}
+
+/// A PC sold with 16 GB reports a little less.
+constexpr u64 RoomyPcMb = 15 * 1024;
+constexpr s32 RoomyExtraMb = 4096;
 
 } // namespace Firewall
 
@@ -1090,7 +1115,11 @@ u32 FramePace() {
 void Prepare() {
     if (Common::ElfInfo::Instance().GameSerial() == "CUSA11182") {
         const Firewall::Pictures pictures = Firewall::ReadPictures();
-        const s32 extra = Firewall::ExtraMemoryMb(pictures);
+        // What the settings need is an estimate that has already come out short in a public
+        // match, so a PC with the memory for it gives the game the most there is to give.
+        const u64 installed = Firewall::InstalledMemoryMb();
+        const s32 extra = installed >= Firewall::RoomyPcMb ? Firewall::RoomyExtraMb
+                                                           : Firewall::ExtraMemoryMb(pictures);
         if (extra == 0) {
             return;
         }
@@ -1100,9 +1129,10 @@ void Prepare() {
             EmulatorSettings.SetExtraDmemInMBytes(extra, true);
         }
         LOG_INFO(Core,
-                 "The title draws at a pixel density of {} with antialiasing {}: its memory grows "
-                 "by {} MB",
-                 pictures.density, pictures.antialiasing, EmulatorSettings.GetExtraDmemInMBytes());
+                 "The title draws at a pixel density of {} with antialiasing {} on a PC with {} MB: "
+                 "its memory grows by {} MB",
+                 pictures.density, pictures.antialiasing, installed,
+                 EmulatorSettings.GetExtraDmemInMBytes());
         return;
     }
     if (Common::ElfInfo::Instance().GameSerial() != "CUSA12392") {
