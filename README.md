@@ -2,6 +2,11 @@
   <img src="docs/images/fzh-banner.jpg" alt="FZH Resurrection">
 </p>
 
+<p align="center">
+  <a href="https://discord.gg/uuPp7hKHTm"><img src="https://img.shields.io/badge/Join%20the%20Discord-FZH%3A%20Resurrection-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Discord"></a>
+  <br>Setup help, find players, release news
+</p>
+
 # FZH Resurrection
 
 **Firewall Zero Hour (PS4, CUSA11182 v1.83) running on a PC VR headset, with online multiplayer
@@ -37,7 +42,7 @@ When two players cannot connect directly, their traffic goes through another pla
 
 The most useful thing you can do is play with an open NAT. The launcher's Advanced screen shows your NAT type in PlayStation wording: Type 1 (open) or Type 2 (moderate) means other players can reach you and your connection can carry traffic for those who cannot connect directly; Type 3 (strict) means you depend on someone else being reachable. Forwarding the game's P2P UDP port on your router is usually enough to become reachable.
 
-For anything else, reach out through [Issues](https://github.com/lilium360/FZH-Resurrection/issues) or [Discussions](https://github.com/lilium360/FZH-Resurrection/discussions).
+For setup help and finding players, join the [Discord server](https://discord.gg/uuPp7hKHTm). For bug reports and suggestions, use [Issues](https://github.com/lilium360/FZH-Resurrection/issues) or [Discussions](https://github.com/lilium360/FZH-Resurrection/discussions).
 
 ## Status
 
