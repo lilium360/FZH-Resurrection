@@ -204,8 +204,10 @@ cleared by a restart; grants and sessions are kept in `backend-auth.json`.
 
 ## Paid content
 
-Every account owns the paid content the game files can load: the DLC contractors and the
-Operation Dark Web pass, as PSN entitlements in shadNet's database. `server/shadnet/entitlements.sql`
+Every account owns the paid content the game files can load: the DLC contractors, the Operation
+passes, the pre-order items and the skin packs, as PSN entitlements in shadNet's database. The
+game asks for them 64 at a time and shadNet answers only the first request, so this server gives
+the 63 that unlock the most; the Cloudflare server gives all of them. `server/shadnet/entitlements.sql`
 grants them to the accounts there and, through a trigger, to every account created later; it runs
 at each start (Docker: the shadNet container; without Docker: `start.sh`). A server set up before
 it picks it up with `update.sh` (Docker) or `install.sh`, `stop.sh`, `start.sh` (without Docker).

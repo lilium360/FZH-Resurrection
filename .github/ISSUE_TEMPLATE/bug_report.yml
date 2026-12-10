@@ -92,7 +92,7 @@ body:
       options:
         - label: I searched the open issues and did not find this problem reported.
           required: true
-        - label: The game is my own dump of CUSA11182 with update 1.43.
+        - label: The game is my own dump of CUSA11182 with update 1.83.
           required: true
         - label: I understand that this issue and any attached file are public.
           required: true

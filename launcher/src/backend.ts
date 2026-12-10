@@ -112,7 +112,7 @@ export interface DumpInfo {
   path: string;
   titleId: string;
   region: string;
-  /** As in param.sfo, e.g. "01.00" or "01.43" */
+  /** As in param.sfo, e.g. "01.00" or "01.83" */
   version: string;
   source: DumpSource;
 }

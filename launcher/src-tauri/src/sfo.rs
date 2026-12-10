@@ -98,13 +98,13 @@ mod tests {
     #[test]
     fn round_trip() {
         let data = build(&[
-            ("APP_VER", SfoValue::Text("01.43".into())),
+            ("APP_VER", SfoValue::Text("01.83".into())),
             ("ATTRIBUTE", SfoValue::Int(75513858)),
             ("CATEGORY", SfoValue::Text("gp".into())),
             ("TITLE_ID", SfoValue::Text("CUSA11182".into())),
         ]);
         let m = parse(&data).unwrap();
-        assert_eq!(text(&m, "APP_VER"), "01.43");
+        assert_eq!(text(&m, "APP_VER"), "01.83");
         assert_eq!(text(&m, "CATEGORY"), "gp");
         assert_eq!(text(&m, "TITLE_ID"), "CUSA11182");
         assert_eq!(m["ATTRIBUTE"], SfoValue::Int(75513858));

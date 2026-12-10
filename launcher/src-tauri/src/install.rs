@@ -744,7 +744,7 @@ mod tests {
         std::fs::create_dir_all(&dump).unwrap();
         let big: Vec<u8> = (0..50_000u32).map(|i| (i % 199) as u8).collect();
         let base = synthetic_pkg(CID, &[(0x1000, &sfo("gd", "01.00"))], &[("eboot.bin", b"base"), ("big.pak", &big)]);
-        let update = synthetic_pkg(CID, &[(0x1000, &sfo("gp", "01.43"))], &[("eboot.bin", b"update"), ("x", b"y")]);
+        let update = synthetic_pkg(CID, &[(0x1000, &sfo("gp", "01.83"))], &[("eboot.bin", b"update"), ("x", b"y")]);
         std::fs::write(dump.join("game.pkg"), base).unwrap();
         std::fs::write(dump.join("patch.pkg"), update).unwrap();
         let lay = layout(&t.0.join("data"));
@@ -768,7 +768,7 @@ mod tests {
         choose_location(&lay, &mut later);
         assert!(adopt(&lay, &mut later), "the extracted game is reused");
         let (eb, eu) = effective(&lay, &later).unwrap();
-        assert_eq!((Path::new(&eb.path), eb.source, eu.version.as_str()), (expected.as_path(), Source::Folder, "01.43"));
+        assert_eq!((Path::new(&eb.path), eb.source, eu.version.as_str()), (expected.as_path(), Source::Folder, "01.83"));
         assert!(leftovers(&lay, &later).is_empty());
 
         let elsewhere = t.0.join("Other drive");

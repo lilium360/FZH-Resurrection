@@ -31,8 +31,8 @@
     },
     "step1": {
       "title": "Game files",
-      "body": "Point the launcher at your Firewall Zero Hour dump: European release CUSA11182, update 1.43. PKG files or an extracted folder both work.",
-      "needUpdate": "Base game found. Now choose the 1.43 update folder.",
+      "body": "Point the launcher at your Firewall Zero Hour dump: European release CUSA11182, update 1.83. PKG files or an extracted folder both work.",
+      "needUpdate": "Base game found. Now choose the 1.83 update folder.",
       "needBase": "Update found. Now choose the base game folder.",
       "preparation": "Preparation",
       "prepDone": "Game ready",
@@ -97,7 +97,7 @@
       "accountInUse": "Account in use elsewhere",
       "accountInUseNote": "{id} is signed in from another launcher, a running game or another PC. Close it there, then press PLAY.",
       "firewallNote": "On the first launch Windows may ask if the emulator can use networks. Choose Allow (at least private networks) so friends can connect to you.",
-      "dumpIntro": "Choose the folder with your Firewall Zero Hour dump: European release CUSA11182, update 1.43. PKG files or an extracted folder.",
+      "dumpIntro": "Choose the folder with your Firewall Zero Hour dump: European release CUSA11182, update 1.83. PKG files or an extracted folder.",
       "changeFolder": "Change folder…",
       "chooseFolder": "Choose…",
       "artLabel": "Game image"
@@ -185,7 +185,7 @@
       "updateFailed": "Update failed",
       "tryAgain": "Try again",
       "compatibility": "Compatibility",
-      "compatibilityNote": "Works with Firewall Zero Hour for PS4: European release CUSA11182, update 1.43. {app} is a community project, not affiliated with or endorsed by the game's developer or publisher. You need your own copy.",
+      "compatibilityNote": "Works with Firewall Zero Hour for PS4: European release CUSA11182, update 1.83. {app} is a community project, not affiliated with or endorsed by the game's developer or publisher. You need your own copy.",
       "help": "Help",
       "reportRow": "Report a problem",
       "reportNote": "Saves the logs into one file you can send for troubleshooting.",
@@ -365,7 +365,7 @@
   "key": { "friendsPanel": "Friends panel", "fpsCounter": "FPS counter" },
   "keyNote": "These shortcuts work on the game window on the monitor.",
 
-  "file": { "game": "Game folder", "base": "Base game", "update": "Update 1.43", "install": "Install location" },
+  "file": { "game": "Game folder", "base": "Base game", "update": "Update 1.83", "install": "Install location" },
 
   "licence": [
     ["shadPS4 (github.com/shadps4-emu/shadPS4)", "GPL-2.0-or-later"],
@@ -445,7 +445,7 @@
     "prepAutoWaitPkg": "Runs once the game is installed.",
     "prepAutoWait": "Runs once the base game and update are recognised. Your dump is not changed.",
     "tryAgain": "Try again",
-    "needUpdatePkg": "Base game found. Now pick the 1.43 update (PKG or extracted folder).",
+    "needUpdatePkg": "Base game found. Now pick the 1.83 update (PKG or extracted folder).",
     "needBasePkg": "Update found. Now pick the base game (PKG or extracted folder)."
   },
 
@@ -693,7 +693,7 @@
     "pkgRecognised": "Game found — install from PKG",
     "folderNotUsable": "Cannot use this folder",
     "wrongHalf": "Wrong folder for the {name}",
-    "baseFound": "Base game found — now pick the 1.43 update",
+    "baseFound": "Base game found — now pick the 1.83 update",
     "updateFound": "Update found — now pick the base game",
     "chooseAgain": "Pick your game folder again",
     "gameInstalled": "Game installed",
@@ -856,7 +856,7 @@
     "holdsUpdate": "{noun} contains the update, not the base game.",
     "holdsBase": "{noun} contains the base game, not the update.",
     "notBaseGame": "{noun} is not the base game.",
-    "wrongUpdateVersion": "Found update {version} — version 1.43 is needed.",
+    "wrongUpdateVersion": "Found update {version} — version 1.83 is needed.",
     "usaUpdate": "This update is for the USA release (CUSA09831) and does not match your base game.",
     "incompleteBase": "This dump is incomplete: missing files.",
     "incompleteUpdate": "This update is incomplete: missing files.",
@@ -879,7 +879,7 @@
   "folderPicker": {
     "game": "Choose your Firewall Zero Hour dump folder (CUSA11182)",
     "base": "Choose the base game folder (CUSA11182)",
-    "update": "Choose the update 1.43 folder",
+    "update": "Choose the update 1.83 folder",
     "install": "Choose install location"
   },
 

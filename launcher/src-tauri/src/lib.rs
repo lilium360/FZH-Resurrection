@@ -139,6 +139,12 @@ pub fn run() {
                 install: install::Installer::default(),
                 updates: update::Updates::default(),
             });
+            let state = app.state::<AppState>();
+            let launcher_json = state.layout.launcher_json();
+            let mut file = store::load_launcher(&launcher_json);
+            if files::retire_old_update(&mut file) {
+                let _ = store::save_launcher(&launcher_json, &file);
+            }
             let session = env(app.handle());
             session.account().carry_over(&session, settings::default_server(), &settings::former_servers());
             account::Account::start_monitor(session);

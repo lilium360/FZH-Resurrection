@@ -3,7 +3,7 @@
 //! `<data>\game\CUSA11182` and `CUSA11182-UPDATE` are NTFS junctions to the player's folders and
 //! `CUSA11182-mods` holds the generated mod pak.
 
-use crate::dump::{game_pak, DumpInfo};
+use crate::dump::{game_pak, DumpInfo, UPDATE_VERSION};
 use crate::error::{BackendError, Msg, Res};
 use crate::layout::{same_path, Layout};
 use crate::store::{write_atomic, LauncherFile};
@@ -49,6 +49,17 @@ pub fn unlink(link: &Path) -> Res<()> {
         std::fs::remove_dir(link).map_err(|e| BackendError::io_path(link.display(), e))?;
     }
     Ok(())
+}
+
+/// Forgets a stored update of a version this launcher does not accept (chosen with an earlier
+/// launcher), so that the Game screen asks for the right one. The base game stays.
+pub fn retire_old_update(file: &mut LauncherFile) -> bool {
+    if file.update.as_ref().is_none_or(|u| u.version == UPDATE_VERSION) {
+        return false;
+    }
+    file.update = None;
+    file.prepared = false;
+    true
 }
 
 pub fn separate_update(base: &DumpInfo, update: &DumpInfo) -> bool {
@@ -124,7 +135,7 @@ mod tests {
     fn building_the_mod_pak_removes_the_one_of_earlier_versions() {
         let root = std::env::temp_dir().join(format!("fzh-modpak-{}", std::process::id()));
         let layout = Layout { data: root.join("data"), emulator: PathBuf::new(), patches: PathBuf::new(), licences: PathBuf::new(), warmup_script: PathBuf::new() };
-        let dump = DumpInfo { path: root.join("dump").display().to_string(), title_id: "CUSA11182".into(), region: "EU".into(), version: "01.43".into(), source: Source::Folder };
+        let dump = DumpInfo { path: root.join("dump").display().to_string(), title_id: "CUSA11182".into(), region: "EU".into(), version: "01.83".into(), source: Source::Folder };
         let pak = game_pak(Path::new(&dump.path));
         std::fs::create_dir_all(pak.parent().unwrap()).unwrap();
         std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("reference.pak"), &pak).unwrap();
@@ -135,5 +146,17 @@ mod tests {
         assert!(!layout.legacy_mod_pak().exists());
         build_mod_pak(&layout, &dump, &dump, &[]).unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_update_of_another_version_is_forgotten_and_the_base_game_kept() {
+        let dump = |version: &str| DumpInfo { path: "dump".into(), title_id: "CUSA11182".into(), region: "Europe".into(), version: version.into(), source: Source::Folder };
+        let mut file = LauncherFile { base: Some(dump("01.00")), update: Some(dump("01.43")), prepared: true, ..Default::default() };
+        assert!(retire_old_update(&mut file));
+        assert_eq!((file.base.as_ref().map(|b| b.version.as_str()), file.update.is_none(), file.prepared), (Some("01.00"), true, false));
+        assert!(!retire_old_update(&mut file));
+        let mut current = LauncherFile { base: Some(dump("01.00")), update: Some(dump(UPDATE_VERSION)), prepared: true, ..Default::default() };
+        assert!(!retire_old_update(&mut current));
+        assert!(current.update.is_some() && current.prepared);
     }
 }

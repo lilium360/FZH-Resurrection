@@ -31,8 +31,8 @@
     },
     "step1": {
       "title": "File di gioco",
-      "body": "Indica al launcher dove si trova il tuo dump di Firewall Zero Hour: versione europea CUSA11182, aggiornamento 1.43. Vanno bene sia file PKG sia una cartella estratta.",
-      "needUpdate": "Gioco base trovato. Ora scegli la cartella dell'aggiornamento 1.43.",
+      "body": "Indica al launcher dove si trova il tuo dump di Firewall Zero Hour: versione europea CUSA11182, aggiornamento 1.83. Vanno bene sia file PKG sia una cartella estratta.",
+      "needUpdate": "Gioco base trovato. Ora scegli la cartella dell'aggiornamento 1.83.",
       "needBase": "Aggiornamento trovato. Ora scegli la cartella del gioco base.",
       "preparation": "Preparazione",
       "prepDone": "Gioco pronto",
@@ -97,7 +97,7 @@
       "accountInUse": "Account in uso altrove",
       "accountInUseNote": "{id} risulta connesso da un altro launcher, da un gioco aperto o da un altro PC. Chiudilo lì, poi premi GIOCA.",
       "firewallNote": "Al primo avvio Windows potrebbe chiedere se l'emulatore può usare la rete. Scegli Consenti (almeno sulle reti private) perché i tuoi amici possano connettersi.",
-      "dumpIntro": "Scegli la cartella con il tuo dump di Firewall Zero Hour: versione europea CUSA11182, aggiornamento 1.43. Vanno bene file PKG o una cartella estratta.",
+      "dumpIntro": "Scegli la cartella con il tuo dump di Firewall Zero Hour: versione europea CUSA11182, aggiornamento 1.83. Vanno bene file PKG o una cartella estratta.",
       "changeFolder": "Cambia cartella…",
       "chooseFolder": "Scegli…",
       "artLabel": "Immagine di gioco"
@@ -185,7 +185,7 @@
       "updateFailed": "Aggiornamento non riuscito",
       "tryAgain": "Riprova",
       "compatibility": "Compatibilità",
-      "compatibilityNote": "Funziona con Firewall Zero Hour per PS4: versione europea CUSA11182, aggiornamento 1.43. {app} è un progetto della comunità, non affiliato né approvato dallo sviluppatore o dall'editore del gioco. Serve la tua copia.",
+      "compatibilityNote": "Funziona con Firewall Zero Hour per PS4: versione europea CUSA11182, aggiornamento 1.83. {app} è un progetto della comunità, non affiliato né approvato dallo sviluppatore o dall'editore del gioco. Serve la tua copia.",
       "help": "Assistenza",
       "reportRow": "Segnala un problema",
       "reportNote": "Raccoglie i log in un unico file da inviare per la diagnosi.",
@@ -365,7 +365,7 @@
   "key": { "friendsPanel": "Pannello amici", "fpsCounter": "Contatore FPS" },
   "keyNote": "Queste scorciatoie funzionano sulla finestra di gioco, sul monitor.",
 
-  "file": { "game": "Cartella di gioco", "base": "Gioco base", "update": "Aggiornamento 1.43", "install": "Posizione di installazione" },
+  "file": { "game": "Cartella di gioco", "base": "Gioco base", "update": "Aggiornamento 1.83", "install": "Posizione di installazione" },
 
   "licence": [
     ["shadPS4 (github.com/shadps4-emu/shadPS4)", "GPL-2.0-or-later"],
@@ -445,7 +445,7 @@
     "prepAutoWaitPkg": "Parte quando il gioco è installato.",
     "prepAutoWait": "Parte quando il gioco base e l'aggiornamento vengono riconosciuti. Il tuo dump non viene modificato.",
     "tryAgain": "Riprova",
-    "needUpdatePkg": "Gioco base trovato. Ora scegli l'aggiornamento 1.43 (PKG o cartella estratta).",
+    "needUpdatePkg": "Gioco base trovato. Ora scegli l'aggiornamento 1.83 (PKG o cartella estratta).",
     "needBasePkg": "Aggiornamento trovato. Ora scegli il gioco base (PKG o cartella estratta)."
   },
 
@@ -693,7 +693,7 @@
     "pkgRecognised": "Gioco trovato — installazione da PKG",
     "folderNotUsable": "Questa cartella non è utilizzabile",
     "wrongHalf": "Cartella sbagliata per {name}",
-    "baseFound": "Gioco base trovato — ora scegli l'aggiornamento 1.43",
+    "baseFound": "Gioco base trovato — ora scegli l'aggiornamento 1.83",
     "updateFound": "Aggiornamento trovato — ora scegli il gioco base",
     "chooseAgain": "Scegli di nuovo la cartella di gioco",
     "gameInstalled": "Gioco installato",
@@ -856,7 +856,7 @@
     "holdsUpdate": "{noun} contiene l'aggiornamento, non il gioco base.",
     "holdsBase": "{noun} contiene il gioco base, non l'aggiornamento.",
     "notBaseGame": "{noun} non è il gioco base.",
-    "wrongUpdateVersion": "Trovato aggiornamento {version} — serve la versione 1.43.",
+    "wrongUpdateVersion": "Trovato aggiornamento {version} — serve la versione 1.83.",
     "usaUpdate": "Questo aggiornamento è per la versione USA (CUSA09831) e non corrisponde al tuo gioco base.",
     "incompleteBase": "Questo dump è incompleto: mancano dei file.",
     "incompleteUpdate": "Questo aggiornamento è incompleto: mancano dei file.",
@@ -879,7 +879,7 @@
   "folderPicker": {
     "game": "Scegli la cartella del dump di Firewall Zero Hour (CUSA11182)",
     "base": "Scegli la cartella del gioco base (CUSA11182)",
-    "update": "Scegli la cartella dell'aggiornamento 1.43",
+    "update": "Scegli la cartella dell'aggiornamento 1.83",
     "install": "Scegli la posizione di installazione"
   },
 

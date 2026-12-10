@@ -4,7 +4,7 @@
 
 # FZH Resurrection
 
-**Firewall Zero Hour (PS4, CUSA11182 v1.43) running on a PC VR headset, with online multiplayer
+**Firewall Zero Hour (PS4, CUSA11182 v1.83) running on a PC VR headset, with online multiplayer
 on a community server or one you host yourself.**
 
 The emulator is a modified [shadPS4](https://github.com/shadps4-emu/shadPS4), built from the
@@ -41,14 +41,14 @@ For anything else, reach out through [Issues](https://github.com/lilium360/FZH-R
 
 ## Status
 
-This is an early release. Only the European release (CUSA11182) with update 1.43 is supported.
+This is an early release. Only the European release (CUSA11182) with update 1.83 is supported.
 The launcher rejects the USA release (CUSA09831) and other update versions.
 
 ## What you need
 
 - Your own, legally obtained dump of Firewall Zero Hour: the base game (CUSA11182) and update
-  1.43, as PKG files or an extracted folder. When installing from PKG files the launcher extracts
-  the game, which takes about 40.1 GB of disk space.
+  1.83, as PKG files or an extracted folder. When installing from PKG files the launcher extracts
+  the game, which takes about 60.1 GB of disk space.
 - A PC VR headset with an OpenXR runtime. The game is played with the Aim controller (emulated on
   the right VR controller) or with a DualShock 4.
 - 64-bit Windows.
@@ -59,7 +59,7 @@ The launcher rejects the USA release (CUSA09831) and other update versions.
    [Releases](https://github.com/lilium360/FZH-Resurrection/releases) and run it. No
    administrator rights are needed.
 2. The setup assistant asks for your game folder. If you have PKG files, the launcher extracts
-   them (about 40.1 GB). Your dump is never modified: the launcher keeps its own files in its
+   them (about 60.1 GB). Your dump is never modified: the launcher keeps its own files in its
    data folder.
 3. Create your account: choose a user name (Online ID) and save the recovery code the launcher
    shows. The code is shown once and cannot be recovered.
@@ -120,7 +120,7 @@ described in [docs/releasing.md](docs/releasing.md).
 | `emulator/` | Modified shadPS4: OpenXR rendering, the shadNet network stack, peer-to-peer play with relay fallback, the in-headset invitation banner |
 | `launcher/` | Windows launcher (Tauri 2, TypeScript and Rust): game installation and setup, settings, accounts, friends, mods, updates |
 | `server/` | Community server (Cloudflare Worker and Durable Object), shadNet build recipe, progression backend, relay, account tool, Docker and bare-metal set-ups |
-| `patches/` | Emulator patches for the game executable (update 1.43) |
+| `patches/` | Emulator patches for the game executable (update 1.83) |
 | `tools/` | Test scripts, scripted inputs, mod file reference implementation |
 | `docs/` | [Building](docs/building.md), [self-hosting](docs/self-hosting.md), [testing](docs/testing.md), [releasing](docs/releasing.md), [launcher contract](docs/launcher-contract.md) |
 

@@ -1,4 +1,4 @@
-//! Validation of the two folders a player provides: the base game dump and the 1.43 update dump.
+//! Validation of the two folders a player provides: the base game dump and the 1.83 update dump.
 
 use crate::error::Msg;
 use crate::{pfs, sfo};
@@ -7,7 +7,7 @@ use std::path::Path;
 
 pub const TITLE_ID: &str = "CUSA11182";
 pub const USA_TITLE_ID: &str = "CUSA09831";
-pub const UPDATE_VERSION: &str = "01.43";
+pub const UPDATE_VERSION: &str = "01.83";
 pub const GAME_PAK: &str = "firewall/content/paks/firewall-ps4.pak";
 
 /// `GAME_PAK` inside `folder`, with the platform's separators.
@@ -156,7 +156,7 @@ fn rules(kind: Kind, pkg: bool, title: &str, category: &str, app_ver: &str, merg
             }
             if app_ver != UPDATE_VERSION {
                 let v = short_version(app_ver);
-                return Err(Msg::new("dump.wrongUpdateVersion", format!("Update {v} found: version 1.43 is needed.")).with("version", v));
+                return Err(Msg::new("dump.wrongUpdateVersion", format!("Update {v} found: version 1.83 is needed.")).with("version", v));
             }
         }
     }
@@ -460,7 +460,7 @@ mod tests {
         let r = check(Kind::Base, &d.0).unwrap_err();
         assert!(r.error.message.contains("USA release"));
         assert!(r.found.message.ends_with("· USA · v01.00"));
-        let d = dump("b3", TITLE_ID, "gp", "01.43", EU, &["eboot.bin", GAME_PAK]);
+        let d = dump("b3", TITLE_ID, "gp", "01.83", EU, &["eboot.bin", GAME_PAK]);
         assert_eq!(check(Kind::Base, &d.0).unwrap_err().error.message, "This folder holds the update, not the base game.");
         let d = dump("b4", TITLE_ID, "gd", "01.00", EU, &[GAME_PAK]);
         assert!(check(Kind::Base, &d.0).unwrap_err().error.message.contains("incomplete"));
@@ -470,9 +470,9 @@ mod tests {
 
     #[test]
     fn merged_folder_fills_both_slots() {
-        let d = dump("m1", TITLE_ID, "gp", "01.43", EU, &["eboot.bin", GAME_PAK, "sce_discmap.plt", "sce_discmap_patch.plt"]);
+        let d = dump("m1", TITLE_ID, "gp", "01.83", EU, &["eboot.bin", GAME_PAK, "sce_discmap.plt", "sce_discmap_patch.plt"]);
         assert_eq!(check(Kind::Base, &d.0).unwrap().version, "01.00");
-        assert_eq!(check(Kind::Update, &d.0).unwrap().version, "01.43");
+        assert_eq!(check(Kind::Update, &d.0).unwrap().version, "01.83");
     }
 
     fn write_dump(root: &Path, title: &str, category: &str, app_ver: &str, content: &str, files: &[&str]) {
@@ -511,19 +511,19 @@ mod tests {
     fn detect_merged_and_parent_folders() {
         let p = parent("d1");
         let dir = p.0.join("My dump");
-        write_dump(&dir, TITLE_ID, "gp", "01.43", EU, &["eboot.bin", GAME_PAK, "sce_discmap.plt", "sce_discmap_patch.plt"]);
+        write_dump(&dir, TITLE_ID, "gp", "01.83", EU, &["eboot.bin", GAME_PAK, "sce_discmap.plt", "sce_discmap_patch.plt"]);
         assert!(matches!(detect(&dir, None, None), Detection::Ready(b, u) if b.path == u.path));
 
         let p = parent("d2");
         let dir = p.0.join("My dump");
         write_dump(&dir.join("anything"), TITLE_ID, "gd", "01.00", EU, BASE_FILES);
-        write_dump(&dir.join("other name"), TITLE_ID, "gp", "01.43", EU, &["eboot.bin"]);
+        write_dump(&dir.join("other name"), TITLE_ID, "gp", "01.83", EU, &["eboot.bin"]);
         std::fs::create_dir_all(dir.join("not a dump")).unwrap();
         match detect(&dir, None, None) {
             Detection::Ready(b, u) => {
                 assert!(b.path.ends_with("anything"));
                 assert!(u.path.ends_with("other name"));
-                assert_eq!((b.version.as_str(), u.version.as_str()), ("01.00", "01.43"));
+                assert_eq!((b.version.as_str(), u.version.as_str()), ("01.00", "01.83"));
             }
             other => panic!("{other:?}"),
         }
@@ -536,7 +536,7 @@ mod tests {
         write_dump(&base_dir, TITLE_ID, "gd", "01.00", EU, BASE_FILES);
         let Detection::NeedUpdate { base, note: None } = detect(&base_dir, None, None) else { panic!() };
         let upd_dir = p.0.join("upd");
-        write_dump(&upd_dir, TITLE_ID, "gp", "01.43", EU, &["eboot.bin"]);
+        write_dump(&upd_dir, TITLE_ID, "gp", "01.83", EU, &["eboot.bin"]);
         assert!(matches!(detect(&upd_dir, Some(Kind::Update), Some(&base)), Detection::Ready(..)));
         assert_eq!(
             detect(&base_dir, Some(Kind::Update), Some(&base)),
@@ -574,7 +574,7 @@ mod tests {
         write_dump(&dir.join("a"), TITLE_ID, "gd", "01.00", EU, BASE_FILES);
         write_dump(&dir.join("b"), TITLE_ID, "gp", "01.40", EU, &["eboot.bin"]);
         let Detection::NeedUpdate { note, .. } = detect(&dir, None, None) else { panic!() };
-        assert_eq!(note.as_ref().map(|m| m.message.as_str()), Some("Update 1.40 found: version 1.43 is needed."));
+        assert_eq!(note.as_ref().map(|m| m.message.as_str()), Some("Update 1.40 found: version 1.83 is needed."));
 
         let p = parent("d7");
         let dir = p.0.join("My dump");
@@ -602,12 +602,12 @@ mod tests {
         let p = parent("p1");
         let dir = p.0.join("My dump");
         write_pkg(&dir.join("zzz.pkg"), TITLE_ID, "gd", "01.00", EU);
-        write_pkg(&dir.join("aaa.PKG"), TITLE_ID, "gp", "01.43", EU);
+        write_pkg(&dir.join("aaa.PKG"), TITLE_ID, "gp", "01.83", EU);
         match detect(&dir, None, None) {
             Detection::Ready(b, u) => {
                 assert!(b.path.ends_with("zzz.pkg") && u.path.ends_with("aaa.PKG"));
                 assert_eq!((b.source, u.source), (Source::Pkg, Source::Pkg));
-                assert_eq!((b.version.as_str(), u.version.as_str(), b.region.as_str()), ("01.00", "01.43", "Europe"));
+                assert_eq!((b.version.as_str(), u.version.as_str(), b.region.as_str()), ("01.00", "01.83", "Europe"));
             }
             other => panic!("{other:?}"),
         }
@@ -621,9 +621,9 @@ mod tests {
         write_pkg(&dir.join("old.pkg"), TITLE_ID, "gp", "01.40", EU);
         let Detection::NeedUpdate { base, note } = detect(&dir, None, None) else { panic!() };
         assert_eq!(base.source, Source::Pkg);
-        assert_eq!(note.as_ref().map(|m| m.message.as_str()), Some("Update 1.40 found: version 1.43 is needed."));
+        assert_eq!(note.as_ref().map(|m| m.message.as_str()), Some("Update 1.40 found: version 1.83 is needed."));
         let upd = p.0.join("upd");
-        write_dump(&upd, TITLE_ID, "gp", "01.43", EU, &["eboot.bin"]);
+        write_dump(&upd, TITLE_ID, "gp", "01.83", EU, &["eboot.bin"]);
         let Detection::Ready(b, u) = detect(&upd, Some(Kind::Update), Some(&base)) else { panic!() };
         assert_eq!((b.source, u.source), (Source::Pkg, Source::Folder));
 
@@ -662,11 +662,11 @@ mod tests {
 
     #[test]
     fn update_rules() {
-        let d = dump("u1", TITLE_ID, "gp", "01.43", EU, &["eboot.bin"]);
-        assert_eq!(check(Kind::Update, &d.0).unwrap().version, "01.43");
+        let d = dump("u1", TITLE_ID, "gp", "01.83", EU, &["eboot.bin"]);
+        assert_eq!(check(Kind::Update, &d.0).unwrap().version, "01.83");
         let d = dump("u2", TITLE_ID, "gp", "01.40", EU, &["eboot.bin"]);
-        assert_eq!(check(Kind::Update, &d.0).unwrap_err().error.message, "Update 1.40 found: version 1.43 is needed.");
-        let d = dump("u3", USA_TITLE_ID, "gp", "01.43", US, &["eboot.bin"]);
+        assert_eq!(check(Kind::Update, &d.0).unwrap_err().error.message, "Update 1.40 found: version 1.83 is needed.");
+        let d = dump("u3", USA_TITLE_ID, "gp", "01.83", US, &["eboot.bin"]);
         assert!(check(Kind::Update, &d.0).unwrap_err().error.message.contains("does not match your base game"));
         let d = dump("u4", TITLE_ID, "gd", "01.00", EU, &["eboot.bin"]);
         assert_eq!(check(Kind::Update, &d.0).unwrap_err().error.message, "This folder holds the base game, not the update.");

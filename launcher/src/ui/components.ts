@@ -164,7 +164,7 @@ const REGIONS: Record<string, string> = { Europe: "europe", USA: "usa", Japan: "
 /** A region name from the back end ("Europe") in the launcher language. */
 export const regionName = (r: string): string => t(`dump.region.${REGIONS[r] ?? "unknown"}`);
 
-/** What the chosen folder was recognised as, e.g. "CUSA11182 · Europe · base 1.00 + update 1.43 · PKG files". */
+/** What the chosen folder was recognised as, e.g. "CUSA11182 · Europe · base 1.00 + update 1.83 · PKG files". */
 export function recognised(): string {
   const d: DumpInfo | null = F.base ?? F.update;
   if (!d) return "";
@@ -182,7 +182,7 @@ const clock = (secs: number): string => {
   return m < 60 ? t("progress.timeMinutes", { count: m }) : t("progress.timeHours", { hours: Math.floor(m / 60), minutes: m % 60 });
 };
 
-/** "12.3 of 40.1 GB · 31% · about 4 min left". */
+/** "12.3 of 60.1 GB · 31% · about 4 min left". */
 export function progressText(): string {
   const p = F.prog;
   if (!p) return t("progress.starting");

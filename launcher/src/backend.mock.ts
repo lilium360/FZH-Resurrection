@@ -43,7 +43,7 @@ const err = (code: BackendError["code"], key: string, message: string, params: P
 const region = (key: string, message: string): Msg => msg(`dump.region.${key}`, message);
 const release = (name: string, reg: Msg, version: string): Msg =>
   msg("dump.foundRelease", `${name} · ${reg.message} · v${version}`, { name, region: reg, version });
-const oldUpdate = msg("dump.wrongUpdateVersion", "Update 1.40 found: version 1.43 is needed.", { version: "1.40" });
+const oldUpdate = msg("dump.wrongUpdateVersion", "Update 1.40 found: version 1.83 is needed.", { version: "1.40" });
 const busyInstalling = () => err("busy", "backend.busy_installing", "The game is being installed: wait until it ends or cancel it on the Game screen.");
 const notReady = () => err("game_not_ready", "backend.not_ready_choose", "Choose the game folder first.");
 
@@ -71,7 +71,7 @@ const PKGS = "D:\\Games\\FZH PKG";
 const PKG_BASE = "D:\\Games\\FZH PKG base";
 const PKG_UPDATE = "D:\\Games\\FZH PKG update";
 const GiB = 2 ** 30;
-const GAME_SIZE = 43050220347;
+const GAME_SIZE = 64544338193;
 const LOCATIONS: { path: string; free: number }[] = [
   { path: "D:\\Games", free: 96.5 * GiB },
   { path: "E:\\Games", free: 410 * GiB },
@@ -79,13 +79,13 @@ const LOCATIONS: { path: string; free: number }[] = [
 ];
 
 const DISK: MockFolder[] = [
-  { path: MERGED, label: "Merged folder · CUSA11182 · base + update 1.43", base: info(MERGED, "01.00"), update: info(MERGED, "01.43") },
-  { path: DUMP, label: "Folder with both dumps inside", base: info(`${DUMP}\\CUSA11182`, "01.00"), update: info(`${DUMP}\\CUSA11182-patch`, "01.43") },
+  { path: MERGED, label: "Merged folder · CUSA11182 · base + update 1.83", base: info(MERGED, "01.00"), update: info(MERGED, "01.83") },
+  { path: DUMP, label: "Folder with both dumps inside", base: info(`${DUMP}\\CUSA11182`, "01.00"), update: info(`${DUMP}\\CUSA11182-patch`, "01.83") },
   { path: BASE, label: "Base game only · CUSA11182 v01.00", base: info(BASE, "01.00") },
-  { path: UPDATE, label: "Update only · CUSA11182-patch v01.43", update: info(UPDATE, "01.43") },
-  { path: PKGS, label: "PKG files · base game + update 1.43", base: info(`${PKGS}\\game.pkg`, "01.00", "pkg"), update: info(`${PKGS}\\update.pkg`, "01.43", "pkg") },
+  { path: UPDATE, label: "Update only · CUSA11182-patch v01.83", update: info(UPDATE, "01.83") },
+  { path: PKGS, label: "PKG files · base game + update 1.83", base: info(`${PKGS}\\game.pkg`, "01.00", "pkg"), update: info(`${PKGS}\\update.pkg`, "01.83", "pkg") },
   { path: PKG_BASE, label: "PKG file · base game only", base: info(`${PKG_BASE}\\CUSA11182-base.pkg`, "01.00", "pkg") },
-  { path: PKG_UPDATE, label: "PKG file · update 1.43 only", update: info(`${PKG_UPDATE}\\CUSA11182-1.43.pkg`, "01.43", "pkg") },
+  { path: PKG_UPDATE, label: "PKG file · update 1.83 only", update: info(`${PKG_UPDATE}\\CUSA11182-1.83.pkg`, "01.83", "pkg") },
   {
     path: "D:\\Games\\FZH PKG old",
     label: "PKG file · update 1.40",
