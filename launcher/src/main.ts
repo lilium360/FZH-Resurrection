@@ -16,7 +16,7 @@ import { esc, updateProgress } from "./ui/components";
 import { bindEvents, initialScreen } from "./ui/events";
 import { initTips } from "./ui/tips";
 import { ask, cancelAction, refresh, render, renderLog, setWizardRenderer, toast } from "./ui/overlay";
-import { CACHE, CHECK, DP, F, PR, S, SAVED, UPD, app, applyFiles, applySession, log, logMsg, needsInstall, setBackend } from "./ui/state";
+import { CACHE, CHECK, DP, F, HW, PR, S, SAVED, UPD, app, applyFiles, applySession, log, logMsg, needsInstall, setBackend } from "./ui/state";
 import { wizard } from "./ui/wizard";
 
 /** In a plain browser the folder picker is a dialog listing the simulated disk's folders. */
@@ -104,7 +104,7 @@ async function boot(): Promise<void> {
   bindEvents();
   await subscribe(backend);
 
-  const [settings, devices, launcher, files, account, cache, pub, hosting, info, game] = await Promise.all([
+  const [settings, devices, launcher, files, account, cache, pub, hosting, info, game, hardware] = await Promise.all([
     backend.loadSettings(),
     backend.listAudioDevices(),
     backend.getLauncherState(),
@@ -115,6 +115,7 @@ async function boot(): Promise<void> {
     backend.getHosting(),
     backend.getAppInfo(),
     backend.getGameState(),
+    backend.getHardware().catch(() => HW),
   ]);
   Object.assign(S, settings);
   Object.assign(SAVED, settings);
@@ -126,6 +127,7 @@ async function boot(): Promise<void> {
   app.pub = pub;
   app.host = hosting.running;
   app.info = info;
+  Object.assign(HW, hardware);
   app.run = game.running;
   UPD.cur = info.launcherVersion;
   PR.id = account.lastOnlineId;

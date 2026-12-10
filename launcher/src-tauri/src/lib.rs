@@ -9,6 +9,7 @@ mod dump;
 pub mod error;
 mod files;
 mod game;
+mod hardware;
 pub mod install;
 mod instance;
 pub mod layout;
@@ -197,6 +198,7 @@ pub fn run() {
             commands::get_server_status,
             commands::get_relays,
             commands::get_nat_type,
+            commands::get_hardware,
             commands::get_hosting,
             commands::start_hosting,
             commands::stop_hosting,

@@ -1042,6 +1042,12 @@ pub async fn get_nat_type(app: AppHandle) -> Res<crate::nat::Nat> {
     blocking(&app, |_| Ok(crate::nat::detect())).await
 }
 
+/// Installed RAM and the graphics card, for the memory estimate of the Graphics screen.
+#[tauri::command]
+pub async fn get_hardware(app: AppHandle) -> Res<crate::hardware::Hardware> {
+    blocking(&app, |_| Ok(crate::hardware::detect())).await
+}
+
 /// Commands whose controls the UI keeps disabled (docs/launcher-contract.md, "Status").
 macro_rules! not_yet {
     ($($name:ident => $key:literal, $what:literal),* $(,)?) => {

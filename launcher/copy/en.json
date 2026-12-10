@@ -310,7 +310,8 @@
     "off": "Off", "default": "Default", "none": "None",
     "taa": "TAA", "msaa": "MSAA",
     "pixelDensityDefault": "1.0 (default)",
-    "notVerified": "not verified"
+    "notVerified": "not verified",
+    "experimental": "experimental"
   },
 
   "gameLang": {
@@ -360,6 +361,23 @@
     "note2": "You are behind a router that other players can reach. You can play with everyone.",
     "note3": "Your router gives every connection a different port, so other players cannot reach you directly. You connect through another player acting as a relay, and a match may fail to start when none is available.",
     "open": "To get Type 2: turn on UPnP in the router settings, or forward UDP port 3658 to this computer. If your provider shares one public address among several customers (CG-NAT), ask it for a public IP address."
+  },
+
+  "memory": {
+    "title": "Memory",
+    "ram": "System memory (RAM)",
+    "value": "{used} of {total} GB",
+    "ramNote": "Windows gives the game {given} GB. A match with these settings uses about {used} GB.",
+    "vram": "Video memory (VRAM)",
+    "vramNote": "An estimate. Grows with pixel density and antialiasing.",
+    "unknown": "unknown",
+    "verdict": {
+      "fits": { "title": "Fits this PC", "note": "Your hardware has room to spare with these settings." },
+      "close": { "title": "Close to the limit", "note": "Should run, but frame drops are more likely on large maps." },
+      "card": { "title": "Too much for this card", "note": "Expect heavy stutter or a crash. Lower pixel density or pick a lighter antialiasing." },
+      "ram": { "title": "Not enough RAM", "note": "The game may not start. Close other programs or lower pixel density." },
+      "game": { "title": "Game memory limit", "note": "The game would run out of its own memory. Lower pixel density or turn MSAA off." }
+    }
   },
 
   "key": { "friendsPanel": "Friends panel", "fpsCounter": "FPS counter" },

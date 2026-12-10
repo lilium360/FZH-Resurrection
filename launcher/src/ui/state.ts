@@ -7,6 +7,7 @@ import {
   type DumpInfo,
   type DumpKind,
   type FriendsState,
+  type Hardware,
   type GameFiles,
   type InstallInfo,
   type InstallPlan,
@@ -123,6 +124,8 @@ export const UPD = {
 };
 
 /** The relay list of `server` ("" for the community server). data: undefined until the first answer, null when the server has no list; failed: the last request got no answer; asked: when the last request started. */
+export const HW: Hardware = { ramMb: null, gpuName: null, vramMb: null };
+
 /** The NAT type, asked once per start. data: undefined until the first answer. */
 export const NAT = { data: undefined as NatType | undefined, busy: false };
 export const RELAYS = { server: "", data: undefined as RelayList | null | undefined, failed: false, asked: 0, busy: false };

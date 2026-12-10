@@ -609,6 +609,9 @@ export function createMockBackend(hooks: MockHooks): Backend {
       const n = Number(new URLSearchParams(location.search).get("nat") ?? 2);
       return { type: (n >= 0 && n <= 3 ? n : 2) as 0 | 1 | 2 | 3 };
     },
+    async getHardware() {
+      return { ramMb: 32768, gpuName: "NVIDIA GeForce RTX 4080 SUPER", vramMb: 16376 };
+    },
     /** The community server lists relays, one offline and one not checked yet; a private server has no list, and one whose address starts with `offline` cannot be asked. */
     async getRelays() {
       await wait(300);

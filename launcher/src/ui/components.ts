@@ -2,8 +2,9 @@ import banner from "../assets/banner.jpg";
 import { CONTROLLER_BUTTONS, type DumpInfo, type Friend, type Msg, type PickKind, type Relay } from "../backend";
 import { escapeHtml, has, html, number, size, t, th, tr } from "../i18n";
 import { I } from "./icons";
+import { estimate, tone, verdictTone } from "./memory";
 import { KEYS, M, fileName, type SettingKey } from "./meta";
-import { APP, CACHE, CHECK, F, NAT, PR, RELAYS, SAVED, UPD, app, installing, missing, needsInstall, pkgChosen, S, type AvatarChoice } from "./state";
+import { APP, CACHE, CHECK, F, HW, NAT, PR, RELAYS, SAVED, UPD, app, installing, missing, needsInstall, pkgChosen, S, type AvatarChoice } from "./state";
 
 export const esc = escapeHtml;
 
@@ -417,6 +418,35 @@ export function natBox(): string {
         : `<div class="b-cache"><i class="dot ${type === 3 ? "bad" : "ok"}"></i>${th(`nat.type${type}`)}</div><p class="b-note">${th(`nat.note${type}`)}</p>` +
           (type === 3 ? `<p class="b-note">${th("nat.open")}</p>` : "");
   return `<div class="b-rows b-pad" style="margin-top:12px"><h6>${th("nat.title")}</h6>${body}</div>`;
+}
+
+/** One memory: what is needed of what the PC has, a bar and a note; without the amount, "unknown" and no bar. */
+function memoryBar(label: string, needGb: number, totalMb: number | null, ratio: number | null, note: string): string {
+  if (ratio === null || !totalMb)
+    return `<div class="b-mem"><div class="hd">${label}<span class="v">${th("memory.unknown")}</span></div><span class="n">${note}</span></div>`;
+  const value = th("memory.value", { used: number(needGb, 1), total: number(Math.round(totalMb / 1024)) });
+  const c = tone(ratio);
+  return `<div class="b-mem"><div class="hd">${label}<span class="v ${c}">${value}</span></div><span class="bar" role="img" aria-label="${value}"><i class="${c}" style="width:${Math.min(100, ratio * 100).toFixed(1)}%"></i></span><span class="n">${note}</span></div>`;
+}
+
+/** RAM and video memory the chosen pixel density and antialiasing need on this PC, and whether they fit. */
+export function memoryBox(): string {
+  const m = estimate(S.pixelDensity, S.antialiasing, HW.ramMb, HW.vramMb);
+  const gbs = (mb: number) => number(mb / 1024, 1);
+  const c = verdictTone(m.verdict);
+  return `<div class="b-rows"><h6>${th("memory.title")}</h6>${memoryBar(
+    `<b>${th("memory.ram")}</b>`,
+    m.ramGb,
+    HW.ramMb,
+    m.ramRatio,
+    th("memory.ramNote", { given: gbs(m.givenMb), used: gbs(m.usedMb) }),
+  )}${memoryBar(
+    `<b>${th("memory.vram")}</b><span class="chip">${th("option.experimental")}</span>`,
+    m.vramGb,
+    HW.vramMb,
+    m.vramRatio,
+    th("memory.vramNote"),
+  )}<div class="b-verdict ${c}"><i class="dot ${c}"></i><div><b>${th(`memory.verdict.${m.verdict}.title`)}</b><span>${th(`memory.verdict.${m.verdict}.note`)}</span></div></div></div>`;
 }
 
 export interface FriendRow {

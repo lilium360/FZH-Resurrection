@@ -310,7 +310,8 @@
     "off": "Spento", "default": "Predefinita", "none": "Nessuno",
     "taa": "TAA", "msaa": "MSAA",
     "pixelDensityDefault": "1.0 (predefinita)",
-    "notVerified": "non verificato"
+    "notVerified": "non verificato",
+    "experimental": "sperimentale"
   },
 
   "gameLang": {
@@ -360,6 +361,23 @@
     "note2": "Sei dietro un router che gli altri giocatori riescono a raggiungere. Puoi giocare con tutti.",
     "note3": "Il tuo router assegna una porta diversa a ogni connessione, quindi gli altri giocatori non possono raggiungerti direttamente. Ti colleghi passando da un altro giocatore che fa da relay, e una partita può non partire quando non ce n'è nessuno disponibile.",
     "open": "Per avere il Tipo 2: attiva UPnP nelle impostazioni del router, oppure inoltra la porta UDP 3658 verso questo computer. Se il tuo operatore condivide un solo indirizzo pubblico tra più clienti (CG-NAT), chiedigli un indirizzo IP pubblico."
+  },
+
+  "memory": {
+    "title": "Memoria",
+    "ram": "Memoria di sistema (RAM)",
+    "value": "{used} di {total} GB",
+    "ramNote": "Windows assegna al gioco {given} GB. Una partita con queste impostazioni ne usa circa {used} GB.",
+    "vram": "Memoria video (VRAM)",
+    "vramNote": "Una stima. Cresce con la densità pixel e l'antialiasing.",
+    "unknown": "sconosciuta",
+    "verdict": {
+      "fits": { "title": "Adatto a questo PC", "note": "Il tuo hardware ha margine con queste impostazioni." },
+      "close": { "title": "Vicino al limite", "note": "Dovrebbe girare, ma i cali di fotogrammi sono più probabili nelle mappe grandi." },
+      "card": { "title": "Troppo per questa scheda", "note": "Scatti pesanti o un blocco sono probabili. Abbassa la densità pixel o scegli un antialiasing più leggero." },
+      "ram": { "title": "RAM insufficiente", "note": "Il gioco potrebbe non avviarsi. Chiudi altri programmi o abbassa la densità pixel." },
+      "game": { "title": "Limite memoria del gioco", "note": "Il gioco esaurirebbe la propria memoria. Abbassa la densità pixel o disattiva l'MSAA." }
+    }
   },
 
   "key": { "friendsPanel": "Pannello amici", "fpsCounter": "Contatore FPS" },

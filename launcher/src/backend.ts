@@ -300,6 +300,13 @@ export interface NatType {
   type: 0 | 1 | 2 | 3;
 }
 
+/** Installed RAM and the graphics card with the most dedicated video memory; null when unknown. */
+export interface Hardware {
+  ramMb: number | null;
+  gpuName: string | null;
+  vramMb: number | null;
+}
+
 export interface HostingState {
   running: boolean;
   services: { network: boolean; progression: boolean; relay: boolean };
@@ -472,6 +479,7 @@ export interface Backend {
   getRelays(): Promise<RelayList | null>;
   /** Asks two public STUN servers; takes a few seconds when they do not answer. */
   getNatType(): Promise<NatType>;
+  getHardware(): Promise<Hardware>;
   getHosting(): Promise<HostingState>;
   startHosting(): Promise<HostingState>;
   stopHosting(): Promise<HostingState>;
