@@ -118,6 +118,21 @@ export class Hub extends DurableObject {
         }
     }
 
+    // Counts only, for the Status entrypoint: names and ids never leave the object.
+    statusSummary() {
+        const users = new Set();
+        let sessions = 0;
+        for (const ws of this.ctx.getWebSockets()) {
+            const s = getSession(ws);
+            if (s.authenticated) {
+                users.add(s.userId);
+                sessions += 1;
+            }
+        }
+        this.matching.load();
+        return { playersOnline: users.size, sessions, rooms: this.matching.rooms.size, at: new Date().toISOString() };
+    }
+
     webSocketClose(ws) {
         this.endSession(ws);
     }
