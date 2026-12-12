@@ -102,6 +102,7 @@ export function login({ hub, ws, session, reader }) {
 
     if (session.authenticated) {
         // Signing in again on the same socket as somebody else: the old identity goes offline.
+        hub.logSessionEnd(session, "replaced");
         onSessionOffline(hub, session);
     }
     // The matching state belongs to the connection in shadNet: a new login only changes its key.

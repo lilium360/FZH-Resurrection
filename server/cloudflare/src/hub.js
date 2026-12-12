@@ -10,6 +10,7 @@ import { ErrorType, PacketType } from "./protocol.js";
 import { MatchingStore } from "./matching/store.js";
 import { ScoreStore } from "./scores.js";
 import { getSession, setSession, signOut, signedOutSession } from "./session.js";
+import { SessionLog } from "./sessionlog.js";
 import { TrophyStore } from "./trophies.js";
 import { TssStore } from "./tss.js";
 import { TusStore } from "./tus.js";
@@ -45,6 +46,7 @@ export class Hub extends DurableObject {
         this.backendConfig = backendConfig(env);
         this.backend = new BackendStore(ctx.storage);
         this.limiter = new Limiter(ctx.storage);
+        this.sessionLog = new SessionLog(ctx.storage);
         this.requestLog = new RequestLog(ctx.storage, this.backendConfig.requestLogEntries);
         this.relaySource = staticRelaySource(this.backendConfig.relayList);
         // TrophiesEnabled is on in the shadnet.cfg we run.
@@ -133,19 +135,33 @@ export class Hub extends DurableObject {
         return { playersOnline: users.size, sessions, rooms: this.matching.rooms.size, at: new Date().toISOString() };
     }
 
+    sessionStats(days) {
+        return this.sessionLog.stats(days);
+    }
+
+    // A failure to log never stops a session from ending.
+    logSessionEnd(session, reason) {
+        try {
+            this.sessionLog.record(session, reason);
+        } catch (e) {
+            console.error("session log failed:", e);
+        }
+    }
+
     webSocketClose(ws) {
-        this.endSession(ws);
+        this.endSession(ws, "close");
     }
 
     webSocketError(ws) {
-        this.endSession(ws);
+        this.endSession(ws, "error");
     }
 
     // ClientSession::CleanupOnDisconnect: the room first, then friends. Safe to call more than
     // once per socket.
-    endSession(ws) {
+    endSession(ws, reason) {
         const session = getSession(ws);
         if (session.authenticated) {
+            this.logSessionEnd(session, reason);
             purgeUserFromSessions(this, session.userId);
             this.presence.clear(session.userId);
             signOut(ws);
@@ -155,7 +171,7 @@ export class Hub extends DurableObject {
     }
 
     closeSocket(ws, code, reason) {
-        this.endSession(ws);
+        this.endSession(ws, "server");
         try {
             ws.close(code, reason);
         } catch {

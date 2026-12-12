@@ -2,6 +2,9 @@ name = "shadnet"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
+[observability]
+enabled = true
+
 [[durable_objects.bindings]]
 name = "HUB"
 class_name = "Hub"

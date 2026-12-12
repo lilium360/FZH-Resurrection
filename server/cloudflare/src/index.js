@@ -28,4 +28,10 @@ export class Status extends WorkerEntrypoint {
     async summary() {
         return hubOf(this.env).statusSummary();
     }
+
+    // Per UTC day, newest first: [{ day, sessions, gameSessions, players, totalMinutes,
+    // averageMinutes, longestMinutes }] for the last `days` days (1..90).
+    async sessionStats(days = 7) {
+        return hubOf(this.env).sessionStats(days);
+    }
 }

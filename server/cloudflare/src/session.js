@@ -1,3 +1,5 @@
+import { unixSeconds } from "./clock.js";
+
 // Per-socket state lives in the WebSocket attachment so it survives hibernation. Attachments are
 // limited to 2 KiB, so only small, bounded values are kept here: the matching key is stored as a
 // numeric id (see MatchingStore.keyId) because the title id it comes from is client-supplied.
@@ -27,7 +29,7 @@ const MAX_TITLE_FIELD = 128;
 const boundedTitle = (s) => (s.length <= MAX_TITLE_FIELD ? s : "");
 
 // `comId` is the communication id of the last score, TUS, TSS or trophy command (shadNet's
-// usageClientGame), "" until one arrives.
+// usageClientGame), "" until one arrives. `started` is the sign-in time for the session log.
 export function signedInSession(account, appearOffline, peerAddr, matching, { titleId = "", titleName = "" } = {}) {
     return {
         authenticated: true,
@@ -45,6 +47,7 @@ export function signedInSession(account, appearOffline, peerAddr, matching, { ti
         titleId: boundedTitle(titleId),
         titleName: boundedTitle(titleName),
         comId: "",
+        started: unixSeconds(),
     };
 }
 
