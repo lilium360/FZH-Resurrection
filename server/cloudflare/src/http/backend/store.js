@@ -174,6 +174,31 @@ export class BackendStore {
         this.sql.exec("INSERT INTO backend_purchase(object_id, product_id) VALUES(?, ?)", objectId, productId);
     }
 
+    purchaseCount(objectId) {
+        return this.sql.exec("SELECT COUNT(*) AS n FROM backend_purchase WHERE object_id=?", objectId).one().n;
+    }
+
+    // The account's row and avatar; whether the account was there.
+    deleteAccount(onlineId) {
+        const lower = onlineId.toLowerCase();
+        this.sql.exec("DELETE FROM backend_avatar WHERE online_id_lower=?", lower);
+        return this.sql.exec("DELETE FROM backend_account WHERE online_id_lower=?", lower).rowsWritten > 0;
+    }
+
+    // The player of a shadNet account (its uniqueNetId is the account's id), its purchases, play
+    // grants and game sessions.
+    deletePlayer(accountId) {
+        const row = this.sql.exec("SELECT object_id FROM backend_player WHERE unique_net_id=?", accountId).toArray()[0];
+        let purchases = 0;
+        if (row) {
+            purchases = this.sql.exec("DELETE FROM backend_purchase WHERE object_id=?", row.object_id).rowsWritten;
+            this.sql.exec("DELETE FROM backend_player WHERE unique_net_id=?", accountId);
+        }
+        this.sql.exec("DELETE FROM backend_grant WHERE account_id=?", accountId);
+        this.sql.exec("DELETE FROM backend_session WHERE account_id=?", accountId);
+        return { player: Boolean(row), purchases };
+    }
+
     addGameStat(entry) {
         const id = this.sql.exec("INSERT INTO backend_game_stat(data) VALUES(?) RETURNING id", JSON.stringify(entry)).one().id;
         this.sql.exec("DELETE FROM backend_game_stat WHERE id <= ?", id - MAX_GAME_STATS);

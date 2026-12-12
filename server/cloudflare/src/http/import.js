@@ -33,7 +33,7 @@ const MAX_ROWS = 5000;
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
-function sameText(a, b) {
+export function sameText(a, b) {
     const [x, y] = [new TextEncoder().encode(a), new TextEncoder().encode(b)];
     let diff = x.length ^ y.length;
     for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i % Math.max(y.length, 1)];

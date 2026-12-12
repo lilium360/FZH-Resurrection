@@ -6,7 +6,7 @@ import { nowIso } from "./store.js";
 // missions and match results.
 
 export const GAME_LOGIN_LIMIT = [20, 600];
-const PROTECTED_FIELDS = new Set(["objectId", "uniqueNetId", "nickname", "createdAt", "updatedAt", "userPrefs"]);
+export const PROTECTED_FIELDS = new Set(["objectId", "uniqueNetId", "nickname", "createdAt", "updatedAt", "userPrefs"]);
 const MAX_FIELDS = 256;
 const MAX_FIELD_NAME = 64;
 const MAX_VALUE = 4096;
