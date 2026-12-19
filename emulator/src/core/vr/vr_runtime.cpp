@@ -431,8 +431,31 @@ void Runtime::UpdateHead(const DeviceState& host_state) {
     PlaceHead();
 }
 
+namespace {
+
+// Every change of whether the controller's position is known, with what caused it and how old
+// the host's last pose was: a weapon that leaves the hand in a menu (#32) shows here if the
+// cause is on this side.
+void NotePadTracking(bool was, bool is, const char* cause,
+                     std::chrono::steady_clock::time_point host_pose_time) {
+    if (was == is) {
+        return;
+    }
+    static u32 changes{};
+    if (const u32 n = changes++; n >= 200 && n % 100 != 0) {
+        return;
+    }
+    const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - host_pose_time);
+    LOG_INFO(Core_Vr, "Controller position {} ({}), host pose {} ms old, change {}",
+             is ? "tracked" : "not tracked", cause, age.count(), changes);
+}
+
+} // namespace
+
 void Runtime::UpdatePad(const DeviceState& host_state) {
     std::scoped_lock lock{mutex};
+    NotePadTracking(pad_position_tracked, true, "host pose", pad_host_pose_time);
     const u64 sequence = pad.sequence + 1;
     pad = host_state;
     pad.pose.position = PositionToTracker(host_state.pose.position);
@@ -450,6 +473,7 @@ void Runtime::ReleasePad() {
     if (!pad_position_tracked) {
         return;
     }
+    NotePadTracking(true, false, "host lost the controller", pad_host_pose_time);
     pad_position_tracked = false;
     // From where it was, it glides to where it is assumed to be; it points the way its own
     // sensors say, or straight ahead if it has none.
@@ -469,6 +493,7 @@ void Runtime::UpdatePadOrientation(const Quat& orientation, const Vec3& angular_
     pad.angular_velocity = angular_velocity;
     ++pad.sequence;
     pad.tracked = true;
+    NotePadTracking(pad_position_tracked, false, "orientation only", pad_host_pose_time);
     pad_position_tracked = false;
 }
 
@@ -478,6 +503,7 @@ void Runtime::UpdatePadHeldOrientation(const Quat& host_orientation) {
     pad.angular_velocity = {};
     ++pad.sequence;
     pad.tracked = true;
+    NotePadTracking(pad_position_tracked, false, "held orientation", pad_host_pose_time);
     pad_position_tracked = false;
 }
 
@@ -569,6 +595,7 @@ void Runtime::UpdatePadGyro(const Vec3& angular_velocity) {
     pad.angular_velocity = Rotate(pad_attitude, angular_velocity);
     ++pad.sequence;
     pad.tracked = true;
+    NotePadTracking(pad_position_tracked, false, "gamepad sensors took over", pad_host_pose_time);
     pad_position_tracked = false;
 }
 

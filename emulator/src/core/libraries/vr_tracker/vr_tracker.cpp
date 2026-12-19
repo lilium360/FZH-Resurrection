@@ -394,6 +394,25 @@ s32 PS4_SYSV_ABI sceVrTrackerGetResult(const OrbisVrTrackerGetResultParam* param
     const Core::Vr::DeviceState state = is_hmd   ? runtime.GetHead()
                                         : is_gun ? runtime.GetTrackedPad()
                                                  : runtime.GetPad();
+    {
+        // What each tracked device is reported as, once a second and whenever it changes (#32).
+        const u32 kind = is_hmd ? 0 : is_gun ? 1 : 2;
+        static constexpr std::array<const char*, 3> Names{"headset", "Aim", "gamepad"};
+        static std::array<std::atomic<u64>, 3> noted{};
+        static std::array<std::atomic<int>, 3> last_tracked{-1, -1, -1};
+        const u64 time = Libraries::Kernel::sceKernelGetProcessTime();
+        const int tracked = state.tracked ? 1 : 0;
+        const bool changed = last_tracked[kind].exchange(tracked) != tracked;
+        if (const u64 before = noted[kind].load();
+            changed || time - before >= 1'000'000) {
+            noted[kind].store(time);
+            LOG_INFO(Lib_VrTracker,
+                     "{} (handle {}): {}, position ({:.3f}, {:.3f}, {:.3f}), sequence {}",
+                     Names[kind], handle, tracked ? "tracked" : "not tracked",
+                     state.pose.position.x, state.pose.position.y, state.pose.position.z,
+                     state.sequence);
+        }
+    }
     if (is_gun && !state.tracked) {
         result->status = OrbisVrTrackerStatus::ORBIS_VR_TRACKER_STATUS_NOT_TRACKING;
         return ORBIS_OK;

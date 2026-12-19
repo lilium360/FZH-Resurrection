@@ -1566,6 +1566,18 @@ struct OpenXrHost::Impl {
                                           velocity.angularVelocity.z};
             }
             state.tracked = true;
+            {
+                // A gap between two poses of the controller (#32).
+                static std::chrono::steady_clock::time_point last{};
+                const auto now = std::chrono::steady_clock::now();
+                if (const auto gap = now - last;
+                    last != std::chrono::steady_clock::time_point{} &&
+                    gap > std::chrono::milliseconds{150}) {
+                    LOG_INFO(Core_Vr, "Controller pose after a gap of {} ms",
+                             std::chrono::duration_cast<std::chrono::milliseconds>(gap).count());
+                }
+                last = now;
+            }
             Runtime::Instance().UpdatePad(state);
             controller_pose = location.pose;
             ++controller_samples;
