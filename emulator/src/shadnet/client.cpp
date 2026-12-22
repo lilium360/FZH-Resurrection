@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #include <fmt/format.h>
 
@@ -238,6 +239,11 @@ bool ShadNetClient::SendLogin(const std::string& resume_token) {
     // Appear-Offline preference. shadNet handles us as offline for everyone else while set.
     req.set_appear_offline(m_appear_offline);
     req.set_features(LoginFeatureRoomLifecycleEvents | LoginFeatureResume | LoginFeaturePeerAddress);
+    // The launcher that started us: the two are released together, and the server may ask for a
+    // minimum version of it.
+    if (const char* version = std::getenv("SHADPS4_CLIENT_VERSION")) {
+        req.set_client_version(version);
+    }
     req.set_resume_token(resume_token);
     req.set_last_notification(m_last_notification);
     return SendAll(BuildPacket(CommandType::Login, m_pkt_counter.fetch_add(1),

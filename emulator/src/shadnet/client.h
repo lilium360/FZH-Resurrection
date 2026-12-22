@@ -196,6 +196,7 @@ enum class ErrorType : uint8_t {
     CondFail = 32,
     Unsupported = 33,
     TooLarge = 34, // TSS file on the server exceeds the slot's documented maximum
+    ClientTooOld = 35, // not in upstream shadNet; a NotifyClientRejected came before it
 };
 
 enum class ShadNetState {
