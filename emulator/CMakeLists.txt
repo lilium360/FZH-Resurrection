@@ -798,6 +798,7 @@ set(NP_LIBS src/core/libraries/np/np_error.h
             src/core/libraries/np/np_signaling/np_signaling.h
             src/core/libraries/np/np_signaling/np_signaling_state.cpp
             src/core/libraries/np/np_signaling/np_signaling_state.h
+            src/core/libraries/np/np_signaling/handshake_timer.h
             src/core/libraries/np/np_signaling/np_signaling_helpers.cpp
             src/core/libraries/np/np_signaling/np_signaling_helpers.h
             src/core/libraries/np/np_signaling/np_signaling_transport.cpp

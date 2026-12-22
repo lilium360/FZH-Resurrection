@@ -17,6 +17,7 @@
 #include "common/types.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/np/np_common.h"
+#include "core/libraries/np/np_signaling/handshake_timer.h"
 #include "core/libraries/np/np_signaling/np_signaling.h"
 #include "core/libraries/np/np_types.h"
 
@@ -158,7 +159,7 @@ struct PeerTransport {
 
     s64 last_echo_ping_us = 0;
     s64 last_peer_rx_us = 0;
-    s64 last_handshake_send_us = 0;
+    HandshakeTimer handshake;
 };
 
 struct ConnectionInfo {

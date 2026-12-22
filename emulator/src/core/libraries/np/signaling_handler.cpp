@@ -31,14 +31,10 @@ namespace {
 constexpr s32 kMatching2ConnInactive = 0;
 constexpr s32 kMatching2ConnPending = 1;
 constexpr s32 kMatching2ConnActive = 2;
-constexpr auto kMatching2StepInterval = std::chrono::milliseconds(500);
-constexpr auto kMatching2Timeout = std::chrono::seconds(30);
 constexpr auto kMatching2EstablishDelay = std::chrono::milliseconds(1000);
 constexpr auto kStunPingInterval = std::chrono::seconds(5);
 constexpr s64 kResolveRetryUs = 500'000;
 constexpr s64 kResolveTimeoutUs = 30'000'000;
-constexpr s64 kHandshakeConnectTimeoutMs = 30'000;
-constexpr s64 kHandshakeRetransmitMs = 500;
 constexpr s64 kKeepaliveIntervalMs = 45'000;
 
 void HandleControlPacket(u32 from_addr, u16 from_port, const NpSignaling::SignalingControl& pkt);
@@ -322,6 +318,13 @@ s32 StatusFromState(NpSignaling::ConnState state) {
 
 void SetTransportStateLocked(NpSignaling::PeerTransport& transport,
                              NpSignaling::ConnState new_state) {
+    const auto pending = [](NpSignaling::ConnState state) {
+        return state != NpSignaling::ConnState::Inactive &&
+               state != NpSignaling::ConnState::Established;
+    };
+    if (!pending(transport.state) || !pending(new_state)) {
+        transport.handshake.Reset();
+    }
     transport.state = new_state;
     transport.status = StatusFromState(new_state);
 }
@@ -494,7 +497,7 @@ void SendHandshakeLocked(NpSignaling::PeerTransport& transport,
             transport.transport_id, pkt.kind, transport.addr, Net::sceNetNtohs(transport.port));
         return;
     }
-    transport.last_handshake_send_us = NpSignaling::NowUs();
+    transport.handshake.Sent(NpSignaling::NowUs());
     const int rc =
         NpSignaling::Transport::SignalingSendTo(&pkt, sizeof(pkt), transport.addr, transport.port);
     LOG_DEBUG(
@@ -1230,26 +1233,24 @@ void StepPendingConnections() {
 
     {
         NpSignaling::SignalingMutexGuard lock;
-        for (const auto& [transport_id, transport] :
+        for (auto& [transport_id, transport] :
              NpHandler::GetInstance().GetSignalingState().peer_transports) {
             if (transport.status == NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_ACTIVE ||
                 transport.state == NpSignaling::ConnState::Inactive) {
                 continue;
             }
-
-            if (transport.last_handshake_send_us != 0 &&
-                now - transport.last_handshake_send_us >
-                    std::chrono::duration_cast<std::chrono::microseconds>(kMatching2Timeout)
-                        .count()) {
-                timeout.push_back(transport_id);
-                continue;
-            }
-
-            if (transport.last_handshake_send_us == 0 ||
-                now - transport.last_handshake_send_us >=
-                    std::chrono::duration_cast<std::chrono::microseconds>(kMatching2StepInterval)
-                        .count()) {
+            switch (transport.handshake.Next(now)) {
+            case NpSignaling::HandshakeTimer::Step::Send:
                 resend.push_back(transport_id);
+                break;
+            case NpSignaling::HandshakeTimer::Step::GiveUp:
+                LOG_WARNING(Lib_NpSignaling, "No connection to '{}' after {} s, given up",
+                            OnlineIdString(transport.online_id),
+                            NpSignaling::HandshakeTimer::kGiveUpUs / 1'000'000);
+                timeout.push_back(transport_id);
+                break;
+            default:
+                break;
             }
         }
     }

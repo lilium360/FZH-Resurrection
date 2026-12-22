@@ -399,6 +399,7 @@ add_executable(shadps4_net_test
     network/test_p2p_transport.cpp
     network/test_unreal_connection.cpp
     network/test_join_tracker.cpp
+    network/test_handshake_timer.cpp
 )
 list(APPEND TEST_TARGETS shadps4_net_test)
 
