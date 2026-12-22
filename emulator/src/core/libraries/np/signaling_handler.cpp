@@ -35,6 +35,8 @@ constexpr auto kMatching2StepInterval = std::chrono::milliseconds(500);
 constexpr auto kMatching2Timeout = std::chrono::seconds(30);
 constexpr auto kMatching2EstablishDelay = std::chrono::milliseconds(1000);
 constexpr auto kStunPingInterval = std::chrono::seconds(5);
+constexpr s64 kResolveRetryUs = 500'000;
+constexpr s64 kResolveTimeoutUs = 30'000'000;
 constexpr s64 kHandshakeConnectTimeoutMs = 30'000;
 constexpr s64 kHandshakeRetransmitMs = 500;
 constexpr s64 kKeepaliveIntervalMs = 45'000;
@@ -1290,8 +1292,155 @@ void ThreadMain() {
     LOG_DEBUG(Lib_NpSignaling, "Signaling runtime thread stopped");
 }
 
+// `unresolved_only` leaves alone the peers that already have a connection.
+void StartMatching2Peers(NpMatching2::ContextObject& ctx, bool unresolved_only) {
+    if (!ctx.signaling_callback) {
+        return;
+    }
+
+    if (!NpSignaling::Transport::EnsureTransport()) {
+        return;
+    }
+
+    struct PeerTarget {
+        NpMatching2::OrbisNpMatching2RoomId room_id;
+        NpMatching2::OrbisNpMatching2RoomMemberId member_id;
+        NpMatching2::MemberCache member;
+    };
+
+    std::vector<PeerTarget> targets;
+    {
+        auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
+        cache->ForEachRoom([&](NpMatching2::OrbisNpMatching2RoomId room_id,
+                               NpMatching2::RoomCache& room) {
+            for (const auto& [member_id, member] : room.members) {
+                const auto peer = room.peers.find(member_id);
+                const bool unresolved =
+                    peer != room.peers.end() && peer->second.unresolved_since_us != 0;
+                if (ShouldConnectToPeer(room, room.my_member_id, member_id) &&
+                    (unresolved || !unresolved_only)) {
+                    targets.push_back({room_id, member_id, member});
+                }
+            }
+        });
+    }
+
+    std::vector<s32> pending_transports;
+    for (const auto& target : targets) {
+        const auto member_id = target.member_id;
+        const auto& member = target.member;
+
+        u32 peer_addr = 0;
+        u16 peer_port = 0;
+        if (!ResolvePeerEndpoint(member, &peer_addr, &peer_port)) {
+            auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
+            NpMatching2::RoomCache* const room = cache->FindRoom(target.room_id);
+            if (!room || !room->members.contains(member_id)) {
+                continue;
+            }
+            auto& peer = room->peers[member_id];
+            peer.member_id = member_id;
+            if (peer.conn_id == 0 && peer.unresolved_since_us == 0 && !peer.sent_dead) {
+                peer.unresolved_since_us = NpSignaling::NowUs();
+                LOG_INFO(Lib_NpMatching2, "No address yet for member {} of room {}, asking again",
+                         member_id, target.room_id);
+            }
+            continue;
+        }
+
+        s32 transport_id = 0;
+        s32 status = NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_PENDING;
+        {
+            NpSignaling::SignalingMutexGuard lock;
+            transport_id = EnsureTransportLocked(ctx.online_id, member.np_id.handle, member.np_id,
+                                                 peer_addr, peer_port);
+            if (transport_id < 0) {
+                continue;
+            }
+            auto& transport =
+                NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
+            if (transport.state == NpSignaling::ConnState::WaitOffer) {
+                SetTransportStateLocked(transport, NpSignaling::ConnState::SendingOffer);
+            }
+            status = transport.status;
+            if (transport.state != NpSignaling::ConnState::Established) {
+                pending_transports.push_back(transport_id);
+            }
+        }
+
+        auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
+        NpMatching2::RoomCache* const room = cache->FindRoom(target.room_id);
+        if (!room) {
+            continue;
+        }
+        auto& peer = room->peers[member_id];
+        peer.conn_id = transport_id;
+        peer.member_id = member_id;
+        peer.addr = peer_addr;
+        peer.port = peer_port;
+        peer.unresolved_since_us = 0;
+        peer.status = status == NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_ACTIVE
+                          ? kMatching2ConnActive
+                          : kMatching2ConnPending;
+    }
+
+    SyncMatching2Peers();
+    for (const s32 transport_id : pending_transports) {
+        StartTransportHandshakeInitiator(transport_id);
+    }
+}
+
+// Peers the server had no address for when their room was entered: it learns a player's address a
+// moment after the sign-in, and nothing else would ask again. Runs on a thread that may wait for
+// the server's answer.
+void RetryUnresolvedMatching2Peers() {
+    for (u32 id = 1; id <= NpMatching2::ContextManager::kMaxContexts; ++id) {
+        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
+            static_cast<NpMatching2::OrbisNpMatching2ContextId>(id));
+        if (!ctx) {
+            continue;
+        }
+        bool retry = false;
+        std::vector<std::pair<NpMatching2::OrbisNpMatching2RoomId,
+                              NpMatching2::OrbisNpMatching2RoomMemberId>>
+            given_up;
+        {
+            const s64 now = NpSignaling::NowUs();
+            auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id);
+            cache->ForEachRoom([&](NpMatching2::OrbisNpMatching2RoomId room_id,
+                                   NpMatching2::RoomCache& room) {
+                for (auto& [member_id, peer] : room.peers) {
+                    if (peer.unresolved_since_us == 0 || !room.members.contains(member_id)) {
+                        continue;
+                    }
+                    if (now - peer.unresolved_since_us < kResolveTimeoutUs) {
+                        retry = true;
+                        continue;
+                    }
+                    peer.unresolved_since_us = 0;
+                    if (!peer.sent_dead) {
+                        peer.sent_dead = true;
+                        given_up.emplace_back(room_id, member_id);
+                    }
+                }
+            });
+        }
+        for (const auto& [room_id, member_id] : given_up) {
+            LOG_WARNING(Lib_NpMatching2, "The server never had an address for member {} of room {}",
+                        member_id, room_id);
+            NpMatching2::QueueMatching2SignalingEvent(
+                *ctx, room_id, member_id, NpMatching2::ORBIS_NP_MATCHING2_SIGNALING_EVENT_DEAD,
+                ORBIS_NP_MATCHING2_SIGNALING_ERROR_TIMEOUT);
+        }
+        if (retry) {
+            StartMatching2Peers(*ctx, true);
+        }
+    }
+}
+
 void ActivationThreadMain() {
     auto& state = NpHandler::GetInstance().GetSignalingState();
+    s64 next_retry_us = 0;
     while (!state.runtime_stop.load(std::memory_order_relaxed)) {
         {
             std::unique_lock lock(state.activation_mutex);
@@ -1309,6 +1458,10 @@ void ActivationThreadMain() {
         }
 
         ProcessPendingActivations();
+        if (const s64 now = NpSignaling::NowUs(); now >= next_retry_us) {
+            RetryUnresolvedMatching2Peers();
+            next_retry_us = now + kResolveRetryUs;
+        }
     }
 }
 
@@ -1599,83 +1752,7 @@ void ReleaseUnusedTransport(s32 transport_id) {
 }
 
 void StartMatching2(NpMatching2::ContextObject& ctx) {
-    if (!ctx.signaling_callback) {
-        return;
-    }
-
-    if (!NpSignaling::Transport::EnsureTransport()) {
-        return;
-    }
-
-    struct PeerTarget {
-        NpMatching2::OrbisNpMatching2RoomId room_id;
-        NpMatching2::OrbisNpMatching2RoomMemberId member_id;
-        NpMatching2::MemberCache member;
-    };
-
-    std::vector<PeerTarget> targets;
-    {
-        auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
-        cache->ForEachRoom([&](NpMatching2::OrbisNpMatching2RoomId room_id,
-                               NpMatching2::RoomCache& room) {
-            for (const auto& [member_id, member] : room.members) {
-                if (ShouldConnectToPeer(room, room.my_member_id, member_id)) {
-                    targets.push_back({room_id, member_id, member});
-                }
-            }
-        });
-    }
-
-    std::vector<s32> pending_transports;
-    for (const auto& target : targets) {
-        const auto member_id = target.member_id;
-        const auto& member = target.member;
-
-        u32 peer_addr = 0;
-        u16 peer_port = 0;
-        if (!ResolvePeerEndpoint(member, &peer_addr, &peer_port)) {
-            continue;
-        }
-
-        s32 transport_id = 0;
-        s32 status = NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_PENDING;
-        {
-            NpSignaling::SignalingMutexGuard lock;
-            transport_id = EnsureTransportLocked(ctx.online_id, member.np_id.handle, member.np_id,
-                                                 peer_addr, peer_port);
-            if (transport_id < 0) {
-                continue;
-            }
-            auto& transport =
-                NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
-            if (transport.state == NpSignaling::ConnState::WaitOffer) {
-                SetTransportStateLocked(transport, NpSignaling::ConnState::SendingOffer);
-            }
-            status = transport.status;
-            if (transport.state != NpSignaling::ConnState::Established) {
-                pending_transports.push_back(transport_id);
-            }
-        }
-
-        auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
-        NpMatching2::RoomCache* const room = cache->FindRoom(target.room_id);
-        if (!room) {
-            continue;
-        }
-        auto& peer = room->peers[member_id];
-        peer.conn_id = transport_id;
-        peer.member_id = member_id;
-        peer.addr = peer_addr;
-        peer.port = peer_port;
-        peer.status = status == NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_ACTIVE
-                          ? kMatching2ConnActive
-                          : kMatching2ConnPending;
-    }
-
-    SyncMatching2Peers();
-    for (const s32 transport_id : pending_transports) {
-        StartTransportHandshakeInitiator(transport_id);
-    }
+    StartMatching2Peers(ctx, false);
 }
 
 void StopMatching2(NpMatching2::ContextObject& ctx, NpMatching2::OrbisNpMatching2RoomId room_id,
