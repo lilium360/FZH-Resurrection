@@ -66,7 +66,8 @@ public:
 
 struct TransportConfig {
     TcpConfig tcp;
-    size_t datagram_queue_bytes = 40 * 1024; // per vport, PS4's SO_RCVBUF
+    // Per vport: the least a socket's receive queue holds. PS4's SO_RCVBUF is 40 KB.
+    size_t datagram_queue_bytes = 40 * 1024;
     size_t signaling_queue_packets = 256;    // per channel
     size_t signaling_channels = 1;
     std::function<size_t(std::span<const u8>)> classify_signaling;
@@ -144,6 +145,8 @@ public:
     Error Bind(u16 vport); // 0 = any free vport
     Error SetPeer(const Endpoint& peer, u16 vport);
     void SetProtection(Protection protection);
+    // SO_RCVBUF. Never makes the queue smaller than the transport's own size.
+    void SetReceiveBuffer(size_t bytes);
     // to == nullptr sends to the SetPeer peer. extra is per-message protection.
     IoResult SendTo(std::span<const u8> data, const Endpoint* to, u16 to_vport,
                     Protection extra = {});
@@ -169,6 +172,7 @@ private:
     std::shared_ptr<Readiness> readiness_;
     std::shared_ptr<DatagramBinding> binding_;
     Protection protection_;
+    size_t receive_buffer_ = 0;
     std::optional<std::pair<Endpoint, u16>> peer_;
 };
 

@@ -141,6 +141,9 @@ u16 StartLocked(P2PState& state, u16 udp_port, bool allow_fallback) {
     P2P::TransportConfig config;
     config.signaling_channels = ChannelCount;
     config.classify_signaling = ClassifySignaling;
+    // A title that loads a map on its main thread reads nothing meanwhile, over four seconds in
+    // Firewall Zero Hour's lobby, while the host sends up to 64 KB/s: what does not fit is lost.
+    config.datagram_queue_bytes = 512 * 1024;
     config.on_route = [](const std::string& text) { GameConnection::NoteEvent(text); };
     const auto try_port = [&](u16 port, Error* error) {
         auto codec = std::make_unique<P2P::FramingCodec>(state.keyring, LogBroadcast);

@@ -88,6 +88,30 @@ TEST_F(P2PTransport, CountsWhatDoesNotFitAndHowLongTheRestWaited) {
     EXPECT_GE(stats.longest_wait, 50ms);
 }
 
+TEST_F(P2PTransport, TheTitleCanEnlargeTheReceiveQueueButNotShrinkIt) {
+    TransportConfig config;
+    config.datagram_queue_bytes = 10 * 1000;
+    const auto a = MakeTransport(config);
+    const auto b = MakeTransport();
+    const auto early = a->CreateDatagram();
+    early->SetReceiveBuffer(20 * 1000); // before the bind, as titles do
+    ASSERT_EQ(early->Bind(7777), Error::Ok);
+    const auto late = a->CreateDatagram();
+    ASSERT_EQ(late->Bind(7778), Error::Ok);
+    late->SetReceiveBuffer(1000);
+    const auto out = b->CreateDatagram();
+    const auto to = AddressOf(a);
+    const std::vector<u8> datagram(1000, 0x5a);
+    for (int i = 0; i < 25; ++i) {
+        out->SendTo(datagram, &to, 7777);
+        out->SendTo(datagram, &to, 7778);
+    }
+    EXPECT_TRUE(WaitUntil([&] { return early->Stats().dropped == 5; }));
+    EXPECT_TRUE(WaitUntil([&] { return late->Stats().dropped == 15; }));
+    EXPECT_EQ(ReadAll(*early), 20u);
+    EXPECT_EQ(ReadAll(*late), 10u);
+}
+
 TEST_F(P2PTransport, KeepsTheAnswersOfTwoPlainServicesApartFromPeers) {
     const auto t = MakeTransport();
     const auto first = MakeTransport();

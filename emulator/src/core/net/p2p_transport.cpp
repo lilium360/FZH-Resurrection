@@ -33,6 +33,7 @@ struct DatagramBinding {
     std::optional<std::pair<Endpoint, u16>> peer; // set by SetPeer
     std::deque<Packet> queue;
     size_t bytes = 0;
+    size_t capacity = 0;
     ReceiveStats total;
     ReceiveStats recent; // since the last report
 
@@ -510,7 +511,7 @@ void Transport::ReportQueues(Clock::time_point now, const std::string& time) {
             LOG_INFO(Lib_Net,
                      "{} P2P port {}: receive queue held up to {} of {} bytes, {} datagrams / {} "
                      "bytes dropped, longest wait to be read {} ms",
-                     time, vport, r.peak_bytes, config_.datagram_queue_bytes, r.dropped,
+                     time, vport, r.peak_bytes, binding->capacity, r.dropped,
                      r.dropped_bytes, Milliseconds(r.longest_wait));
         }
         binding->recent = {};
@@ -1238,7 +1239,7 @@ void Transport::HandleDatagram(Codec::Decoded& decoded, const Endpoint& from,
         ++foreign_[decoded.dst_vport];
         return; // not from the connected peer
     }
-    if (binding.bytes + decoded.payload.size() > config_.datagram_queue_bytes) {
+    if (binding.bytes + decoded.payload.size() > binding.capacity) {
         ++traffic_[from].dropped;
         for (ReceiveStats* stats : {&binding.total, &binding.recent}) {
             ++stats->dropped;
@@ -1382,6 +1383,7 @@ Error DatagramSocket::BindLocked(u16 vport) {
     binding_->vport = vport;
     binding_->readiness = readiness_;
     binding_->peer = peer_;
+    binding_->capacity = std::max(receive_buffer_, transport_->config_.datagram_queue_bytes);
     transport_->datagram_bindings_[vport] = binding_;
     return Error::Ok;
 }
@@ -1401,6 +1403,14 @@ Error DatagramSocket::SetPeer(const Endpoint& peer, u16 vport) {
 void DatagramSocket::SetProtection(Protection protection) {
     std::scoped_lock lock{transport_->mutex_};
     protection_ = protection;
+}
+
+void DatagramSocket::SetReceiveBuffer(size_t bytes) {
+    std::scoped_lock lock{transport_->mutex_};
+    receive_buffer_ = bytes;
+    if (binding_) {
+        binding_->capacity = std::max(bytes, transport_->config_.datagram_queue_bytes);
+    }
 }
 
 IoResult DatagramSocket::SendTo(std::span<const u8> data, const Endpoint* to, u16 to_vport,
@@ -1489,7 +1499,7 @@ Protection DatagramSocket::GetProtection() const {
 ReceiveStats DatagramSocket::Stats() const {
     std::scoped_lock lock{transport_->mutex_};
     ReceiveStats stats = binding_ ? binding_->total : ReceiveStats{};
-    stats.queue_bytes = transport_->config_.datagram_queue_bytes;
+    stats.queue_bytes = binding_ ? binding_->capacity : 0;
     return stats;
 }
 

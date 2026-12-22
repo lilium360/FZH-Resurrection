@@ -2447,6 +2447,9 @@ s32 PS4_SYSV_ABI sceNetSetsockopt(OrbisNetId s, s32 level, s32 optname, const vo
             Core::Net::SocketUpdateAttributes(s, [&](Core::Net::SocketAttributes& a) {
                 (optname == ORBIS_NET_SO_SNDBUF ? a.snd_buf : a.rcv_buf) = value;
             });
+            if (info.p2p && optname == ORBIS_NET_SO_RCVBUF) {
+                Core::Net::P2PSocketSetReceiveBuffer(s, static_cast<size_t>(value));
+            }
             if (info.p2p || KindBit(info) == KindRaw) {
                 return ORBIS_OK; // meaningless for RAW
             }
