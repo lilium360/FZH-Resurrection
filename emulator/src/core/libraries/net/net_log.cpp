@@ -18,7 +18,10 @@
 #include "common/logging/log.h"
 #include "core/libraries/net/net.h"
 #include "core/libraries/net/net_error.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_log.h"
+#include "core/net/guest_net.h"
+#include "core/net/p2p_transport.h"
 
 namespace Libraries::Net {
 
@@ -340,7 +343,19 @@ void TraceP2PDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
              bytes, hex, static_cast<size_t>(bytes) > shown ? " ..." : "");
 }
 
-void LogSocketClosed(OrbisNetId s) {
+SocketCloseLog::SocketCloseLog(OrbisNetId s) : socket_{s} {
+    Core::Net::P2P::ReceiveStats stats;
+    if (Core::Net::P2PSocketGetStats(s, &stats).error == Core::Net::Host::Error::Ok &&
+        stats.peak_bytes != 0) {
+        received_ = fmt::format(
+            "receive queue held up to {} of {} bytes, {} datagrams / {} bytes dropped, longest "
+            "wait to be read {} ms",
+            stats.peak_bytes, stats.queue_bytes, stats.dropped, stats.dropped_bytes,
+            std::chrono::duration_cast<std::chrono::milliseconds>(stats.longest_wait).count());
+    }
+}
+
+static void LogTraffic(OrbisNetId s) {
     Traffic t;
     {
         std::scoped_lock lock{g_traffic_mutex};
@@ -371,6 +386,14 @@ void LogSocketClosed(OrbisNetId s) {
              "calls (last {})",
              s, t.sent_bytes, t.sent_calls, ago(t.last_sent), t.received_bytes, t.received_calls,
              ago(t.last_received));
+}
+
+void SocketCloseLog::Closed() const {
+    LogTraffic(socket_);
+    if (!received_.empty()) {
+        LOG_INFO(Lib_Net, "P2P socket {}: {}", socket_, received_);
+    }
+    GameConnection::SocketClosed(socket_);
 }
 
 std::string FormatSockaddr(const OrbisNetSockaddr* addr, u32 len) {

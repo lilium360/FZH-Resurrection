@@ -2704,20 +2704,10 @@ s32 PS4_SYSV_ABI sceNetSocketAbort(OrbisNetId s, s32 flags) {
 }
 
 s32 PS4_SYSV_ABI sceNetSocketClose(OrbisNetId s) {
-    P2P::ReceiveStats stats;
-    const bool datagrams = Core::Net::P2PSocketGetStats(s, &stats).error == Error::Ok;
+    const SocketCloseLog log{s};
     const auto r = Core::Net::SocketClose(s);
     if (r.error == Error::Ok) {
-        LogSocketClosed(s);
-        if (datagrams && stats.peak_bytes != 0) {
-            LOG_INFO(Lib_Net,
-                     "P2P socket {} received up to {} bytes at once (queue of {}), {} datagrams / {} "
-                     "bytes dropped, longest wait to be read {} ms",
-                     s, stats.peak_bytes, stats.queue_bytes, stats.dropped, stats.dropped_bytes,
-                     std::chrono::duration_cast<std::chrono::milliseconds>(stats.longest_wait)
-                         .count());
-        }
-        GameConnection::SocketClosed(s);
+        log.Closed();
     }
     return Return(r);
 }

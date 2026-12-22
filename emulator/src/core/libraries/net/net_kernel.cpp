@@ -144,9 +144,10 @@ s32 KernelClose(s32 fd) {
         ReleaseResolverPool(fd);
         return 0;
     }
+    const SocketCloseLog log{fd};
     const auto r = Core::Net::CloseObject(fd);
     if (r.error == Error::Ok && *kind == Core::Net::NetObjectKind::Socket) {
-        LogSocketClosed(fd);
+        log.Closed();
     }
     return r.error == Error::Ok ? 0 : PosixError(ToOrbisErrno(r.error));
 }

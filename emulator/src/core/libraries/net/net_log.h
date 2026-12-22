@@ -25,6 +25,17 @@ void NoteP2PPeer(OrbisNetId s, bool sent, const OrbisNetSockaddr* addr, u32 len)
 /// what a title's connection attempt exchanged before it gave up.
 void TraceP2PDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
                       const OrbisNetSockaddr* addr, u32 len);
-void LogSocketClosed(OrbisNetId s);
+
+/// What a socket did, written once it is closed. Titles close sockets through libSceNet or as
+/// files. Make it before the close, while the socket can still be asked.
+class SocketCloseLog {
+public:
+    explicit SocketCloseLog(OrbisNetId s);
+    void Closed() const;
+
+private:
+    OrbisNetId socket_;
+    std::string received_; // empty unless it took P2P datagrams
+};
 
 } // namespace Libraries::Net
