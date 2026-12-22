@@ -229,6 +229,9 @@ void Connection::Note(bool sent, std::span<const u8> datagram, Clock::time_point
                .shown = std::min(datagram.size(), BytesShown),
                .data = {},
                .packet = Parse(datagram)};
+    if (d.packet.valid && !d.packet.handshake && !established_) {
+        established_ = now;
+    }
     if (d.packet.message == LoginMessage) {
         d.shown = std::min(d.shown, LoginBytesShown);
     }
@@ -247,6 +250,11 @@ void Connection::Note(bool sent, std::span<const u8> datagram, Clock::time_point
         recent_.pop_front();
     }
     recent_.push_back(std::move(d));
+}
+
+bool Connection::Reopens(std::span<const u8> datagram, Clock::time_point now) const {
+    return established_ && now - *established_ > SettledAfter && !datagram.empty() &&
+           (datagram[0] & 1) != 0 && Parse(datagram).handshake;
 }
 
 Clock::time_point Connection::LastUsed() const {

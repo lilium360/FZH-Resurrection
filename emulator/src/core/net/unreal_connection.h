@@ -48,6 +48,10 @@ class Connection {
 public:
     void Note(bool sent, std::span<const u8> datagram, Clock::time_point now);
 
+    // This datagram opens another connection between the same two addresses: a player who comes back
+    // has the same ones. A handshake packet can also arrive twice, or late, hence SettledAfter.
+    bool Reopens(std::span<const u8> datagram, Clock::time_point now) const;
+
     ClosedBy Closed() const {
         return closed_by_;
     }
@@ -76,6 +80,7 @@ public:
     std::vector<std::string> Describe(Clock::time_point now) const;
 
 private:
+    static constexpr auto SettledAfter = std::chrono::seconds{2};
     static constexpr size_t Remembered = 32;
     static constexpr size_t BytesShown = 48;
 
@@ -94,6 +99,7 @@ private:
     std::optional<Clock::time_point> first_received_;
     std::optional<Clock::time_point> last_received_;
     std::optional<Clock::time_point> last_sent_;
+    std::optional<Clock::time_point> established_; // the first packet after the handshake
     std::optional<Clock::time_point> closed_at_;
     ClosedBy closed_by_ = ClosedBy::Nobody;
     std::optional<u8> last_message_sent_;

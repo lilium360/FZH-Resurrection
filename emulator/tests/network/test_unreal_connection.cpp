@@ -128,6 +128,20 @@ TEST(UnrealConnection, TellsWhichSideClosed) {
     EXPECT_NE(lines[2].find("-1000 ms received 9 bytes CLOSE"), std::string::npos) << lines[2];
 }
 
+TEST(UnrealConnection, TellsAPlayerWhoCameBack) {
+    const std::vector<u8> handshake{0x01, 0, 0, 0, 0x01};
+    const auto start = Clock::now();
+    Connection c;
+    EXPECT_FALSE(c.Reopens(handshake, start));
+    c.Note(false, handshake, start);
+    // However long the handshake takes, it is the same connection.
+    EXPECT_FALSE(c.Reopens(handshake, start + 10s));
+    c.Note(false, kHello, start + 10s);
+    EXPECT_FALSE(c.Reopens(handshake, start + 11s)) << "a handshake packet that arrived late";
+    EXPECT_FALSE(c.Reopens(kHello, start + 60s));
+    EXPECT_TRUE(c.Reopens(handshake, start + 60s));
+}
+
 TEST(UnrealConnection, RemembersOnlyTheLastDatagrams) {
     const auto start = Clock::now();
     Connection c;

@@ -126,19 +126,28 @@ void NoteDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
     }
     const auto now = Clock::now();
     const Key key{s, in.sin_addr, in.sin_port, in.sin_vport};
+    const std::span datagram{static_cast<const u8*>(data), static_cast<size_t>(bytes)};
     std::scoped_lock lock{g_mutex};
-    // A closed socket's number is given to the next one, which may well talk to the same host.
     const auto known = g_connections.find(key);
-    if (known != g_connections.end() && known->second.socket_closed) {
-        known->second = {};
-    } else if (known == g_connections.end()) {
+    if (known == g_connections.end()) {
         MakeRoom();
+    } else if (known->second.socket_closed) {
+        // A closed socket's number is given to the next one, which may well talk to the same host.
+        known->second = {};
+    } else if (known->second.connection.Reopens(datagram, now)) {
+        Report(key, known->second, "another one opened from the same address", now);
+        known->second = {};
     }
     Entry& entry = g_connections[key];
-    entry.connection.Note(sent, {static_cast<const u8*>(data), static_cast<size_t>(bytes)}, now);
-    if (entry.connection.ClosedAt() == now) {
-        Report(key, entry, "close packet seen", now);
+    entry.connection.Note(sent, datagram, now);
+    if (entry.connection.ClosedAt() != now) {
+        return;
     }
+    if (entry.reported) {
+        LOG_INFO(Lib_Net, "P2P game connection with {} (socket {}): closed by {} afterwards",
+                 PeerName(key), s, Core::Net::Unreal::Name(entry.connection.Closed()));
+    }
+    Report(key, entry, "close packet seen", now);
 }
 
 void SocketClosed(OrbisNetId s) {
