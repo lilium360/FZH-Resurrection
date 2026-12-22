@@ -43,6 +43,15 @@ bool ServeP2PRelay(bool on);
 // stun.cloudflare.com:3478 unless SHADPS4_STUN_SERVER=host[:port] names another.
 bool P2PStunStep(u32* mapped_addr, u16* mapped_port);
 
+// How the router in front of us hands out public ports, learnt by asking the STUN server on its
+// second port too (53, or SHADPS4_STUN_SECOND_PORT): a router that gives each destination another
+// port cannot be reached at the address we tell the peers.
+enum class NatMapping { Unknown, Same, Varies };
+NatMapping GetP2PNatMapping();
+
+// Whether packets to this peer go through a relay right now. Network order.
+bool IsP2PPeerRelayed(u32 addr, u16 port);
+
 // Used by NP signaling/matching.
 bool EnsureP2PTransport();
 bool P2PTransportIsReady();

@@ -20,10 +20,12 @@
 #include "common/logging/log.h"
 #include "common/thread.h"
 #include "core/libraries/net/net.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"
+#include "core/libraries/np/np_matching2/join_tracker.h"
 #include "core/libraries/np/np_matching2/np_matching2_internal.h"
 #include "core/libraries/np/np_matching2/np_matching2_mm.h"
 #include "core/libraries/np/np_matching2/np_matching2_signaling.h"
@@ -80,6 +82,68 @@ std::string DottedAddr(u32 addr) { // network order
     return fmt::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
 }
 
+std::mutex g_join_mutex;
+JoinTracker g_joins; // guarded by g_join_mutex
+
+template <typename Fn>
+void WithJoins(Fn&& fn) {
+    std::lock_guard lock(g_join_mutex);
+    fn(g_joins, JoinTracker::Clock::now());
+}
+
+const char* NatName(Net::NatMapping mapping) {
+    switch (mapping) {
+    case Net::NatMapping::Same:
+        return "same";
+    case Net::NatMapping::Varies:
+        return "varies";
+    default:
+        return "unknown";
+    }
+}
+
+// Follows the join in progress and tells the server how it went.
+void StepJoinReport(ShadNet::ShadNetClient& client) {
+    const auto state = Net::GameConnection::LatestToHost();
+    std::optional<JoinTracker::Link> link;
+    if (state) {
+        link = JoinTracker::Link{.opened = state->opened,
+                                 .first_received = state->first_received,
+                                 .last_received = state->last_received,
+                                 .closed = state->closed,
+                                 .closed_by = state->closed_by};
+    }
+    std::optional<JoinTracker::Outcome> outcome;
+    WithJoins([&](JoinTracker& joins, auto now) {
+        joins.Observe(link, now);
+        outcome = joins.Next();
+    });
+    if (!outcome) {
+        return;
+    }
+    const char* route = outcome->connections == 0 || !state ? ""
+                        : Net::IsP2PPeerRelayed(state->addr, state->port) ? "relay"
+                                                                          : "direct";
+    shadnet::ReportJoinRequest report;
+    report.set_result(outcome->result);
+    report.set_closed_by(outcome->closed_by);
+    report.set_cause(outcome->cause);
+    report.set_route(route);
+    report.set_nat(NatName(Net::GetP2PNatMapping()));
+    report.set_room_ms(outcome->room_ms);
+    report.set_connected_ms(outcome->connected_ms);
+    report.set_lasted_ms(outcome->lasted_ms);
+    report.set_connections(outcome->connections);
+    report.set_message(outcome->message);
+    LOG_INFO(Lib_NpMatching2,
+             "Join report: {}, closed by {}, cause '{}', route '{}', NAT {}, room after {} ms, host "
+             "after {} ms, connection lasted {} ms, {} connections, message shown: {}",
+             report.result(), report.closed_by(), report.cause(), report.route(), report.nat(),
+             report.room_ms(), report.connected_ms(), report.lasted_ms(), report.connections(),
+             report.message());
+    client.ReportJoin(report);
+}
+
 // A relay just listed needs a few seconds to answer before the next request can report it.
 constexpr auto RelayListInterval = std::chrono::seconds{15};
 
@@ -116,6 +180,7 @@ void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
             }
             client->GetRelays(serving, reachable);
         }
+        StepJoinReport(*client);
         std::this_thread::sleep_for(std::chrono::milliseconds{100});
     }
 }
@@ -290,6 +355,12 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
 
     const s32 error_code = (error == ShadNet::ErrorType::NoError) ? 0 : static_cast<s32>(error);
     bool resumed_room = false;
+    const bool join = pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
+                      pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A;
+    if (join && error_code != 0) {
+        Net::GameConnection::NoteEvent(fmt::format("the server refused the join: {}", error_code));
+        WithJoins([&](JoinTracker& joins, auto now) { joins.Answered(0, error_code, now); });
+    }
 
     if (pr.req_event == ORBIS_NP_MATCHING2_CONTEXT_EVENT_STARTED ||
         pr.req_event == ORBIS_NP_MATCHING2_CONTEXT_EVENT_STOPPED) {
@@ -320,10 +391,13 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
                                    ? BuildCreateJoinRoomPayloadA(*ctx, payload, reply.details())
                                    : BuildCreateJoinRoomPayload(*ctx, payload, reply.details());
             }
-        } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
-                   pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A) {
+        } else if (join) {
             shadnet::JoinRoomReply reply;
             if (reply.ParseFromString(proto) && reply.has_details()) {
+                Net::GameConnection::NoteEvent(fmt::format("joined room {}", reply.room_id()));
+                WithJoins([&](JoinTracker& joins, auto now) {
+                    joins.Answered(reply.room_id(), 0, now);
+                });
                 request_data = pr.a_variant
                                    ? BuildCreateJoinRoomPayloadA(*ctx, payload, reply.details())
                                    : BuildCreateJoinRoomPayload(*ctx, payload, reply.details());
@@ -539,10 +613,34 @@ void BuildMemberDataInternalUpdate(CallbackPayload& p, const RoomCache& rc, cons
     p.room_event_data = p.room_member_data_internal_update.get();
 }
 
+const char* RoomEventName(u32 event) {
+    switch (event) {
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_JOINED:
+        return "a member joined";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_LEFT:
+        return "a member left";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_KICKEDOUT:
+        return "kicked out";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED:
+        return "destroyed";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_OWNER_CHANGED:
+        return "owner changed";
+    default:
+        return nullptr; // data updates
+    }
+}
+
 void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
+    if (const char* name = RoomEventName(n.event)) {
+        Net::GameConnection::NoteEvent(fmt::format("room {}: {}, member {} '{}', cause {}",
+                                                   n.room_id, name, n.member_id, n.member_npid,
+                                                   n.event_cause));
+    }
     auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
         static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
     if (!ctx) {
+        LOG_WARNING(Lib_NpMatching2, "Room {} event {:#x} is for context {}, which does not exist",
+                    n.room_id, n.event, n.ctx_id);
         return;
     }
     const auto event = static_cast<OrbisNpMatching2Event>(n.event);
@@ -553,6 +651,13 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
     auto payload_owner = std::make_shared<CallbackPayload>();
     CallbackPayload& p = *payload_owner;
 
+    if (event == ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED ||
+        event == ORBIS_NP_MATCHING2_ROOM_EVENT_KICKEDOUT) {
+        const bool destroyed = event == ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED;
+        WithJoins([&](JoinTracker& joins, auto now) {
+            joins.Left(room_id, destroyed ? "room_destroyed" : "kicked", now);
+        });
+    }
     if (event == ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED) {
         QueueMatching2DeadForRoomPeers(*ctx, room_id,
                                        ORBIS_NP_MATCHING2_SIGNALING_ERROR_TERMINATED_BY_PEER);
@@ -617,6 +722,8 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
             }
             if (peer_it != rc->peers.end()) {
                 left_transport = peer_it->second.conn_id;
+                Net::GameConnection::PeerGone(peer_it->second.addr, peer_it->second.port,
+                                              "the peer left the room");
             }
             rc->peers.erase(member_id);
             rc->members.erase(mem_it);
@@ -625,6 +732,9 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
         case ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED: {
             cache->other_rooms.erase(room_id);
             if (current) {
+                for (const auto& [id, peer] : cache->rooms.at(room_id).peers) {
+                    Net::GameConnection::PeerGone(peer.addr, peer.port, "the room was destroyed");
+                }
                 cache->rooms.erase(room_id);
                 if (ctx->room_id == room_id) {
                     ctx->room_id = 0;
@@ -962,6 +1072,14 @@ void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType er
     LOG_DEBUG(Lib_NpMatching2, "reply pkt_id={} cmd={} -> ctx={} reqId={} event={:#x}", pkt_id,
               static_cast<u16>(cmd), pr.ctx_id, pr.req_id, static_cast<u16>(pr.req_event));
     DispatchRequestComplete(pr, error, body);
+}
+
+void NoteGameMessage() {
+    WithJoins([](JoinTracker& joins, auto) { joins.MessageShown(); });
+}
+
+void NoteSignedOut() {
+    WithJoins([](JoinTracker& joins, auto now) { joins.Left(0, "signed_out", now); });
 }
 
 void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
@@ -1303,8 +1421,14 @@ s32 MmCreateJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestI
                            MmCommand::CreateRoom, MakeProtoPayload(req), true);
 }
 
+static void NoteJoinRequested(OrbisNpMatching2RoomId room_id) {
+    Net::GameConnection::NoteEvent(fmt::format("the game asks to join room {}", room_id));
+    WithJoins([](JoinTracker& joins, auto now) { joins.Requested(now); });
+}
+
 s32 MmJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                const OrbisNpMatching2JoinRoomRequest& request) {
+    NoteJoinRequested(request.roomId);
     shadnet::JoinRoomRequest req;
     req.set_room_id(request.roomId);
     req.set_req_id(req_id);
@@ -1328,6 +1452,7 @@ s32 MmJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_i
 
 s32 MmJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                 const OrbisNpMatching2JoinRoomRequestA& request) {
+    NoteJoinRequested(request.roomId);
     shadnet::JoinRoomRequest req;
     req.set_room_id(request.roomId);
     req.set_req_id(req_id);
@@ -1351,6 +1476,8 @@ s32 MmJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_
 
 s32 MmLeaveRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                 const OrbisNpMatching2LeaveRoomRequest& request) {
+    Net::GameConnection::NoteEvent(fmt::format("the game leaves room {}", request.roomId));
+    WithJoins([&](JoinTracker& joins, auto now) { joins.Left(request.roomId, "left", now); });
     shadnet::LeaveRoomRequest req;
     req.set_room_id(request.roomId);
     req.set_req_id(req_id);

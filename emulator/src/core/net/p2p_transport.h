@@ -70,6 +70,8 @@ struct TransportConfig {
     size_t signaling_queue_packets = 256;    // per channel
     size_t signaling_channels = 1;
     std::function<size_t(std::span<const u8>)> classify_signaling;
+    // Told of a peer's change of route, with the transport's lock held: it must not call back.
+    std::function<void(const std::string&)> on_route;
     int max_backlog = 64;
     // TODO: NAT changes the addresses in the pseudo-header, so peer checksums may not
     // match. Off until tested.
@@ -114,6 +116,15 @@ struct IoResult {
     Error error;
 };
 
+// What became of the datagrams a socket received.
+struct ReceiveStats {
+    size_t queue_bytes = 0; // the most the queue can hold
+    size_t peak_bytes = 0;  // the most it held
+    u64 dropped = 0;        // did not fit
+    u64 dropped_bytes = 0;
+    Clock::duration longest_wait{}; // from the arrival of a datagram to the title reading it
+};
+
 struct ConnectionKey {
     Endpoint peer;
     u16 peer_vport;
@@ -145,6 +156,8 @@ public:
     u16 TransportPort() const;
     bool GetPeer(Endpoint* peer, u16* peer_vport) const;
     Protection GetProtection() const;
+    // Since the socket was bound.
+    ReceiveStats Stats() const;
     void Close();
 
 private:
@@ -222,7 +235,8 @@ public:
     bool RecvSignaling(size_t channel, std::vector<u8>* data, Endpoint* from);
 
     // Packets of a service that does not speak our framing (a public STUN server): sent as
-    // they are, and what that address sends back is kept apart from peer traffic.
+    // they are, and what that address sends back is kept apart from peer traffic. The last
+    // MaxPlainPeers addresses sent to count as such.
     Error SendPlain(std::span<const u8> data, const Endpoint& to);
     bool RecvPlain(std::vector<u8>* data);
 
@@ -240,6 +254,8 @@ public:
     void UpdateRelays(const std::vector<Endpoint>& relays);
     // The relays that answer our registrations.
     std::vector<Endpoint> ReachableRelays() const;
+    // Whether packets to `peer` go through a relay right now.
+    bool IsRelayed(const Endpoint& peer) const;
     // Makes this socket a relay for other players: it answers their registrations and forwards
     // packets between registered addresses.
     void ServeRelay(bool on);
@@ -303,7 +319,7 @@ private:
     void HandlePacket(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
     void HandleStreamSegment(std::span<const u8> bytes, const Endpoint& from,
                              Clock::time_point now);
-    void HandleDatagram(Codec::Decoded& decoded, const Endpoint& from);
+    void HandleDatagram(Codec::Decoded& decoded, const Endpoint& from, Clock::time_point now);
     void RunTimers(Clock::time_point now);
     std::optional<Clock::time_point> EarliestDeadline() const;
 
@@ -325,6 +341,7 @@ private:
     void CountReceived(const Endpoint& from, size_t bytes, Clock::time_point now);
     void CountSent(const Endpoint& to, size_t bytes);
     void ReportTraffic(Clock::time_point now);
+    void ReportQueues(Clock::time_point now, const std::string& time);
     std::string RouteName(const Endpoint& peer) const;
 
     std::shared_ptr<Connection> NewConnection(const ConnectionKey& key, Protection protection,
@@ -347,7 +364,7 @@ private:
     std::map<ConnectionKey, std::shared_ptr<Connection>> connections_;
     std::map<u16, int> stream_vports_in_use_;
     std::vector<std::deque<std::pair<std::vector<u8>, Endpoint>>> signaling_;
-    std::optional<Endpoint> plain_peer_;
+    std::vector<Endpoint> plain_peers_;
     std::deque<std::vector<u8>> plain_;
     u16 next_stream_port_ = 49152;    // 49152-65535
     u16 next_datagram_vport_ = 32768; // 32768-49999
@@ -384,6 +401,11 @@ private:
     std::map<Endpoint, PeerTraffic> traffic_; // empty while no game traffic flows
     Clock::time_point traffic_since_{};
     Clock::time_point traffic_report_{};
+    // Datagrams no socket could take since the last report, by port: none is bound to it, or the
+    // one bound is connected to another peer.
+    std::map<u16, u64> unbound_;
+    std::map<u16, u64> foreign_;
+    u64 signaling_dropped_ = 0;
 
     std::thread thread_;
     std::atomic<bool> stop_{false};

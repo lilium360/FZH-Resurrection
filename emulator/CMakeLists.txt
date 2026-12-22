@@ -744,6 +744,7 @@ set(NP_LIBS src/core/libraries/np/np_error.h
             src/core/libraries/np/np_common.h
             src/core/libraries/np/np_manager.cpp
             src/core/libraries/np/np_manager.h
+            src/core/libraries/np/np_matching2/join_tracker.h
             src/core/libraries/np/np_matching2/np_matching2.cpp
             src/core/libraries/np/np_matching2/np_matching2.h
             src/core/libraries/np/np_matching2/np_matching2_internal.cpp
@@ -828,6 +829,8 @@ set(NET_LIB   src/core/libraries/net/net.cpp
               src/core/libraries/net/net_discovery.cpp
               src/core/libraries/net/net_discovery.h
               src/core/libraries/net/net_error.h
+              src/core/libraries/net/net_game_connection.cpp
+              src/core/libraries/net/net_game_connection.h
               src/core/libraries/net/net_kernel.cpp
               src/core/libraries/net/net_kernel.h
               src/core/libraries/net/net_log.cpp
@@ -859,6 +862,8 @@ set(NET_CORE  src/core/net/guest_net.cpp
               src/core/net/p2p_tcp.h
               src/core/net/p2p_transport.cpp
               src/core/net/p2p_transport.h
+              src/core/net/unreal_connection.cpp
+              src/core/net/unreal_connection.h
 )
 
 set(ZLIB_LIB src/core/libraries/zlib/zlib.cpp
@@ -1757,5 +1762,7 @@ else()
 endif()
 
 # shadNet, ported from upstream shadPS4
-target_link_libraries(shadps4 PRIVATE libprotobuf)
-target_include_directories(shadps4 PRIVATE "${SHADNET_PROTO_OUT}")
+if (TARGET shadps4)
+    target_link_libraries(shadps4 PRIVATE libprotobuf)
+    target_include_directories(shadps4 PRIVATE "${SHADNET_PROTO_OUT}")
+endif()

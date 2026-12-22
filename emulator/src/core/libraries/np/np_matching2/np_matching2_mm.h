@@ -46,6 +46,11 @@ bool IsMmClientRunning();
 void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType error,
                      const std::vector<u8>& body);
 
+// The game showed the player a message, for the report on the join in progress.
+void NoteGameMessage();
+// The connection to the server ended.
+void NoteSignedOut();
+
 void MmContextStart(OrbisNpMatching2ContextId ctx_id);
 s32 MmContextStop(OrbisNpMatching2ContextId ctx_id);
 

@@ -627,6 +627,10 @@ u64 ShadNetClient::GetRelays(bool serving,
     return SubmitRequest(CommandType::GetRelays, MakeProtoPayload(req));
 }
 
+u64 ShadNetClient::ReportJoin(const shadnet::ReportJoinRequest& report) {
+    return SubmitRequest(CommandType::ReportJoin, MakeProtoPayload(report));
+}
+
 static std::vector<u8> MakeComIdPayload(const std::string& com_id, const std::string& proto_bytes) {
     std::vector<u8> payload;
     payload.reserve(12 + 4 + proto_bytes.size());
@@ -717,6 +721,8 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
         case CommandType::SetSignalingAddr:
             if (payload.empty() || static_cast<ErrorType>(payload[0]) != ErrorType::NoError)
                 LOG_WARNING(ShadNet, "The server refused our public UDP address");
+            break;
+        case CommandType::ReportJoin: // a server that does not know it answers Invalid
             break;
         case CommandType::GetRelays: {
             shadnet::GetRelaysReply pb;

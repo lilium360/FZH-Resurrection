@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +20,7 @@
 
 #include "common/logging/log.h"
 #include "core/libraries/net/net.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_log.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_translate.h"
@@ -139,6 +141,7 @@ u16 StartLocked(P2PState& state, u16 udp_port, bool allow_fallback) {
     P2P::TransportConfig config;
     config.signaling_channels = ChannelCount;
     config.classify_signaling = ClassifySignaling;
+    config.on_route = [](const std::string& text) { GameConnection::NoteEvent(text); };
     const auto try_port = [&](u16 port, Error* error) {
         auto codec = std::make_unique<P2P::FramingCodec>(state.keyring, LogBroadcast);
         return P2P::Transport::Create(AF_INET, P2P::Endpoint::IPv4("0.0.0.0", port),
@@ -267,20 +270,72 @@ constexpr u16 StunBindingSuccess = 0x0101;
 constexpr u16 StunMappedAddress = 0x0001;
 constexpr u16 StunXorMappedAddress = 0x0020;
 constexpr u16 DefaultStunPort = 3478;
+constexpr u16 DefaultStunSecondPort = 53;
 constexpr auto StunRetryInterval = std::chrono::seconds{2};
 constexpr auto StunRefreshInterval = std::chrono::seconds{20};
 constexpr auto StunResolveInterval = std::chrono::seconds{30};
 constexpr int StunUnansweredLimit = 5;
+
+using StunTransaction = std::array<u8, 12>;
 
 struct StunState {
     std::mutex mutex;
     std::optional<P2P::Endpoint> server;
     std::chrono::steady_clock::time_point next_resolve{};
     std::chrono::steady_clock::time_point next_request{};
-    std::array<u8, 12> transaction{};
+    StunTransaction transaction{};
     int unanswered = 0;
     bool answered = false;
+    std::pair<u32, u16> mapped{};
+    // The same question to the server's second port.
+    StunTransaction second_transaction{};
+    std::pair<u32, u16> second_mapped{};
+    int second_requests = 0;
 };
+
+constexpr int StunSecondRequests = 3;
+
+StunState& Stun() {
+    static StunState stun;
+    return stun;
+}
+
+std::atomic<NatMapping> g_nat_mapping{NatMapping::Unknown};
+
+void SendStunRequest(P2P::Transport& transport, const P2P::Endpoint& server,
+                     StunTransaction& transaction) {
+    static std::mt19937 rng{std::random_device{}()};
+    for (u8& b : transaction) {
+        b = static_cast<u8>(rng());
+    }
+    std::array<u8, StunHeaderSize> request{0x00, 0x01, 0x00, 0x00};
+    std::memcpy(request.data() + 4, StunCookie.data(), StunCookie.size());
+    std::memcpy(request.data() + 8, transaction.data(), transaction.size());
+    transport.SendPlain(request, server);
+}
+
+P2P::Endpoint SecondStunPort(const P2P::Endpoint& server) {
+    const char* env = std::getenv("SHADPS4_STUN_SECOND_PORT");
+    const int value = env != nullptr ? std::atoi(env) : 0;
+    const u16 port = value > 0 && value <= 0xffff ? static_cast<u16>(value) : DefaultStunSecondPort;
+    const auto* in = reinterpret_cast<const sockaddr_in*>(&server.addr);
+    return MakeEndpoint(in->sin_addr.s_addr, sceNetHtons(port));
+}
+
+void NoteNatMapping(const StunState& stun, u16 bound_port) {
+    if (stun.mapped.second == 0 || stun.second_mapped.second == 0) {
+        return;
+    }
+    const NatMapping mapping =
+        stun.mapped == stun.second_mapped ? NatMapping::Same : NatMapping::Varies;
+    if (g_nat_mapping.exchange(mapping) != mapping) {
+        LOG_INFO(Lib_Net, "NAT: {} (public port {}, {} towards the second port, {} on this PC)",
+                 mapping == NatMapping::Same ? "one public port for every destination"
+                                             : "another public port for each destination",
+                 sceNetNtohs(stun.mapped.second), sceNetNtohs(stun.second_mapped.second),
+                 bound_port);
+    }
+}
 
 std::optional<P2P::Endpoint> ResolveStunServer() {
     const char* env = std::getenv("SHADPS4_STUN_SERVER");
@@ -355,7 +410,7 @@ bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
     if (!transport) {
         return false;
     }
-    static StunState stun;
+    StunState& stun = Stun();
     std::scoped_lock lock{stun.mutex};
     const auto now = std::chrono::steady_clock::now();
     if (!stun.server) {
@@ -378,6 +433,22 @@ bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
             stun.answered = true;
             stun.unanswered = 0;
             stun.next_request = now + StunRefreshInterval;
+            const std::pair mapped{*mapped_addr, *mapped_port};
+            if (stun.mapped != mapped) {
+                stun.mapped = mapped;
+                stun.second_mapped = {};
+                stun.second_requests = 0;
+            }
+            if (stun.second_mapped.second == 0 && stun.second_requests < StunSecondRequests) {
+                ++stun.second_requests;
+                SendStunRequest(*transport, SecondStunPort(*stun.server), stun.second_transaction);
+            }
+        } else if (u32 addr = 0; stun.second_requests != 0) {
+            u16 port = 0;
+            if (ParseStunAnswer(packet, stun.second_transaction, &addr, &port)) {
+                stun.second_mapped = {addr, port};
+                NoteNatMapping(stun, transport->BoundPort());
+            }
         }
     }
 
@@ -388,17 +459,20 @@ bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
             stun.answered = false;
             return got;
         }
-        static std::mt19937 rng{std::random_device{}()};
-        for (u8& b : stun.transaction) {
-            b = static_cast<u8>(rng());
-        }
-        std::array<u8, StunHeaderSize> request{0x00, 0x01, 0x00, 0x00};
-        std::memcpy(request.data() + 4, StunCookie.data(), StunCookie.size());
-        std::memcpy(request.data() + 8, stun.transaction.data(), stun.transaction.size());
-        transport->SendPlain(request, *stun.server);
+        SendStunRequest(*transport, *stun.server, stun.transaction);
         stun.next_request = now + StunRetryInterval;
     }
     return got;
+}
+
+NatMapping GetP2PNatMapping() {
+    return g_nat_mapping.load();
+}
+
+bool IsP2PPeerRelayed(u32 addr, u16 port) {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    return state.transport && state.transport->IsRelayed(MakeEndpoint(addr, port));
 }
 
 void ConfigureP2P(u16 udp_port, u32 advertised_addr) {

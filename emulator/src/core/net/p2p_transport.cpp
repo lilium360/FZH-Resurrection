@@ -26,12 +26,20 @@ struct DatagramBinding {
         std::vector<u8> payload;
         Endpoint from;
         u16 src_vport;
+        Clock::time_point arrived;
     };
     u16 vport = 0;
     std::shared_ptr<Readiness> readiness;
     std::optional<std::pair<Endpoint, u16>> peer; // set by SetPeer
     std::deque<Packet> queue;
     size_t bytes = 0;
+    ReceiveStats total;
+    ReceiveStats recent; // since the last report
+
+    void NoteWait(Clock::duration wait) {
+        total.longest_wait = std::max(total.longest_wait, wait);
+        recent.longest_wait = std::max(recent.longest_wait, wait);
+    }
 };
 
 struct Connection {
@@ -103,6 +111,7 @@ constexpr auto RelayRttSlack = std::chrono::milliseconds(5); // closer than this
 constexpr size_t RelayMaxUnconfirmed = 3;
 constexpr size_t RelayMaxPaths = 256;
 constexpr size_t MaxPlainQueue = 8;
+constexpr size_t MaxPlainPeers = 2;
 // The relay served to other players, with the limits of the standalone one.
 constexpr auto ServedLifetime = std::chrono::seconds(30);
 constexpr size_t ServedMaxClients = 64;
@@ -296,7 +305,12 @@ bool Transport::RecvSignaling(size_t channel, std::vector<u8>* data, Endpoint* f
 
 Error Transport::SendPlain(std::span<const u8> data, const Endpoint& to) {
     std::scoped_lock lock{mutex_};
-    plain_peer_ = to;
+    if (std::ranges::find(plain_peers_, to) == plain_peers_.end()) {
+        if (plain_peers_.size() == MaxPlainPeers) {
+            plain_peers_.erase(plain_peers_.begin());
+        }
+        plain_peers_.push_back(to);
+    }
     return SendDirect(data, to);
 }
 
@@ -481,8 +495,48 @@ void Transport::ReportTraffic(Clock::time_point now) {
         t = PeerTraffic{.last_received = t.last_received};
         ++it;
     }
+    ReportQueues(now, time);
     traffic_since_ = now;
     traffic_report_ = now + TrafficReportInterval;
+}
+
+void Transport::ReportQueues(Clock::time_point now, const std::string& time) {
+    for (auto& [vport, binding] : datagram_bindings_) {
+        if (!binding->queue.empty()) {
+            binding->NoteWait(now - binding->queue.front().arrived);
+        }
+        const ReceiveStats& r = binding->recent;
+        if (r.peak_bytes != 0 || r.dropped != 0) {
+            LOG_INFO(Lib_Net,
+                     "{} P2P port {}: receive queue held up to {} of {} bytes, {} datagrams / {} "
+                     "bytes dropped, longest wait to be read {} ms",
+                     time, vport, r.peak_bytes, config_.datagram_queue_bytes, r.dropped,
+                     r.dropped_bytes, Milliseconds(r.longest_wait));
+        }
+        binding->recent = {};
+    }
+    const auto list = [](const std::map<u16, u64>& counts) {
+        std::string text;
+        for (const auto& [vport, count] : counts) {
+            fmt::format_to(std::back_inserter(text), "{}{} to port {}", text.empty() ? "" : ", ",
+                           count, vport);
+        }
+        return text;
+    };
+    if (!unbound_.empty()) {
+        LOG_INFO(Lib_Net, "{} P2P datagrams with no socket to take them: {}", time, list(unbound_));
+        unbound_.clear();
+    }
+    if (!foreign_.empty()) {
+        LOG_INFO(Lib_Net, "{} P2P datagrams from another peer than the socket's: {}", time,
+                 list(foreign_));
+        foreign_.clear();
+    }
+    if (signaling_dropped_ != 0) {
+        LOG_WARNING(Lib_Net, "{} P2P signaling packets dropped unread: {}", time,
+                    signaling_dropped_);
+        signaling_dropped_ = 0;
+    }
 }
 
 void Transport::Reschedule(const Connection& connection) {
@@ -641,6 +695,12 @@ std::vector<Endpoint> Transport::ReachableRelays() const {
     return reachable;
 }
 
+bool Transport::IsRelayed(const Endpoint& peer) const {
+    std::scoped_lock lock{mutex_};
+    const auto it = relay_paths_.find(peer);
+    return relay_ && it != relay_paths_.end() && it->second.route != 0;
+}
+
 void Transport::ServeRelay(bool on) {
     std::scoped_lock lock{mutex_};
     serve_relay_ = on;
@@ -783,6 +843,9 @@ void Transport::SetRoute(PeerPath& path, const Endpoint& peer, u32 relays, const
     path.route_reason = reason;
     if (relays == 0) {
         LOG_INFO(Lib_Net, "P2P peer {}: direct again ({})", Describe(peer), reason);
+        if (config_.on_route) {
+            config_.on_route(fmt::format("route to {} direct again ({})", Describe(peer), reason));
+        }
         return;
     }
     std::string through;
@@ -799,6 +862,9 @@ void Transport::SetRoute(PeerPath& path, const Endpoint& peer, u32 relays, const
     }
     LOG_INFO(Lib_Net, "P2P peer {}: through relay{} {} ({})", Describe(peer),
              std::popcount(relays) > 1 ? "s" : "", through, reason);
+    if (config_.on_route) {
+        config_.on_route(fmt::format("route to {} through {} ({})", Describe(peer), through, reason));
+    }
 }
 
 // Both ends of a pair must settle on the same relay, but neither knows the other's round trips.
@@ -900,7 +966,7 @@ void Transport::ChooseRoute(const Endpoint& to, Clock::time_point now, bool* dir
 }
 
 void Transport::OnReceive(std::span<const u8> packet, const Endpoint& from, Clock::time_point now) {
-    if (plain_peer_ && from == *plain_peer_) {
+    if (std::ranges::find(plain_peers_, from) != plain_peers_.end()) {
         if (plain_.size() < MaxPlainQueue) {
             plain_.emplace_back(packet.begin(), packet.end());
         }
@@ -1141,7 +1207,7 @@ void Transport::HandlePacket(std::span<const u8> packet, const Endpoint& from,
         break;
     case Codec::Kind::Datagram:
         CountReceived(from, packet.size(), now);
-        HandleDatagram(decoded, from);
+        HandleDatagram(decoded, from, now);
         break;
     case Codec::Kind::Signaling: {
         const size_t channel =
@@ -1149,6 +1215,8 @@ void Transport::HandlePacket(std::span<const u8> packet, const Endpoint& from,
         if (channel < signaling_.size() &&
             signaling_[channel].size() < config_.signaling_queue_packets) {
             signaling_[channel].emplace_back(std::move(decoded.payload), from);
+        } else {
+            ++signaling_dropped_;
         }
         break;
     }
@@ -1157,22 +1225,31 @@ void Transport::HandlePacket(std::span<const u8> packet, const Endpoint& from,
     }
 }
 
-void Transport::HandleDatagram(Codec::Decoded& decoded, const Endpoint& from) {
+void Transport::HandleDatagram(Codec::Decoded& decoded, const Endpoint& from,
+                               Clock::time_point now) {
     const auto it = datagram_bindings_.find(decoded.dst_vport);
     if (it == datagram_bindings_.end()) {
+        ++unbound_[decoded.dst_vport];
         return;
     }
     DatagramBinding& binding = *it->second;
     if (binding.peer &&
         !(binding.peer->first == from && binding.peer->second == decoded.src_vport)) {
+        ++foreign_[decoded.dst_vport];
         return; // not from the connected peer
     }
     if (binding.bytes + decoded.payload.size() > config_.datagram_queue_bytes) {
         ++traffic_[from].dropped;
+        for (ReceiveStats* stats : {&binding.total, &binding.recent}) {
+            ++stats->dropped;
+            stats->dropped_bytes += decoded.payload.size();
+        }
         return; // queue full, drop like UDP
     }
     binding.bytes += decoded.payload.size();
-    binding.queue.push_back({std::move(decoded.payload), from, decoded.src_vport});
+    binding.total.peak_bytes = std::max(binding.total.peak_bytes, binding.bytes);
+    binding.recent.peak_bytes = std::max(binding.recent.peak_bytes, binding.bytes);
+    binding.queue.push_back({std::move(decoded.payload), from, decoded.src_vport, now});
     binding.readiness->readable.Set(true);
 }
 
@@ -1370,6 +1447,7 @@ IoResult DatagramSocket::RecvFrom(std::span<u8> out, bool peek, Endpoint* from, 
         *from_vport = packet.src_vport;
     }
     if (!peek) {
+        binding_->NoteWait(Clock::now() - packet.arrived);
         binding_->bytes -= packet.payload.size();
         binding_->queue.pop_front();
         if (binding_->queue.empty()) {
@@ -1406,6 +1484,13 @@ bool DatagramSocket::GetPeer(Endpoint* peer, u16* peer_vport) const {
 Protection DatagramSocket::GetProtection() const {
     std::scoped_lock lock{transport_->mutex_};
     return protection_;
+}
+
+ReceiveStats DatagramSocket::Stats() const {
+    std::scoped_lock lock{transport_->mutex_};
+    ReceiveStats stats = binding_ ? binding_->total : ReceiveStats{};
+    stats.queue_bytes = transport_->config_.datagram_queue_bytes;
+    return stats;
 }
 
 void DatagramSocket::Close() {

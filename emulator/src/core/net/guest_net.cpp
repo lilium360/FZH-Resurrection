@@ -1319,6 +1319,15 @@ NetResult P2PSocketRecvFrom(s32 id, void* buf, size_t len, bool peek, bool dontw
     });
 }
 
+NetResult P2PSocketGetStats(s32 id, P2P::ReceiveStats* stats) {
+    const auto s = g_objects.Get<GuestSocket>(id);
+    if (!s || !s->p2p_dgram) {
+        return NetResult::Fail(s ? Error::Inval : Error::BadF);
+    }
+    *stats = s->p2p_dgram->Stats();
+    return NetResult::Ok();
+}
+
 NetResult P2PSocketGetName(s32 id, u16* udp_port, u16* vport) {
     const auto s = g_objects.Get<GuestSocket>(id);
     if (!s || !s->IsP2P()) {

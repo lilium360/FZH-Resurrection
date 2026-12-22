@@ -8,6 +8,12 @@ include(FetchContent)
     URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.zip
 )
 FetchContent_MakeAvailable(googletest)
+if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # Google Test 1.17 builds with warnings as errors and clang 21 warns about its char8_t printer.
+    foreach (t gtest gtest_main gmock gmock_main)
+        target_compile_options(${t} PUBLIC -Wno-unknown-warning-option -Wno-character-conversion)
+    endforeach()
+endif()
 
 set(TEST_TARGETS
     shadps4_settings_test
@@ -351,6 +357,89 @@ endif()
 gtest_discover_tests(shadps4_http_test
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     DISCOVERY_TIMEOUT 60
+)
+
+# ===========================================================================
+# Core::Net tests (host sockets, guest layer, P2P transport, TCP, wire codec)
+# ===========================================================================
+
+get_directory_property(NET_TEST_SSL_LIBS DIRECTORY ${CMAKE_SOURCE_DIR}/externals
+                       DEFINITION SSL_DEPENDENCIES)
+if (NOT NET_TEST_SSL_LIBS)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+    set(NET_TEST_SSL_LIBS OpenSSL::Crypto)
+endif()
+
+add_executable(shadps4_net_test
+    ${CMAKE_SOURCE_DIR}/src/core/net/guest_net.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/host_net.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_codec.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_crypto.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_transport.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_tcp.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/unreal_connection.cpp
+
+    # Logging
+    ${CMAKE_SOURCE_DIR}/src/core/emulator_settings.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/emulator_state.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/path_util.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/assert.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/error.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/string_util.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/logging/log.cpp
+    stubs/common_stub.cpp
+    stubs/scm_rev_stub.cpp
+    stubs/sdl_stub.cpp
+    stubs/core_stub.cpp
+
+    network/test_net_host.cpp
+    network/test_net_p2p_codec.cpp
+    network/test_net_p2p_guest.cpp
+    network/test_net_p2p_tcp.cpp
+    network/test_p2p_transport.cpp
+    network/test_unreal_connection.cpp
+    network/test_join_tracker.cpp
+)
+list(APPEND TEST_TARGETS shadps4_net_test)
+
+target_include_directories(shadps4_net_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}
+)
+target_compile_features(shadps4_net_test PRIVATE cxx_std_23)
+target_link_libraries(shadps4_net_test PRIVATE
+    GTest::gtest_main
+    fmt::fmt
+    magic_enum::magic_enum
+    nlohmann_json::nlohmann_json
+    toml11::toml11
+    SDL3::SDL3
+    spdlog::spdlog
+    ${NET_TEST_SSL_LIBS}
+)
+if (WIN32)
+    target_link_libraries(shadps4_net_test PRIVATE onecore ws2_32 wepoll)
+    target_compile_definitions(shadps4_net_test PRIVATE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        NTDDI_VERSION=0x0A000006
+        _WIN32_WINNT=0x0A00
+        WINVER=0x0A00
+    )
+    if (MSVC)
+        target_compile_definitions(shadps4_net_test PRIVATE
+            _CRT_SECURE_NO_WARNINGS
+            _CRT_NONSTDC_NO_DEPRECATE
+            _SCL_SECURE_NO_WARNINGS
+            _TIMESPEC_DEFINED
+        )
+    endif()
+endif()
+
+gtest_discover_tests(shadps4_net_test
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    DISCOVERY_TIMEOUT 60
+    PROPERTIES TIMEOUT 300
 )
 
 # ===========================================================================

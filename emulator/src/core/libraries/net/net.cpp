@@ -31,6 +31,7 @@
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net.h"
 #include "core/libraries/net/net_error.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_log.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_p2p_ioctl.h"
@@ -2013,6 +2014,9 @@ s32 PS4_SYSV_ABI sceNetRecvfrom(OrbisNetId s, void* buf, u64 len, s32 flags, Orb
         if (addr != nullptr && paddrlen != nullptr) {
             NoteP2PPeer(s, false, addr, *paddrlen);
             TraceP2PDatagram(s, false, buf, r, addr, *paddrlen);
+            if ((flags & ORBIS_NET_MSG_PEEK) == 0) {
+                GameConnection::NoteDatagram(s, false, buf, r, addr, *paddrlen);
+            }
         }
     }
     LOG_TRACE(Lib_Net, "s = {}, len = {}, flags = {:#x} -> {}{}", s, len, flags,
@@ -2311,6 +2315,7 @@ s32 PS4_SYSV_ABI sceNetSendto(OrbisNetId s, const void* buf, u64 len, s32 flags,
         CountTraffic(s, true, r);
         NoteP2PPeer(s, true, addr, addrlen);
         TraceP2PDatagram(s, true, buf, r, addr, addrlen);
+        GameConnection::NoteDatagram(s, true, buf, r, addr, addrlen);
     }
     LOG_TRACE(Lib_Net, "s = {}, len = {}, flags = {:#x}, to = {} -> {}", s, len, flags,
               addr != nullptr ? FormatSockaddr(addr, addrlen) : "connected peer",
@@ -2433,6 +2438,10 @@ s32 PS4_SYSV_ABI sceNetSetsockopt(OrbisNetId s, s32 level, s32 optname, const vo
         case ORBIS_NET_SO_RCVBUF: {
             if (!has_int || value <= 0) {
                 return SetErrno(ORBIS_NET_EINVAL);
+            }
+            if (info.p2p) {
+                LOG_INFO(Lib_Net, "P2P socket {}: the title asks for a {} buffer of {} bytes", s,
+                         optname == ORBIS_NET_SO_SNDBUF ? "send" : "receive", value);
             }
             value = std::min(value, MaxSocketBuffer);
             Core::Net::SocketUpdateAttributes(s, [&](Core::Net::SocketAttributes& a) {
@@ -2695,9 +2704,20 @@ s32 PS4_SYSV_ABI sceNetSocketAbort(OrbisNetId s, s32 flags) {
 }
 
 s32 PS4_SYSV_ABI sceNetSocketClose(OrbisNetId s) {
+    P2P::ReceiveStats stats;
+    const bool datagrams = Core::Net::P2PSocketGetStats(s, &stats).error == Error::Ok;
     const auto r = Core::Net::SocketClose(s);
     if (r.error == Error::Ok) {
         LogSocketClosed(s);
+        if (datagrams && stats.peak_bytes != 0) {
+            LOG_INFO(Lib_Net,
+                     "P2P socket {} received up to {} bytes at once (queue of {}), {} datagrams / {} "
+                     "bytes dropped, longest wait to be read {} ms",
+                     s, stats.peak_bytes, stats.queue_bytes, stats.dropped, stats.dropped_bytes,
+                     std::chrono::duration_cast<std::chrono::milliseconds>(stats.longest_wait)
+                         .count());
+        }
+        GameConnection::SocketClosed(s);
     }
     return Return(r);
 }

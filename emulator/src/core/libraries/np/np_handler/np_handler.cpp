@@ -12,6 +12,7 @@
 #include "common/logging/log.h"
 #include "common/time_of_day.h"
 #include "core/emulator_settings.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/np/np_error.h"
@@ -527,6 +528,8 @@ void NpHandler::WorkerThread() {
         for (s32 uid : dropped) {
             LOG_WARNING(NpHandler, "user_id={} connection dropped (network) at {}; will retry", uid,
                         Common::TimeOfDay());
+            Net::GameConnection::NoteEvent("connection to the server lost");
+            NpMatching2::NoteSignedOut();
             DisconnectUser(uid);   // reports SignedOut + stops/removes the dead client
             MarkForReconnect(uid); // schedule transparent reconnect (network drop, not logout)
         }
@@ -572,6 +575,7 @@ void NpHandler::TryReconnect() {
         if (ok || m_clients.count(uid)) {
             m_reconnect.erase(uid);
             LOG_INFO(NpHandler, "user_id={} reconnected to shadNet at {}", uid, Common::TimeOfDay());
+            Net::GameConnection::NoteEvent("signed in to the server again");
         } else if (auto it = m_reconnect.find(uid); it != m_reconnect.end()) {
             it->second.backoff = std::min(it->second.backoff * 2, kMaxBackoff);
             it->second.next_attempt = std::chrono::steady_clock::now() + it->second.backoff;

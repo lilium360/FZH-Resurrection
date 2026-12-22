@@ -10,6 +10,7 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "core/libraries/net/net.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_util.h"
 #include "core/libraries/network/netctl.h"
@@ -85,6 +86,12 @@ void QueueMatching2SignalingEvent(ContextObject& ctx, OrbisNpMatching2RoomId roo
                   room_id, member_id, static_cast<u16>(event));
         return;
     }
+
+    Net::GameConnection::NoteEvent(
+        event == ORBIS_NP_MATCHING2_SIGNALING_EVENT_DEAD
+            ? fmt::format("connection to member {} of room {} dead ({:#x})", member_id, room_id,
+                          static_cast<u32>(error_code))
+            : fmt::format("connection to member {} of room {} established", member_id, room_id));
 
     PendingEvent ev{};
     ev.type = PendingEvent::SIGNALING_CB;

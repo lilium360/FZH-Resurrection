@@ -35,6 +35,10 @@ static constexpr ShadSocketHandle SHAD_INVALID_SOCK = -1;
 #define SHAD_CLOSE(s) ::close(s)
 #endif
 
+namespace shadnet {
+class ReportJoinRequest;
+}
+
 namespace ShadNet {
 
 // Protocol constants
@@ -131,6 +135,7 @@ enum class CommandType : u16 {
     // Not in upstream shadNet: servers without a UDP listener are told our public UDP address.
     SetSignalingAddr = 1000,
     GetRelays = 1001,
+    ReportJoin = 1002,
 };
 
 enum class NotificationType : u16 {
@@ -400,6 +405,8 @@ public:
     // Asks for the relays other players serve, saying whether we serve one ourselves and which
     // of the relays listed before answered us. The answer comes through onRelays.
     u64 GetRelays(bool serving, const std::vector<std::pair<std::string, u16>>& reachable);
+    // How a join of another player's room went, for the server's statistics.
+    u64 ReportJoin(const shadnet::ReportJoinRequest& report);
 
 private:
     void ConnectThread();
