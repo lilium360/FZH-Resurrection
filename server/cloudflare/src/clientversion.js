@@ -12,7 +12,7 @@ import { encodeProto, shadnet } from "./proto.js";
 const PATTERN = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
 const VERSION_NOT_ACCEPTED = 1; // NotifyClientRejected.reason
 
-export const UPDATE_MESSAGE = "Update required: open the FZH: Resurrection launcher and install the latest version to play online.";
+export const UPDATE_MESSAGE = "Update required: open the FZH:Resurrection launcher and install the latest version to play online.";
 
 // [major, minor, patch], or null.
 export function parseVersion(text) {

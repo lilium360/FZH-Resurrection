@@ -110,7 +110,7 @@ pub fn update_required(minimum: &str) -> BackendError {
     BackendError::new(
         "update_required",
         "backend.update_required",
-        format!("This version of the launcher is too old to play online: the server asks for {minimum} or later. Install the update."),
+        format!("This launcher is too old. The server needs version {minimum} or later."),
     )
     .with("version", minimum)
 }
