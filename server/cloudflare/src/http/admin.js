@@ -16,7 +16,8 @@ export const ADMIN_ACCOUNTS_PATH = "/admin/v1/accounts";
 // /admin/v1/flags, under the same gate: GET the flags, PUT a JSON object of the ones to change
 // ({"doubleXp": true}, {"privateRewards": 0.5}); both answer with all of them. doubleXp and
 // doubleCoins are switches (true or false, off at first); privateRewards is the share of the XP
-// and Coins of a private match that players keep, from 0 to 1 (1 at first: all of it).
+// and Coins of a private match that players keep, from 0 to 1 (1 at first: all of it); minVersion is
+// the oldest launcher that may sign in, "x.y.z" ("" at first: any).
 export const ADMIN_FLAGS_PATH = "/admin/v1/flags";
 const PATH = /^\/admin\/v1\/accounts\/([^/]+)(\/player)?$/;
 
@@ -107,9 +108,10 @@ export async function adminFlags(hub, request) {
     }
     const names = isDict(changes) ? Object.keys(changes) : [];
     if (names.length === 0 || !names.every((n) => validFlagValue(n, changes[n]))) {
-        return json(400, { error: "invalid_request", message: `Send a JSON object of values for: ${FLAG_NAMES.join(", ")} (doubleXp and doubleCoins true or false, privateRewards from 0 to 1).` });
+        return json(400, { error: "invalid_request", message: `Send a JSON object of values for: ${FLAG_NAMES.join(", ")} (doubleXp and doubleCoins true or false, privateRewards from 0 to 1, minVersion "x.y.z" or "").` });
     }
     for (const name of names) hub.flags.set(name, changes[name]);
+    if (names.includes("minVersion")) hub.turnAwayOldLaunchers();
     return json(200, hub.flags.all());
 }
 

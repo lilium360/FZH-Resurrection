@@ -1,11 +1,13 @@
 import { AUTH_CODE_LIFETIME } from "../authcodes.js";
+import { rejection, shortVersion, tooOld } from "../clientversion.js";
 import { AWAY_SECONDS } from "../connections.js";
 import { DbError } from "../database.js";
 import { reply } from "../dispatcher.js";
+import { notifySelf } from "../notify.js";
 import { constantTimeEqual, generateSalt, generateToken, hashPassword } from "../password.js";
 import { onSessionOffline, onSessionOnline, shownOnline } from "../presence.js";
 import { decodeProto, encodeProto, shadnet, u64 } from "../proto.js";
-import { ErrorType } from "../protocol.js";
+import { ErrorType, Notification } from "../protocol.js";
 import { freshMatching, getSession, setSession, signedInSession, signOut, socketsOfUser } from "../session.js";
 import { roomsOf } from "./matching.js";
 import { unixSeconds } from "../clock.js";
@@ -132,6 +134,14 @@ export function login({ hub, ws, session, reader }) {
     if (!req) {
         return reply(ErrorType.Malformed);
     }
+    // Before the password, which is costly to check: a launcher that is turned away tries again every
+    // 15 seconds. A game that only lost its connection may finish its match.
+    const { minVersion } = hub.flags.all();
+    if (req.resumeToken === "" && tooOld(req.clientVersion, minVersion)) {
+        const body = rejection(req.clientVersion, minVersion);
+        notifySelf(ws, Notification.ClientRejected, body);
+        return reply(ErrorType.ClientTooOld, body);
+    }
     const account = checkUser(hub.db, req.npid, req.password);
     if (!account) {
         return reply(ErrorType.LoginInvalidPassword);
@@ -161,6 +171,7 @@ export function login({ hub, ws, session, reader }) {
         titleId: req.titleId,
         titleName: req.titleName,
         features: req.features,
+        version: shortVersion(req.clientVersion),
     });
     setSession(ws, signedIn);
     // A new clients entry starts without the WebAPI presence of an earlier session.

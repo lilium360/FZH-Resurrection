@@ -2,13 +2,15 @@ import { DurableObject } from "cloudflare:workers";
 import { AuthCodeStore } from "./authcodes.js";
 import { dispatcher } from "./commands/index.js";
 import { cleanupMatchingOnDisconnect, roomNow } from "./commands/matching.js";
+import { rejection, tooOld } from "./clientversion.js";
 import { Connections } from "./connections.js";
 import { Database } from "./database.js";
 import { FlagStore } from "./flags.js";
 import { FramingError, buildReply, buildServerInfo, parsePacket } from "./framing.js";
 import { PayloadReader } from "./payload.js";
 import { onSessionOffline } from "./presence.js";
-import { ErrorType, PacketType } from "./protocol.js";
+import { notifySelf } from "./notify.js";
+import { ErrorType, Notification, PacketType } from "./protocol.js";
 import { JoinReports } from "./joinreport.js";
 import { MatchingStore } from "./matching/store.js";
 import { ScoreStore } from "./scores.js";
@@ -208,6 +210,18 @@ export class Hub extends DurableObject {
         if (!this.connections.isAway(ws)) signOut(ws);
         cleanupMatchingOnDisconnect(this, session);
         onSessionOffline(this, session);
+    }
+
+    // The minimum version went up: the launchers below it are told now, not at their next sign-in,
+    // which may only come with the game. Who is playing goes on until the game is closed.
+    turnAwayOldLaunchers() {
+        const { minVersion } = this.flags.all();
+        for (const ws of this.ctx.getWebSockets()) {
+            const s = getSession(ws);
+            if (!s.authenticated || s.titleId !== "" || !tooOld(s.version ?? "", minVersion)) continue;
+            notifySelf(ws, Notification.ClientRejected, rejection(s.version ?? "", minVersion));
+            this.closeSocket(ws, CLOSE_NORMAL, "update required");
+        }
     }
 
     // Ends the sessions of the players that did not come back, and drops the connections of the

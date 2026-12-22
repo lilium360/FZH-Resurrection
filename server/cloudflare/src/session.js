@@ -31,7 +31,7 @@ const boundedTitle = (s) => (s.length <= MAX_TITLE_FIELD ? s : "");
 // `features` holds the ClientFeature bits of the login request.
 // `comId` is the communication id of the last score, TUS, TSS or trophy command (shadNet's
 // usageClientGame), "" until one arrives. `started` is the sign-in time for the session log.
-export function signedInSession(account, appearOffline, peerAddr, matching, { titleId = "", titleName = "", features = 0 } = {}) {
+export function signedInSession(account, appearOffline, peerAddr, matching, { titleId = "", titleName = "", features = 0, version = "" } = {}) {
     return {
         authenticated: true,
         userId: account.userId,
@@ -48,6 +48,7 @@ export function signedInSession(account, appearOffline, peerAddr, matching, { ti
         titleId: boundedTitle(titleId),
         titleName: boundedTitle(titleName),
         features: features >>> 0,
+        version,
         comId: "",
         started: unixSeconds(),
         // When this connection took the session over: later than `started` once it was resumed.

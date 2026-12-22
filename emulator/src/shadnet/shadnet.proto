@@ -35,6 +35,10 @@ message LoginRequest {
     uint64 last_notification = 9;
     // From the launcher: the game it had started on this PC has ended, however it ended.
     bool game_ended = 10;
+    // The launcher's version, x.y.z: its own, or that of the launcher which started the game. The
+    // server can ask for a minimum; one that is older gets ClientTooOld with a NotifyClientRejected.
+    // Clients that predate the field (launchers up to 0.8.0) send none and count as older than any.
+    string client_version = 11;
 }
 
 // Mid-session Appear-Offline toggle.
@@ -128,6 +132,7 @@ message NotifyClientRejected {
     uint32 reason  = 1;
     string message = 2;
     string version = 3;
+    string minimum = 4; // not in upstream shadNet: the oldest version accepted, x.y.z
 }
 
 // Score: board configuration

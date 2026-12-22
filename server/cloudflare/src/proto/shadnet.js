@@ -36,6 +36,7 @@ export const shadnet = $root.shadnet = (() => {
         LoginRequest.prototype.resumeToken = "";
         LoginRequest.prototype.lastNotification = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
         LoginRequest.prototype.gameEnded = false;
+        LoginRequest.prototype.clientVersion = "";
 
         LoginRequest.encode = function (m, w, q) {
             if (!w)
@@ -64,6 +65,8 @@ export const shadnet = $root.shadnet = (() => {
                 w.uint32(72).uint64(m.lastNotification);
             if (m.gameEnded != null && $Object.hasOwnProperty.call(m, "gameEnded") && m.gameEnded !== false)
                 w.uint32(80).bool(m.gameEnded);
+            if (m.clientVersion != null && $Object.hasOwnProperty.call(m, "clientVersion") && m.clientVersion !== "")
+                w.uint32(90).string(m.clientVersion);
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -185,6 +188,15 @@ export const shadnet = $root.shadnet = (() => {
                             m.gameEnded = v;
                         else
                             delete m.gameEnded;
+                        continue;
+                    }
+                case 11: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.clientVersion = v;
+                        else
+                            delete m.clientVersion;
                         continue;
                     }
                 }
@@ -1395,6 +1407,7 @@ export const shadnet = $root.shadnet = (() => {
         NotifyClientRejected.prototype.reason = 0;
         NotifyClientRejected.prototype.message = "";
         NotifyClientRejected.prototype.version = "";
+        NotifyClientRejected.prototype.minimum = "";
 
         NotifyClientRejected.encode = function (m, w, q) {
             if (!w)
@@ -1409,6 +1422,8 @@ export const shadnet = $root.shadnet = (() => {
                 w.uint32(18).string(m.message);
             if (m.version != null && $Object.hasOwnProperty.call(m, "version") && m.version !== "")
                 w.uint32(26).string(m.version);
+            if (m.minimum != null && $Object.hasOwnProperty.call(m, "minimum") && m.minimum !== "")
+                w.uint32(34).string(m.minimum);
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -1467,6 +1482,15 @@ export const shadnet = $root.shadnet = (() => {
                             m.version = v;
                         else
                             delete m.version;
+                        continue;
+                    }
+                case 4: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.minimum = v;
+                        else
+                            delete m.minimum;
                         continue;
                     }
                 }

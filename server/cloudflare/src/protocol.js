@@ -131,4 +131,6 @@ export const ErrorType = Object.freeze({
     CondFail: 32,
     Unsupported: 33,
     TooLarge: 34,
+    // Not in shadNet: the launcher has to be updated first (see clientversion.js).
+    ClientTooOld: 35,
 });
