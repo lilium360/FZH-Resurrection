@@ -19,6 +19,14 @@ The controller icons of the mod pak are checked against a real dump by hand: wit
 map (`FZH_MOD_ICONS` for another). `python tools/controller-icons.py --sheet <png>` redraws the icons
 and shows them all in one picture; commit the `controller-icons.bin` it writes.
 
+The tests of the emulator's network core (sockets, the P2P transport and its relays, the wire
+format, how a join is judged) are in `emulator/tests/network/`, most of them upstream's. They have
+their own build folder and need no game:
+
+```
+powershell -ExecutionPolicy Bypass -File emulator\test-net.ps1 [-Filter "P2PTransport.*"]
+```
+
 ## A local server
 
 On the same PC, with shadNet built from `server/shadnet/` (or a Linux machine with `server/bare/`):
@@ -113,10 +121,47 @@ The internet between the two is simulated, since on one PC everything arrives at
 
 `<out>\results.txt` has one row per cycle: the result (`ok`, `failed: <the game's message>`,
 `game connection closed`, ...), how many times the game opened its connection, and the times from
-the accept to the room and to the first game packet. `<out>\cycle-NN\` keeps the guest's log and
+the accept to the room and to the first game packet. The rest of the row is what each side's log
+says of the game's P2P port: datagrams dropped, the fullest the receive queue got, the longest a
+datagram waited to be read, packets sent in the busiest 10 seconds (the game sends in step with its
+frames), and the memory, handles and age in cycles of the host. `<out>\cycle-NN\` keeps the guest's log and
 the host's lines of that cycle; every line starts with the time of day, and the first 64 datagrams
 of each P2P socket are listed (`socket N datagram K of the first 64`), so the two can be read side
 by side. A cycle takes about two minutes, most of it the guest starting.
+
+More of the network can go wrong on request:
+
+- `--guest-loss 100` loses every packet of the guest: no connection can be made;
+- `--relay` drops what the two send each other directly and lists a relay served by a third, fake
+  player, as between two players behind routers that cannot be reached;
+- `--cut-host 20` cuts the host off the server for 20 seconds, 25 seconds after the invitation;
+- `--ghost` lets a fake player nobody can reach enter the lobby 15 seconds after the invitation;
+- `--mute-stun 12` keeps the host's public address from the server until 12 seconds after the
+  invitation (with `--restart-host-every 1`);
+- `--restart-host-every 40` starts the host afresh now and then, to tell what grows with its age
+  from what grows with the run.
+
+`--emulator <exe>` runs another build, to compare two under the same conditions. Leave the PC alone
+meanwhile, and `server/cloudflare/src` too: the local server restarts when a file there changes.
+
+## Reading how a game connection ended
+
+Each game connection (Unreal's, P2P port 7777) writes to the log when it ends, on both PCs:
+
+```
+P2P game connection with 1.2.3.4:3658 vport 7777 (socket 16) ended, close packet seen: closed by the
+peer's game 2310 ms after it opened, 0 ms ago; opened by us ...; last control message sent Join (9), ...
+  before it, -2400 ms: joined room 2
+  before it, -30 ms: room 2: destroyed, member 0 '', cause 5
+  datagram -35 ms received 9 bytes CLOSE [...]
+```
+
+`closed by this player's game` / `closed by the peer's game` is read from the packet that closes the
+connection; `not closed by either side` means that one side went silent. The game opens the
+connection twice in every join and closes the first one itself within a few hundred milliseconds
+(or about 4.5 seconds, when its main thread is busy): that one is no failure. The guest's log also
+has one `Join report` line per join, which is what the server counts (`joinReportStats` of the
+Worker's `Status` entrypoint, table `join_report`).
 
 The headset presentations can be tested without one: `SHADPS4_DBG_INVITE_BANNER=1` shows the
 friend picker in place of the invitation dialog's window, `SHADPS4_DBG_MSG_BANNER=1` shows the
