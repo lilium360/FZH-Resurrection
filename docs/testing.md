@@ -136,6 +136,7 @@ More of the network can go wrong on request:
 - `--relay` drops what the two send each other directly and lists a relay served by a third, fake
   player, as between two players behind routers that cannot be reached;
 - `--cut-host 20` cuts the host off the server for 20 seconds, 25 seconds after the invitation;
+  `--cut-guest 5` does it to the guest;
 - `--ghost` lets a fake player nobody can reach enter the lobby 15 seconds after the invitation;
 - `--mute-stun 12` keeps the host's public address from the server until 12 seconds after the
   invitation (with `--restart-host-every 1`);

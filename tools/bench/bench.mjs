@@ -14,6 +14,7 @@
 // --relay                  the two cannot reach each other directly, only through a relay that a
 //                          third player (a fake one) serves
 // --cut-host <s>           25 s after the invitation the host loses the server for s seconds
+// --cut-guest <s>          the same for the guest
 // --ghost                  15 s after the invitation a fake player whom nobody can reach enters the
 //                          lobby and stays
 // --mute-stun <s>          the server learns the host's address only s seconds after the invitation;
@@ -46,6 +47,7 @@ const SERVER_PORT = 8787;
 const STUN_PORT = 3478;
 const STUN_SECOND_PORT = 3479;
 const PROXY_PORT = 8788; // the host's way to the server
+const GUEST_PROXY_PORT = 8789;
 const RELAY = { addr: "127.0.0.2", port: 31316 }; // not the players' own address, whose relay they skip
 const TITLE_ID = "CUSA11182";
 const SERVER = `127.0.0.1:${SERVER_PORT}`;
@@ -56,14 +58,14 @@ const LOGIN_INPUTS = ["1 0.2 worn=1", "45 12 padrot=0,-11,0", "50 0.4 r2 padrot=
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, ghost: false, "mute-stun": 0, stay: false };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, ghost: false, "mute-stun": 0, stay: false };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
         if (!(name in o) && !["data", "out", "emulator"].includes(name)) throw new Error(`unknown option ${args[i]}`);
         o[name] = typeof o[name] === "boolean" ? true : args[++i];
     }
-    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "mute-stun"]) o[k] = Number(o[k]);
+    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "mute-stun"]) o[k] = Number(o[k]);
     o["guest-loss"] = o["guest-loss"] === null ? o.loss : Number(o["guest-loss"]);
     if (o.stay && o.scenario === "squad") throw new Error("--stay goes with --scenario single");
     if (!["single", "squad"].includes(o.scenario)) throw new Error("--scenario is single or squad");
@@ -238,7 +240,7 @@ const sessionsOf = (log) => [...log.matchAll(/\{"sessionId":"(001-[0-9a-f-]+)"\}
 const INSTANCE_FILES = ["config.json", "users.json", "host_overrides.json"];
 const userDir = (o, n) => path.join(o.data, n <= 1 ? "run" : `run${n}`, "user");
 
-function prepareInstance(o, n, account, port = SERVER_PORT) {
+function prepareInstance(o, n, account, port) {
     const dir = userDir(o, n);
     for (const f of ["config.json", "users.json"]) {
         if (!fs.existsSync(path.join(dir, f))) throw new Error(`${path.join(dir, f)} is missing: set the instance up with tools\\run.ps1 -Instance ${n} first`);
@@ -450,13 +452,14 @@ async function main() {
         server = await startServer(o);
         const [hostAccount, guestAccount, thirdAccount] = await makeAccounts();
         const proxy = await startProxy(PROXY_PORT, SERVER_PORT);
-        services.push(proxy);
+        const guestProxy = await startProxy(GUEST_PROXY_PORT, SERVER_PORT);
+        services.push(proxy, guestProxy);
         if (o.relay) {
             services.push(await startRelay(RELAY.addr, RELAY.port));
             services.push(await fakePlayer(thirdAccount, RELAY, true));
         }
         prepareInstance(o, o.host, hostAccount, PROXY_PORT);
-        prepareInstance(o, o.guest, guestAccount);
+        prepareInstance(o, o.guest, guestAccount, GUEST_PROXY_PORT);
         console.log(`local server ${SERVER}, accounts ${hostAccount.npid} and ${guestAccount.npid}, scenario ${o.scenario}, link ${o.delay}+${o.jitter} ms ${o.loss}% loss, notifications ${o["notify-delay"]} ms late`);
 
         // The host's whole input is the live script: LOGIN, TRAINING > PRIVATE, then one INVITE
@@ -522,6 +525,7 @@ async function main() {
                 const later = [];
                 if (o["mute-stun"] > 0) later.push([o["mute-stun"], () => mutedPorts.clear()]);
                 if (o["cut-host"] > 0) later.push([25, () => proxy.cut(o["cut-host"] * 1000)]);
+                if (o["cut-guest"] > 0) later.push([25, () => guestProxy.cut(o["cut-guest"] * 1000)]);
                 if (o.ghost) {
                     later.push([15, async () => {
                         const roomId = /signaling established: ctx=\d+ room=(\d+)/.exec(readLog(guest.log))?.[1];
