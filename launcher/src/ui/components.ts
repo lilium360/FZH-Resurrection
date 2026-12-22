@@ -406,9 +406,25 @@ export function updAction(cls: string): string {
   return `<button class="${cls}" data-upd="download">${th("screen.about.download")}</button>`;
 }
 
+/** The update the server asks for: it downloads by itself, whatever the setting, and cannot be put off. */
+export function requiredUpdate(): string {
+  const none = UPD.phase === "latest";
+  const text = none ? "screen.play.updateRequiredWait" : app.run ? "screen.play.updateRequiredGame" : "screen.play.updateRequiredNote";
+  const note = UPD.phase === "failed" ? trh(UPD.err) : th(text, { version: PR.outdated ?? "", current: UPD.cur });
+  const action =
+    UPD.phase === "failed" || none
+      ? `<button class="btn sm fill" data-upd="require">${th("screen.about.tryAgain")}</button>`
+      : ["available", "downloading", "ready"].includes(UPD.phase) && !app.run
+        ? updAction("btn sm fill")
+        : "";
+  return `<div class="b-ready hold b-need" role="alert"><span class="nb">${I("alert", 14)}</span><div><b>${th("screen.play.updateRequired")}</b><small>${note}</small></div>${UPD.next && UPD.notes.length ? updNotes() : ""}${action}</div>`;
+}
+
+const updNotes = (): string => `<button class="b-link" data-upd="notes">${th("screen.about.whatsNew")}</button>`;
+
 export const updBanner = (): string =>
   ["available", "downloading", "ready"].includes(UPD.phase) && !UPD.hidden
-    ? `<div class="b-upd">${I("box", 16)}<span><b>${esc(APP)}</b> ${th(UPD.phase === "ready" ? "screen.about.readyTitle" : "screen.about.versionAvailable", { version: UPD.next })}</span><button class="b-link" data-upd="notes">${th("screen.about.whatsNew")}</button>${updAction("btn sm fill")}<button class="x" data-upd="hide" aria-label="${th("screen.about.hideUpdate")}" data-tip="${th("screen.about.hideUpdate")}">${I("x", 14)}</button></div>`
+    ? `<div class="b-upd">${I("box", 16)}<span><b>${esc(APP)}</b> ${th(UPD.phase === "ready" ? "screen.about.readyTitle" : "screen.about.versionAvailable", { version: UPD.next })}</span>${updNotes()}${updAction("btn sm fill")}<button class="x" data-upd="hide" aria-label="${th("screen.about.hideUpdate")}" data-tip="${th("screen.about.hideUpdate")}">${I("x", 14)}</button></div>`
     : "";
 
 function ago(iso: string | null): string {

@@ -321,6 +321,8 @@ export interface AccountState {
   lastOnlineId: string;
   /** The server answered the launcher's last sign-in with "already signed in": another launcher, a game or another PC holds the account, and a launch is refused. */
   inUseElsewhere: boolean;
+  /** The oldest launcher version the server takes, when this one is older: it has to be updated to play online. */
+  updateRequired: string | null;
 }
 
 /** The account exists once this arrives: the code is shown once, even when `problem` says that storing it on this PC or signing in failed. */
@@ -475,6 +477,7 @@ export type BackendErrorCode =
   | "game_running"
   | "game_not_ready"
   | "busy"
+  | "update_required"
   | "shaders_pending"
   | "unsupported"
   | "io"
@@ -505,7 +508,7 @@ export interface BackendEvents {
   "cache-progress": ShaderCacheState;
   "shader-pack": ShaderPackState;
   friends: FriendsState;
-  /** The server refused the stored account and the launcher signed it out (`session` null), or `inUseElsewhere` changed. */
+  /** The server refused the stored account and the launcher signed it out (`session` null), or `inUseElsewhere` or `updateRequired` changed. */
   account: AccountState;
   invite: Invite;
   hosting: HostingState;

@@ -51,11 +51,13 @@ export function shell(): string {
           : th("shell.tipChooseFolder", screenParam("play"))
         : !PR.in
           ? th("shell.tipSignIn", screenParam("profile"))
-          : PR.elsewhere
-            ? th("shell.tipAccountInUse")
-            : SP.blocksPlay
-              ? th("shell.tipShadersPending")
-              : "";
+          : PR.outdated !== null
+            ? th("shell.tipUpdateRequired", screenParam("play"))
+            : PR.elsewhere
+              ? th("shell.tipAccountInUse")
+              : SP.blocksPlay
+                ? th("shell.tipShadersPending")
+                : "";
   const invisible = PR.in && SAVED.appearOffline;
   const side = `<h6 class="b-mh">${th("shell.mainMenu")}</h6><nav class="b-nav">${MENU.map(
     (n) => `${n[2] ? `<h6>${th(`nav.menuGroup.${n[2]}`)}</h6>` : ""}<button class="${app.scr === n[0] ? "on" : ""}" data-go="${n[0]}">${I(n[1], 17)}${th(`nav.menu.${n[0]}`)}${n[0] === "friends" ? badge : ""}</button>`,

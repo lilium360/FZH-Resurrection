@@ -47,6 +47,8 @@ export const PR = {
   newf: "",
   /** Another launcher, a game or another PC holds the account: a launch is refused until it lets go. */
   elsewhere: false,
+  /** The oldest launcher the server takes, when this one is older: no game until it is updated. */
+  outdated: null as string | null,
 };
 
 export const DP = { id: "", av: 0 as AvatarChoice, img: null as string | null };
@@ -152,7 +154,7 @@ export const dirty = (): boolean => dirtyS() || dirtyP();
 export const srvName = (): Msg =>
   SAVED.usePrivateServer ? { key: "server.private", params: { address: SAVED.privateServer } } : { key: "server.official" };
 
-export const canPlay = (): boolean => F.prep === 2 && PR.in && CACHE.status !== "warming" && !installing() && !shadersBusy();
+export const canPlay = (): boolean => F.prep === 2 && PR.in && PR.outdated === null && CACHE.status !== "warming" && !installing() && !shadersBusy();
 
 export function applySession(s: Session): void {
   PR.in = true;

@@ -290,7 +290,7 @@ Measured with update 1.43 (PKG files and target on separate NVMe drives): planni
 
 ### Game
 
-PLAY is enabled when the game is prepared and an account is signed in; nothing else is checked (no headset checks). While `AccountState.inUseElsewhere` is true (Account in use elsewhere, below) PLAY stays enabled, because pressing it is how the player tries again, but it is drawn in the warning colour with the tooltip `shell.tipAccountInUse`, and the Game screen shows the notice `screen.play.accountInUse` with `screen.play.accountInUseNote {id}` above "Ready to play".
+PLAY is enabled when the game is prepared and an account is signed in; nothing else is checked (no headset checks). While `AccountState.inUseElsewhere` is true (Account in use elsewhere, below) PLAY stays enabled, because pressing it is how the player tries again, but it is drawn in the warning colour with the tooltip `shell.tipAccountInUse`, and the Game screen shows the notice `screen.play.accountInUse` with `screen.play.accountInUseNote {id}` above "Ready to play". While `AccountState.updateRequired` is set (Minimum version, below) PLAY is disabled.
 
 | Command | Args | Result | What the Rust side does |
 |---|---|---|---|
@@ -457,6 +457,7 @@ Minimum version. The operator of a Cloudflare server can ask for a minimum launc
 
 - `shadnet::login` returns the error `update_required` `backend.update_required {version}`; `launch_game` and `start_shader_warmup` end with it, as with an account in use elsewhere.
 - `AccountState.updateRequired` is that version, or null. It changes with the answer to a sign-in, and at once when the minimum is raised while the launcher is connected (the server sends `NotifyClientRejected` and closes). A server that cannot be reached leaves it as it is; `sign_out` and a change of server clear it. The `account` event carries the new state.
+- The UI looks for the update and downloads it at once, also with `checkUpdates` off, or when the game ends if one is running. On the Game screen the notice `screen.play.updateRequired` takes the place of the update banner: progress, then "Restart to update", or "Try again" when the download failed or no newer version is out. It cannot be hidden. The mock has it with `?minimum=<x.y.z>` in its address.
 
 A community server that moved. When the community server goes to another address with its accounts (the same Online IDs and passwords), the launcher built for the new address would look for the account under a new key and not find the one this PC keeps. So at every start, before the monitor's first sign-in (`Account::carry_over` in `setup`), for each address of `FZH_FORMER_SERVERS` whose key differs from the community server's:
 

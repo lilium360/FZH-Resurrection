@@ -23,6 +23,7 @@ import {
   relaysBox,
   row,
   trh,
+  requiredUpdate,
   updAction,
   updBanner,
 } from "./components";
@@ -56,7 +57,7 @@ function updateRow(): string {
 
 export const SCREENS: Record<ScreenId, () => string> = {
   play() {
-    const top = updBanner() + `<div class="b-banner">${art()}</div>`;
+    const top = (PR.outdated === null ? updBanner() : requiredUpdate()) + `<div class="b-banner">${art()}</div>`;
     if (F.prep === 2 && F.base && F.update)
       return (
         top +

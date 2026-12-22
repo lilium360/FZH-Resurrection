@@ -218,6 +218,8 @@ export function createMockBackend(hooks: MockHooks): Backend {
   /** `?shaders=fail` in the mock's address: the first attempt fails; `?shaders=space`: refused for disk space, PLAY no longer held. */
   const shaderMode = new URLSearchParams(window.location.search).get("shaders");
   let shaderTries = 0;
+  /** `?minimum=0.2.0` in the mock's address: the server takes no launcher older than that. */
+  const updateRequired = new URLSearchParams(window.location.search).get("minimum");
   const emitPack = () => emit("shader-pack", clone(pack));
   const applyShaders = async () => {
     if (pack.status !== "pending" && pack.status !== "failed") return;
@@ -276,7 +278,7 @@ export function createMockBackend(hooks: MockHooks): Backend {
   /** After a sign-in: the monitor's answer for an account in use elsewhere, and an invitation. */
   const scheduleInvite = () => {
     window.setTimeout(() => {
-      if (session && inUse()) emit("account", { session: { ...session }, lastOnlineId: profile.onlineId, inUseElsewhere: true });
+      if (session && inUse()) emit("account", { session: { ...session }, lastOnlineId: profile.onlineId, inUseElsewhere: true, updateRequired });
     }, 1500);
     clearTimeout(inviteTimer);
     inviteTimer = window.setTimeout(() => {
@@ -289,7 +291,7 @@ export function createMockBackend(hooks: MockHooks): Backend {
     if (!session) return;
     log("log.event.accountRefused", `Network: the server no longer accepts the account ${session.onlineId}: signed out`, { id: session.onlineId });
     session = null;
-    emit("account", { session: null, lastOnlineId: profile.onlineId, inUseElsewhere: false });
+    emit("account", { session: null, lastOnlineId: profile.onlineId, inUseElsewhere: false, updateRequired });
   };
 
   const startGame = () => {
@@ -567,7 +569,7 @@ export function createMockBackend(hooks: MockHooks): Backend {
     },
 
     async getAccount() {
-      return { session: session && { ...session }, lastOnlineId: profile.onlineId, inUseElsewhere: inUse() };
+      return { session: session && { ...session }, lastOnlineId: profile.onlineId, inUseElsewhere: inUse(), updateRequired };
     },
     async signIn(onlineId, recoveryCode) {
       if (!ONLINE_ID.test(onlineId.trim())) throw badOnlineId();

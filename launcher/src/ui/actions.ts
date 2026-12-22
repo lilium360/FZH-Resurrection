@@ -322,6 +322,7 @@ export function discard(): void {
 export function signedOut(): void {
   PR.in = false;
   PR.elsewhere = false;
+  PR.outdated = null;
   app.invites = [];
   app.friends = { friends: [], incoming: [], outgoing: [] };
   Object.assign(DP, { id: PR.id, av: PR.av, img: PR.img });
@@ -389,6 +390,7 @@ async function takeAccount(): Promise<void> {
   const a = await attempt(() => backend.getAccount());
   if (!a) return;
   PR.elsewhere = a.inUseElsewhere;
+  PR.outdated = a.updateRequired;
   if (!a.session) {
     signedOut();
     return;
@@ -497,10 +499,17 @@ export async function save(): Promise<void> {
   else await commit(serverEdited());
 }
 
+/** The server takes no launcher this old: the update is looked for and downloaded, also with the updates switched off. */
+export async function requireUpdate(): Promise<void> {
+  if (PR.outdated === null || app.run) return;
+  if (UPD.phase === "available") await downloadUpdate();
+  else await checkUpdate(true);
+}
+
 /** `quiet`: the check at start, which shows nothing when it fails (the back end logs why). */
 export async function checkUpdate(quiet: boolean): Promise<void> {
   // Updates are looked for only with the switch on (Settings), so a test build is not replaced.
-  if (!SAVED.checkUpdates) {
+  if (!SAVED.checkUpdates && PR.outdated === null) {
     UPD.phase = "idle";
     if (!quiet) toast(t("meta.checkUpdates.note"));
     render();
@@ -517,17 +526,19 @@ export async function checkUpdate(quiet: boolean): Promise<void> {
     UPD.phase = u.available ? "available" : "latest";
     if (!quiet && !u.available) toast(t("toast.latestVersion"));
   } catch (e) {
-    UPD.phase = quiet ? "idle" : "failed";
+    UPD.phase = quiet && PR.outdated === null ? "idle" : "failed";
     UPD.err = failure(e);
   }
   render();
+  // The server may have asked for it while the check was under way.
+  if (UPD.phase === "available") await requireUpdate();
 }
 
 /** A refusal (game running, warm-up, installation) leaves the update as it was. */
 const refused = (e: unknown): boolean => e instanceof BackendError && (e.code === "game_running" || e.code === "busy");
 
 export async function downloadUpdate(): Promise<void> {
-  if (!SAVED.checkUpdates) return;
+  if (!SAVED.checkUpdates && PR.outdated === null) return;
   if (app.run) {
     toast(t("toast.closeBeforeUpdate"), true);
     return;
@@ -535,7 +546,7 @@ export async function downloadUpdate(): Promise<void> {
   UPD.phase = "downloading";
   UPD.prog = null;
   render();
-  toast(t("toast.downloading", { version: UPD.next }));
+  if (PR.outdated === null) toast(t("toast.downloading", { version: UPD.next }));
   try {
     await backend.downloadUpdate();
     UPD.phase = "ready";
