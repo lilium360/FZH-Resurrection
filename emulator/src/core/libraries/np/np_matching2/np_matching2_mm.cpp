@@ -157,8 +157,9 @@ void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
     u16 reported_port = 0;
     const bool serving = Net::ServeP2PRelay(true);
     auto next_relay_list = std::chrono::steady_clock::time_point{};
-    // After signing in again the address is already known, and the next STUN answer may be twenty
-    // seconds away: until the server has it, nobody can be told where to find us.
+    // After signing in again the address is known already and the server is told at once: until it
+    // has one, nobody can find us. The line may have changed too, so STUN is asked again.
+    Net::AskP2PStunNow();
     bool known = false;
     while (!stop->load() && client->IsConnected()) {
         u32 addr = 0;

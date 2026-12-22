@@ -486,6 +486,12 @@ bool IsP2PPeerRelayed(u32 addr, u16 port) {
     return state.transport && state.transport->IsRelayed(MakeEndpoint(addr, port));
 }
 
+void AskP2PStunNow() {
+    StunState& stun = Stun();
+    std::scoped_lock lock{stun.mutex};
+    stun.next_request = {};
+}
+
 void ConfigureP2P(u16 udp_port, u32 advertised_addr) {
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};

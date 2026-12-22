@@ -23,7 +23,8 @@ struct PeerInfo {
     bool sent_established = false;
     bool sent_dead = false; // one DEAD event per connection, whichever path notices first
     s64 active_since_us = 0;
-    s64 unresolved_since_us = 0; // the server had no address for it yet
+    s64 unresolved_since_us = 0; // the server has no address for it yet
+    s64 resolve_next_us = 0;     // when to ask again
     u32 ping_us = 0;
 };
 

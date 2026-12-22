@@ -34,6 +34,7 @@ constexpr s32 kMatching2ConnActive = 2;
 constexpr auto kMatching2EstablishDelay = std::chrono::milliseconds(1000);
 constexpr auto kStunPingInterval = std::chrono::seconds(5);
 constexpr s64 kResolveRetryUs = 500'000;
+constexpr s64 kResolveSlowRetryUs = 5'000'000; // once the title has been told
 constexpr s64 kResolveTimeoutUs = 30'000'000;
 constexpr s64 kKeepaliveIntervalMs = 45'000;
 
@@ -1244,7 +1245,7 @@ void StepPendingConnections() {
                 resend.push_back(transport_id);
                 break;
             case NpSignaling::HandshakeTimer::Step::GiveUp:
-                LOG_WARNING(Lib_NpSignaling, "No connection to '{}' after {} s, given up",
+                LOG_WARNING(Lib_NpSignaling, "No connection to '{}' after {} s, the title is told",
                             OnlineIdString(transport.online_id),
                             NpSignaling::HandshakeTimer::kGiveUpUs / 1'000'000);
                 timeout.push_back(transport_id);
@@ -1259,8 +1260,19 @@ void StepPendingConnections() {
         StartTransportHandshakeInitiator(transport_id);
     }
     for (const s32 transport_id : timeout) {
-        CloseTransportAndDispatchDead(transport_id, ORBIS_NP_SIGNALING_ERROR_TIMEOUT,
-                                      ORBIS_NP_MATCHING2_SIGNALING_ERROR_TIMEOUT);
+        bool shared = false;
+        {
+            NpSignaling::SignalingMutexGuard lock;
+            shared = HasSig1ConnectionForTransportLocked(transport_id);
+        }
+        if (shared) {
+            CloseTransportAndDispatchDead(transport_id, ORBIS_NP_SIGNALING_ERROR_TIMEOUT,
+                                          ORBIS_NP_MATCHING2_SIGNALING_ERROR_TIMEOUT);
+        } else {
+            // Room members stay: the handshake goes on and may still end in ESTABLISHED.
+            QueueMatching2DeadForTransport(transport_id,
+                                           ORBIS_NP_MATCHING2_SIGNALING_ERROR_TIMEOUT);
+        }
     }
 }
 
@@ -1293,7 +1305,7 @@ void ThreadMain() {
     LOG_DEBUG(Lib_NpSignaling, "Signaling runtime thread stopped");
 }
 
-// `unresolved_only` leaves alone the peers that already have a connection.
+// `unresolved_only` leaves alone all but the peers whose address is due to be asked for again.
 void StartMatching2Peers(NpMatching2::ContextObject& ctx, bool unresolved_only) {
     if (!ctx.signaling_callback) {
         return;
@@ -1311,15 +1323,17 @@ void StartMatching2Peers(NpMatching2::ContextObject& ctx, bool unresolved_only) 
 
     std::vector<PeerTarget> targets;
     {
+        const s64 now = NpSignaling::NowUs();
         auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
         cache->ForEachRoom([&](NpMatching2::OrbisNpMatching2RoomId room_id,
                                NpMatching2::RoomCache& room) {
             for (const auto& [member_id, member] : room.members) {
                 const auto peer = room.peers.find(member_id);
-                const bool unresolved =
-                    peer != room.peers.end() && peer->second.unresolved_since_us != 0;
+                const bool due = peer != room.peers.end() &&
+                                 peer->second.unresolved_since_us != 0 &&
+                                 now >= peer->second.resolve_next_us;
                 if (ShouldConnectToPeer(room, room.my_member_id, member_id) &&
-                    (unresolved || !unresolved_only)) {
+                    (due || !unresolved_only)) {
                     targets.push_back({room_id, member_id, member});
                 }
             }
@@ -1328,6 +1342,11 @@ void StartMatching2Peers(NpMatching2::ContextObject& ctx, bool unresolved_only) 
 
     std::vector<s32> pending_transports;
     for (const auto& target : targets) {
+        // Each address may take a round trip to the server, and Stop() waits for this thread.
+        if (unresolved_only && NpHandler::GetInstance().GetSignalingState().runtime_stop.load(
+                                   std::memory_order_relaxed)) {
+            return;
+        }
         const auto member_id = target.member_id;
         const auto& member = target.member;
 
@@ -1341,10 +1360,17 @@ void StartMatching2Peers(NpMatching2::ContextObject& ctx, bool unresolved_only) 
             }
             auto& peer = room->peers[member_id];
             peer.member_id = member_id;
-            if (peer.conn_id == 0 && peer.unresolved_since_us == 0 && !peer.sent_dead) {
-                peer.unresolved_since_us = NpSignaling::NowUs();
-                LOG_INFO(Lib_NpMatching2, "No address yet for member {} of room {}, asking again",
-                         member_id, target.room_id);
+            if (peer.conn_id == 0) {
+                const s64 now = NpSignaling::NowUs();
+                if (peer.unresolved_since_us == 0) {
+                    peer.unresolved_since_us = now;
+                    LOG_INFO(Lib_NpMatching2,
+                             "No address yet for member {} of room {}, asking again", member_id,
+                             target.room_id);
+                }
+                peer.resolve_next_us = now + (now - peer.unresolved_since_us < kResolveTimeoutUs
+                                                  ? kResolveRetryUs
+                                                  : kResolveSlowRetryUs);
             }
             continue;
         }
@@ -1369,20 +1395,27 @@ void StartMatching2Peers(NpMatching2::ContextObject& ctx, bool unresolved_only) 
             }
         }
 
-        auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
-        NpMatching2::RoomCache* const room = cache->FindRoom(target.room_id);
-        if (!room) {
-            continue;
+        bool left = true;
+        {
+            auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
+            NpMatching2::RoomCache* const room = cache->FindRoom(target.room_id);
+            if (room && room->members.contains(member_id)) {
+                left = false;
+                auto& peer = room->peers[member_id];
+                peer.conn_id = transport_id;
+                peer.member_id = member_id;
+                peer.addr = peer_addr;
+                peer.port = peer_port;
+                peer.unresolved_since_us = 0;
+                peer.status = status == NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_ACTIVE
+                                  ? kMatching2ConnActive
+                                  : kMatching2ConnPending;
+            }
         }
-        auto& peer = room->peers[member_id];
-        peer.conn_id = transport_id;
-        peer.member_id = member_id;
-        peer.addr = peer_addr;
-        peer.port = peer_port;
-        peer.unresolved_since_us = 0;
-        peer.status = status == NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_ACTIVE
-                          ? kMatching2ConnActive
-                          : kMatching2ConnPending;
+        if (left) { // while the server was asked for its address
+            std::erase(pending_transports, transport_id);
+            ReleaseUnusedTransport(transport_id);
+        }
     }
 
     SyncMatching2Peers();
@@ -1414,12 +1447,8 @@ void RetryUnresolvedMatching2Peers() {
                     if (peer.unresolved_since_us == 0 || !room.members.contains(member_id)) {
                         continue;
                     }
-                    if (now - peer.unresolved_since_us < kResolveTimeoutUs) {
-                        retry = true;
-                        continue;
-                    }
-                    peer.unresolved_since_us = 0;
-                    if (!peer.sent_dead) {
+                    retry |= now >= peer.resolve_next_us;
+                    if (now - peer.unresolved_since_us >= kResolveTimeoutUs && !peer.sent_dead) {
                         peer.sent_dead = true;
                         given_up.emplace_back(room_id, member_id);
                     }
@@ -1427,8 +1456,9 @@ void RetryUnresolvedMatching2Peers() {
             });
         }
         for (const auto& [room_id, member_id] : given_up) {
-            LOG_WARNING(Lib_NpMatching2, "The server never had an address for member {} of room {}",
-                        member_id, room_id);
+            LOG_WARNING(Lib_NpMatching2,
+                        "No address for member {} of room {} after {} s, the title is told",
+                        member_id, room_id, kResolveTimeoutUs / 1'000'000);
             NpMatching2::QueueMatching2SignalingEvent(
                 *ctx, room_id, member_id, NpMatching2::ORBIS_NP_MATCHING2_SIGNALING_EVENT_DEAD,
                 ORBIS_NP_MATCHING2_SIGNALING_ERROR_TIMEOUT);

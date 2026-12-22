@@ -253,8 +253,9 @@ public:
     // Addresses peers know us by (what the signaling server hands out), primary first. The
     // relay forwards packets sent to any of them.
     void SetRelayIdentity(std::vector<Endpoint> addresses);
-    // Replaces the relay list while peers are routed: relays that stay keep their state. Does
-    // nothing while the relay is off.
+    // Replaces the relay list while peers are routed: relays that stay keep their state, and one
+    // that is gone from the list but carries a peer is kept while it answers. Does nothing while
+    // the relay is off.
     void UpdateRelays(const std::vector<Endpoint>& relays);
     // The relays that answer our registrations.
     std::vector<Endpoint> ReachableRelays() const;
@@ -279,10 +280,11 @@ private:
         Endpoint address;
         Clock::time_point next_register{};
         Clock::time_point last_register{};
-        Clock::time_point last_forward{}; // a peer packet went through it
+        Clock::time_point last_forward{}; // a peer packet went through it, either way
         std::optional<Clock::time_point> unanswered_since; // oldest register without an answer
         std::optional<Clock::time_point> last_ack;
         std::optional<Clock::duration> rtt;
+        bool listed = true;    // in the last list; one that is not leaves once out of use
         bool usable = false;   // as last logged
         bool announced = false; // logged the current registration
     };
@@ -320,6 +322,7 @@ private:
     void SendDelayed(Clock::time_point now);
     Error SendViaRelay(std::span<const u8> packet, const Endpoint& to, const Endpoint& relay);
     void RelayTimer(Clock::time_point now);
+    void DropRelay(size_t index);
     void HandlePacket(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
     void HandleStreamSegment(std::span<const u8> bytes, const Endpoint& from,
                              Clock::time_point now);

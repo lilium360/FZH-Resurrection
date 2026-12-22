@@ -166,4 +166,27 @@ TEST_F(P2PTransport, ReachesAPeerThroughAnotherPlayersRelay) {
     EXPECT_EQ(from, AddressOf(a)); // under the sender's own address, not the relay's
     EXPECT_TRUE(a->IsRelayed(AddressOf(b)));
     EXPECT_FALSE(relay->IsRelayed(AddressOf(b)));
+
+    // The server restarts and its first list is empty: the relay that carries the peer stays.
+    a->UpdateRelays({});
+    b->UpdateRelays({});
+    EXPECT_EQ(a->ReachableRelays().size(), 1u);
+    while (in->RecvFrom(buffer, false, nullptr, nullptr).error == Error::Ok) {
+    }
+    EXPECT_TRUE(WaitUntil([&] {
+        out->SendTo(datagram, &to, 7777);
+        std::this_thread::sleep_for(20ms);
+        return in->RecvFrom(buffer, false, nullptr, nullptr).error == Error::Ok;
+    }));
+}
+
+TEST_F(P2PTransport, ForgetsAnIdleRelayThatLeavesTheList) {
+    const auto relay = MakeTransport();
+    relay->ServeRelay(true);
+    const auto a = MakeTransport();
+    a->SetRelay(RelayConfig{.relays = {AddressOf(relay)}});
+    a->SetRelayIdentity({AddressOf(a)});
+    ASSERT_TRUE(WaitUntil([&] { return a->ReachableRelays().size() == 1; }));
+    a->UpdateRelays({});
+    EXPECT_TRUE(a->ReachableRelays().empty());
 }

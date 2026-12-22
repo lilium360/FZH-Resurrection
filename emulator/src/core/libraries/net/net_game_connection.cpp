@@ -30,6 +30,7 @@ constexpr u16 GameVport = 7777;
 constexpr size_t MaxConnections = 32;
 constexpr size_t MaxEvents = 48;
 constexpr auto EventsShown = std::chrono::seconds{30};
+constexpr size_t FullReportsPerMinute = 12;
 
 // Socket, then the peer's address, port and vport: a player who connects again to a host does it
 // from another vport.
@@ -50,6 +51,7 @@ std::mutex g_mutex; // taken last: nothing is called with it held but the logger
 std::map<Key, Entry> g_connections;
 std::map<OrbisNetId, bool> g_game_sockets; // whether it is bound to GameVport
 std::deque<Event> g_events;
+std::deque<Clock::time_point> g_full_reports; // of the last minute
 
 std::string PeerName(const Key& key) {
     const auto& [s, addr, port, vport] = key;
@@ -65,6 +67,13 @@ void Report(const Key& key, Entry& entry, std::string_view why, Clock::time_poin
     const auto lines = entry.connection.Describe(now);
     LOG_INFO(Lib_Net, "P2P game connection with {} (socket {}) ended, {}: {}", PeerName(key),
              std::get<0>(key), why, lines.front());
+    while (!g_full_reports.empty() && now - g_full_reports.front() > std::chrono::minutes{1}) {
+        g_full_reports.pop_front();
+    }
+    if (g_full_reports.size() >= FullReportsPerMinute) {
+        return;
+    }
+    g_full_reports.push_back(now);
     for (const Event& event : g_events) {
         if (now - event.at < EventsShown) {
             LOG_INFO(Lib_Net, "  before it, -{} ms: {}",

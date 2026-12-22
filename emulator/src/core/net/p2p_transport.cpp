@@ -113,6 +113,7 @@ constexpr size_t RelayMaxUnconfirmed = 3;
 constexpr size_t RelayMaxPaths = 256;
 constexpr size_t MaxPlainQueue = 8;
 constexpr size_t MaxPlainPeers = 2;
+constexpr size_t MaxQueuedDatagrams = 16384; // tiny ones would cost far more than their bytes
 // The relay served to other players, with the limits of the standalone one.
 constexpr auto ServedLifetime = std::chrono::seconds(30);
 constexpr size_t ServedMaxClients = 64;
@@ -648,18 +649,16 @@ void Transport::UpdateRelays(const std::vector<Endpoint>& relays) {
     if (!relay_) {
         return;
     }
+    const auto now = Clock::now();
     for (size_t i = 0; i < relays_.size(); ++i) {
-        const Endpoint& address = relays_[i].address;
-        if (address.Family() == 0 || std::ranges::find(relays, address) != relays.end()) {
+        RelayServer& relay = relays_[i];
+        if (relay.address.Family() == 0) {
             continue;
         }
-        LOG_INFO(Lib_Net, "P2P relay {}: no longer listed", Describe(address));
-        relays_[i] = RelayServer{};
-        for (auto& [_, path] : relay_paths_) {
-            path.relay_rx[i].reset();
-            if (path.relay == i) {
-                path.relay.reset();
-            }
+        relay.listed = std::ranges::find(relays, relay.address) != relays.end();
+        // The list comes up short right after the server restarts, until everybody is back.
+        if (!relay.listed && !(RelayUsable(relay, now) && now - relay.last_forward < RelayConfirmed)) {
+            DropRelay(i);
         }
     }
     for (const Endpoint& address : relays) {
@@ -682,6 +681,17 @@ void Transport::UpdateRelays(const std::vector<Endpoint>& relays) {
         }
     }
     kick_.Signal();
+}
+
+void Transport::DropRelay(size_t index) {
+    LOG_INFO(Lib_Net, "P2P relay {}: no longer listed", Describe(relays_[index].address));
+    relays_[index] = RelayServer{};
+    for (auto& [_, path] : relay_paths_) {
+        path.relay_rx[index].reset();
+        if (path.relay == index) {
+            path.relay.reset();
+        }
+    }
 }
 
 std::vector<Endpoint> Transport::ReachableRelays() const {
@@ -781,11 +791,16 @@ void Transport::RelayTimer(Clock::time_point now) {
     if (!relay_ || relay_identity_.empty()) {
         return;
     }
-    for (RelayServer& relay : relays_) {
+    for (size_t i = 0; i < relays_.size(); ++i) {
+        RelayServer& relay = relays_[i];
         if (relay.address.Family() == 0) {
             continue;
         }
         const bool usable = RelayUsable(relay, now);
+        if (!relay.listed && (!usable || now - relay.last_forward >= RelayConfirmed)) {
+            DropRelay(i);
+            continue;
+        }
         if (relay.usable && !usable) {
             LOG_WARNING(Lib_Net, "P2P relay {}: no answer, not used until it answers again",
                         Describe(relay.address));
@@ -1159,6 +1174,7 @@ void Transport::HandleRelayPacket(size_t index, std::span<const u8> packet,
         }
         PeerPath& path = relay_paths_[peer];
         path.relay_rx[index] = now;
+        relay.last_forward = now;
         path.last_used = now;
         HandlePacket(body.subspan(RelayAddressSize), peer, now);
         break;
@@ -1239,7 +1255,8 @@ void Transport::HandleDatagram(Codec::Decoded& decoded, const Endpoint& from,
         ++foreign_[decoded.dst_vport];
         return; // not from the connected peer
     }
-    if (binding.bytes + decoded.payload.size() > binding.capacity) {
+    if (binding.bytes + decoded.payload.size() > binding.capacity ||
+        binding.queue.size() >= MaxQueuedDatagrams) {
         ++traffic_[from].dropped;
         for (ReceiveStats* stats : {&binding.total, &binding.recent}) {
             ++stats->dropped;

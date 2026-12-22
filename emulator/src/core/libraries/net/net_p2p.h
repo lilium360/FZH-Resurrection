@@ -43,6 +43,8 @@ bool ServeP2PRelay(bool on);
 // come in, with the address the internet sees us at (network order). The server is
 // stun.cloudflare.com:3478 unless SHADPS4_STUN_SERVER=host[:port] names another.
 bool P2PStunStep(u32* mapped_addr, u16* mapped_port);
+// The next step asks without waiting for its turn: our address may have changed.
+void AskP2PStunNow();
 
 // How the router in front of us hands out public ports, learnt by asking the STUN server on its
 // second port too (53, or SHADPS4_STUN_SECOND_PORT): a router that gives each destination another

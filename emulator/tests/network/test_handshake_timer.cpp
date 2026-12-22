@@ -35,6 +35,19 @@ TEST(HandshakeTimer, AnAnswerToThePeerPutsOffTheNextPacketButNotTheEnd) {
     EXPECT_EQ(timer.Next(30'000'001), Step::GiveUp);
 }
 
+TEST(HandshakeTimer, GoesOnMoreSlowlyAfterItFailed) {
+    HandshakeTimer timer;
+    timer.Next(1);
+    EXPECT_EQ(timer.Next(30'000'001), Step::GiveUp);
+    int sent = 0;
+    for (s64 now = 30'005'000; now <= 60'000'000; now += 5'000) {
+        const Step step = timer.Next(now);
+        ASSERT_NE(step, Step::GiveUp);
+        sent += step == Step::Send;
+    }
+    EXPECT_EQ(sent, 10);
+}
+
 TEST(HandshakeTimer, StartsAfreshWhenReset) {
     HandshakeTimer timer;
     timer.Next(1);
