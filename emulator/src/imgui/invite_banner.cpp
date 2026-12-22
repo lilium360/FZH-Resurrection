@@ -1579,6 +1579,9 @@ Answer DrawDesktop(int* row) {
     }
 
     const ImGuiIO& io = ImGui::GetIO();
+    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) {
+        return Answer::None; // a minimised window has no size, and a button must have one
+    }
     const float s = io.DisplaySize.x / 1920.0f;
     const ImVec2 size{PanelW * s, PanelHeight(content) * s};
     const float top = Centred(content) ? (io.DisplaySize.y - size.y) / 2.0f : 20.0f * s;
