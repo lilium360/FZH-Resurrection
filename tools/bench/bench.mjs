@@ -10,6 +10,14 @@
 // --delay/--jitter/--loss  one way, per instance: 28 ms gives the 55 ms round trip of a real evening
 // --notify-delay           ms before a server notification reaches the other players
 // --watch                  seconds the guest is left in the lobby before its outcome is read
+// --guest-loss             % of the guest's packets lost, instead of --loss
+// --relay                  the two cannot reach each other directly, only through a relay that a
+//                          third player (a fake one) serves
+// --cut-host <s>           25 s after the invitation the host loses the server for s seconds
+// --ghost                  15 s after the invitation a fake player whom nobody can reach enters the
+//                          lobby and stays
+// --mute-stun <s>          the server learns the host's address only s seconds after the invitation;
+//                          with --restart-host-every 1, since a host knows it from then on
 // --restart-host-every     cycles after which the host is started afresh, to tell what grows with
 //                          the host's age from what grows with the run (0 = never)
 // --scenario squad         the guest first accepts an invitation to the host's squad (sent here in
@@ -29,24 +37,29 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shadnet } from "../../server/cloudflare/src/proto.js";
 import { Command, HEADER_SIZE, PacketType } from "../../server/cloudflare/src/protocol.js";
+import { startProxy, startRelay } from "./network.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER_PORT = 8787;
 const STUN_PORT = 3478;
 const STUN_SECOND_PORT = 3479;
+const PROXY_PORT = 8788; // the host's way to the server
+const RELAY = { addr: "127.0.0.2", port: 31316 }; // not the players' own address, whose relay they skip
+const TITLE_ID = "CUSA11182";
 const SERVER = `127.0.0.1:${SERVER_PORT}`;
 const INVITE_POSE = "padrot=24,-18,0";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, ghost: false, "mute-stun": 0 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
         if (!(name in o) && !["data", "out", "emulator"].includes(name)) throw new Error(`unknown option ${args[i]}`);
         o[name] = typeof o[name] === "boolean" ? true : args[++i];
     }
-    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every"]) o[k] = Number(o[k]);
+    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "mute-stun"]) o[k] = Number(o[k]);
+    o["guest-loss"] = o["guest-loss"] === null ? o.loss : Number(o["guest-loss"]);
     if (!["single", "squad"].includes(o.scenario)) throw new Error("--scenario is single or squad");
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
     o.out ??= path.join(repo, "test-runs", `bench-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
@@ -56,11 +69,12 @@ function options() {
 
 // ---- local services --------------------------------------------------------------------------
 
-// A STUN server for the emulators: answers a binding request with the address it came from.
-function startStun(port) {
+// A STUN server for the emulators: answers a binding request with the address it came from, unless
+// it came from one of the ports in `muted`.
+function startStun(port, muted) {
     const socket = dgram.createSocket("udp4");
     socket.on("message", (msg, from) => {
-        if (msg.length < 20 || msg.readUInt16BE(0) !== 0x0001) return;
+        if (msg.length < 20 || msg.readUInt16BE(0) !== 0x0001 || muted.has(from.port)) return;
         const reply = Buffer.alloc(32);
         reply.writeUInt16BE(0x0101, 0);
         reply.writeUInt16BE(12, 2);
@@ -126,7 +140,7 @@ function packet(command, id, type, message) {
 }
 
 class Bot {
-    static async signIn(account) {
+    static async signIn(account, titleId = "") {
         const bot = new Bot();
         bot.ws = new WebSocket(`ws://${SERVER}/shadnet`);
         bot.ws.binaryType = "arraybuffer";
@@ -142,7 +156,7 @@ class Bot {
             bot.ws.addEventListener("open", resolve);
             bot.ws.addEventListener("error", () => reject(new Error("no WebSocket to the local server")));
         });
-        const { error } = await bot.request(Command.Login, shadnet.LoginRequest, { npid: account.npid, password: account.password });
+        const { error } = await bot.request(Command.Login, shadnet.LoginRequest, { npid: account.npid, password: account.password, titleId });
         if (error !== 0) throw new Error(`sign-in of ${account.npid} failed with error ${error}`);
         return bot;
     }
@@ -169,7 +183,7 @@ class Bot {
 async function makeAccounts() {
     const tag = randomBytes(3).toString("hex");
     const accounts = [];
-    for (const role of ["Host", "Guest"]) {
+    for (const role of ["Host", "Guest", "Third"]) {
         const npid = `${role}_${tag}`; // an Online ID has at most 16 characters
         const password = randomBytes(32).toString("base64url");
         const r = await fetch(`http://${SERVER}/account/v1/register`, {
@@ -180,13 +194,21 @@ async function makeAccounts() {
         if (r.status !== 201) throw new Error(`registering ${npid}: HTTP ${r.status} ${await r.text()}`);
         accounts.push({ npid, password, email: `${npid.toLowerCase()}@users.invalid` });
     }
-    const [host, guest] = await Promise.all(accounts.map((a) => Bot.signIn(a)));
+    const [host, guest] = await Promise.all(accounts.slice(0, 2).map((a) => Bot.signIn(a)));
     await host.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[1].npid });
     await guest.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[0].npid });
     accounts[0].token = await host.token();
     host.close();
     guest.close();
     return accounts;
+}
+
+// A player that is only a signed-in account at `address`: it serves the relay, or enters a room.
+async function fakePlayer(account, address, serving = false) {
+    const bot = await Bot.signIn(account, TITLE_ID);
+    await bot.request(Command.SetSignalingAddr, shadnet.SetSignalingAddrRequest, address);
+    if (serving) await bot.request(Command.GetRelays, shadnet.GetRelaysRequest, { serving: true });
+    return bot;
 }
 
 // An invitation to `sessionId` in the name of the account that owns `token`, as the emulator
@@ -210,7 +232,7 @@ const sessionsOf = (log) => [...log.matchAll(/\{"sessionId":"(001-[0-9a-f-]+)"\}
 const INSTANCE_FILES = ["config.json", "users.json", "host_overrides.json"];
 const userDir = (o, n) => path.join(o.data, n <= 1 ? "run" : `run${n}`, "user");
 
-function prepareInstance(o, n, account) {
+function prepareInstance(o, n, account, port = SERVER_PORT) {
     const dir = userDir(o, n);
     for (const f of ["config.json", "users.json"]) {
         if (!fs.existsSync(path.join(dir, f))) throw new Error(`${path.join(dir, f)} is missing: set the instance up with tools\\run.ps1 -Instance ${n} first`);
@@ -221,7 +243,7 @@ function prepareInstance(o, n, account) {
     }
     const config = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8"));
     config.General ??= {};
-    Object.assign(config.General, { shad_net_enabled: true, connected_to_network: true, shadnet_server: `ws://${SERVER}`, shadnet_webapi_server: `http://${SERVER}` });
+    Object.assign(config.General, { shad_net_enabled: true, connected_to_network: true, shadnet_server: `ws://127.0.0.1:${port}`, shadnet_webapi_server: `http://${SERVER}` });
     fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(config, null, 4));
     const users = JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8"));
     Object.assign(users.Users.user[0], {
@@ -252,7 +274,8 @@ function startInstance(o, n, { script, live = "", invite = {} }) {
         SHADPS4_STUN_SECOND_PORT: String(STUN_SECOND_PORT),
         SHADPS4_P2P_TEST_DELAY_MS: String(o.delay),
         SHADPS4_P2P_TEST_JITTER_MS: String(o.jitter),
-        SHADPS4_P2P_TEST_LOSS: String(o.loss),
+        SHADPS4_P2P_TEST_LOSS: String(n === o.guest ? o["guest-loss"] : o.loss),
+        SHADPS4_P2P_BLOCK_DIRECT: o.relay ? "1" : "0",
         SHADPS4_DBG_INVITE_AUTO: "2",
         FZH_LIVE_INPUT: live,
         ...invite,
@@ -331,7 +354,7 @@ export function outcome(log, accepts = 1) {
 
 // What one side's log says of the game's P2P port during the cycle: datagrams dropped, the fullest
 // its receive queue got, the longest a datagram waited to be read, packets sent in the busiest
-// 10 seconds (the game sends in step with its frames).
+// 10 seconds (the game sends in step with its frames), frames per second at the end.
 export function link(log) {
     const out = { dropped: 0, queuePeak: 0, longestWaitMs: 0, busiestSent: 0, receivedKB: 0 };
     for (const line of log.split(/\r?\n/)) {
@@ -348,6 +371,9 @@ export function link(log) {
         }
     }
     out.receivedKB = Math.round(out.receivedKB);
+    const frames = [...log.matchAll(/^(\d\d:\d\d:\d\d\.\d\d\d) .*HMD frame (\d+) eye 0/gm)].map((m) => [stamp(m[1] + " "), Number(m[2])]);
+    const [from, to] = [frames.at(-2), frames.at(-1)];
+    if (from && to[0] > from[0]) out.fps = Math.round(((to[1] - from[1]) * 1000) / (to[0] - from[0]));
     return out;
 }
 
@@ -371,6 +397,8 @@ function table(rows) {
         "guest wait ms": (r) => r.guest?.longestWaitMs,
         "guest sent/10s": (r) => r.guest?.busiestSent,
         "guest got KB": (r) => r.guest?.receivedKB,
+        "guest fps": (r) => r.guest?.fps,
+        "host fps": (r) => r.host?.fps,
         "host dropped": (r) => r.host?.dropped,
         "host wait ms": (r) => r.host?.longestWaitMs,
         "host MB": (r) => r.hostProcess?.mb,
@@ -392,12 +420,20 @@ async function main() {
     const started = [];
     let server;
     const stun = [];
+    const mutedPorts = new Set();
+    const services = [];
     const rows = [];
     try {
-        stun.push(await startStun(STUN_PORT), await startStun(STUN_SECOND_PORT));
+        stun.push(await startStun(STUN_PORT, mutedPorts), await startStun(STUN_SECOND_PORT, mutedPorts));
         server = await startServer(o);
-        const [hostAccount, guestAccount] = await makeAccounts();
-        prepareInstance(o, o.host, hostAccount);
+        const [hostAccount, guestAccount, thirdAccount] = await makeAccounts();
+        const proxy = await startProxy(PROXY_PORT, SERVER_PORT);
+        services.push(proxy);
+        if (o.relay) {
+            services.push(await startRelay(RELAY.addr, RELAY.port));
+            services.push(await fakePlayer(thirdAccount, RELAY, true));
+        }
+        prepareInstance(o, o.host, hostAccount, PROXY_PORT);
         prepareInstance(o, o.guest, guestAccount);
         console.log(`local server ${SERVER}, accounts ${hostAccount.npid} and ${guestAccount.npid}, scenario ${o.scenario}, link ${o.delay}+${o.jitter} ms ${o.loss}% loss, notifications ${o["notify-delay"]} ms late`);
 
@@ -414,14 +450,22 @@ async function main() {
                 await sleep(5000);
                 fs.copyFileSync(host.log, path.join(o.out, `host-before-cycle-${cycle}.txt`));
             }
-            base = [...lobbyInputs];
-            fs.writeFileSync(live, base.join("\n") + "\n");
-            // The emulator only follows a live script when it was also given as the input script.
-            host = await startInstance(o, o.host, { script: live, live, invite: { SHADPS4_DBG_INVITE_TO: guestAccount.npid } });
+            if (o["mute-stun"] > 0) mutedPorts.add(3657 + o.host);
+            // The first start of a new build can be too slow for the timed clicks (shaders made again,
+            // an antivirus looking at it): another start is not.
+            for (let attempt = 1; ; attempt++) {
+                base = [...lobbyInputs];
+                fs.writeFileSync(live, base.join("\n") + "\n");
+                // The emulator only follows a live script when it was also given as the input script.
+                host = await startInstance(o, o.host, { script: live, live, invite: { SHADPS4_DBG_INVITE_TO: guestAccount.npid } });
+                started.push(host.pid);
+                console.log("host starting; waiting for its lobby...");
+                if (await waitFor(host.log, /MmCreateJoinRoomA: ctx=/g, 2, 150)) break;
+                killTree(host.pid);
+                if (attempt === 3) throw new Error("the host did not reach its lobby (two rooms created) in 150 s, three times");
+                await sleep(5000);
+            }
             hostSince = cycle;
-            started.push(host.pid);
-            console.log("host starting; waiting for its lobby...");
-            if (!(await waitFor(host.log, /MmCreateJoinRoomA: ctx=/g, 2, 240))) throw new Error("the host did not reach its lobby (two rooms created) in 240 s");
             await sleep(15000);
         };
         await startHost(1);
@@ -444,7 +488,27 @@ async function main() {
                 const press = (Date.now() - host.started) / 1000 + 2;
                 base.push(`${press.toFixed(1)} 0.4 r2 ${INVITE_POSE}`);
                 fs.writeFileSync(live, base.join("\n") + "\n");
-                await sleep((o.watch + 6) * 1000);
+                let ghost;
+                const later = [];
+                if (o["mute-stun"] > 0) later.push([o["mute-stun"], () => mutedPorts.clear()]);
+                if (o["cut-host"] > 0) later.push([25, () => proxy.cut(o["cut-host"] * 1000)]);
+                if (o.ghost) {
+                    later.push([15, async () => {
+                        const roomId = /signaling established: ctx=\d+ room=(\d+)/.exec(readLog(guest.log))?.[1];
+                        if (!roomId) return;
+                        ghost = await fakePlayer(thirdAccount, { addr: "127.0.0.9", port: 9 });
+                        await ghost.request(Command.ContextStart, shadnet.ContextStartRequest, { ctxId: 1 });
+                        const { error } = await ghost.request(Command.JoinRoom, shadnet.JoinRoomRequest, { roomId: Number(roomId) });
+                        console.log(`fake player entered room ${roomId}: error ${error}`);
+                    }]);
+                }
+                const start = Date.now();
+                for (const [at, act] of later.sort((a, b) => a[0] - b[0])) {
+                    await sleep(Math.max(0, start + at * 1000 - Date.now()));
+                    await act();
+                }
+                await sleep(Math.max(0, start + (o.watch + 6) * 1000 - Date.now()));
+                ghost?.close();
             }
 
             const guestLog = readLog(guest.log);
@@ -471,7 +535,7 @@ async function main() {
     } finally {
         for (const pid of started) killTree(pid);
         if (!o["keep-server"]) killTree(server?.pid);
-        for (const socket of stun) socket.close();
+        for (const service of [...stun, ...services]) service.close();
         restoreInstance(o, o.host);
         restoreInstance(o, o.guest);
     }
