@@ -5,7 +5,7 @@
 //   node tools/bench/bench.mjs [--cycles 10] [--delay 28] [--jitter 4] [--loss 0]
 //                              [--notify-delay 150] [--watch 35] [--host 3] [--guest 4]
 //                              [--scenario single|squad] [--gap 1] [--restart-host-every 0]
-//                              [--data <launcher data folder>] [--out <folder>] [--keep-server]
+//                              [--stay] [--data <launcher data folder>] [--out <folder>] [--keep-server]
 //
 // --delay/--jitter/--loss  one way, per instance: 28 ms gives the 55 ms round trip of a real evening
 // --notify-delay           ms before a server notification reaches the other players
@@ -20,6 +20,8 @@
 //                          with --restart-host-every 1, since a host knows it from then on
 // --restart-host-every     cycles after which the host is started afresh, to tell what grows with
 //                          the host's age from what grows with the run (0 = never)
+// --stay                   the guest leaves with the lobby's EXIT and waits in its menu for the next
+//                          invitation, instead of being stopped and started again
 // --scenario squad         the guest first accepts an invitation to the host's squad (sent here in
 //                          the host's name), then the one to the lobby (--gap seconds, plus about 4 for the host to send it); the
 //                          outcome is that of the second join
@@ -48,10 +50,13 @@ const RELAY = { addr: "127.0.0.2", port: 31316 }; // not the players' own addres
 const TITLE_ID = "CUSA11182";
 const SERVER = `127.0.0.1:${SERVER_PORT}`;
 const INVITE_POSE = "padrot=24,-18,0";
+const EXIT_POSE = "padrot=24,-20.5,0"; // the lobby's button below INVITE
+const EXIT_CONFIRM_POSE = "padrot=1.5,-7,0"; // EXIT in the dialog that asks whether one is sure
+const LOGIN_INPUTS = ["1 0.2 worn=1", "45 12 padrot=0,-11,0", "50 0.4 r2 padrot=0,-11,0"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, ghost: false, "mute-stun": 0 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, ghost: false, "mute-stun": 0, stay: false };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
@@ -60,6 +65,7 @@ function options() {
     }
     for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "mute-stun"]) o[k] = Number(o[k]);
     o["guest-loss"] = o["guest-loss"] === null ? o.loss : Number(o["guest-loss"]);
+    if (o.stay && o.scenario === "squad") throw new Error("--stay goes with --scenario single");
     if (!["single", "squad"].includes(o.scenario)) throw new Error("--scenario is single or squad");
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
     o.out ??= path.join(repo, "test-runs", `bench-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
@@ -404,12 +410,28 @@ function table(rows) {
         "host MB": (r) => r.hostProcess?.mb,
         "host handles": (r) => r.hostProcess?.handles,
         "host age": (r) => r.hostAge,
+        left: (r) => r.left,
     };
     const cells = rows.map((r, i) => [i + 1, ...Object.values(columns).map((f) => f(r) ?? "")]);
     const head = ["cycle", ...Object.keys(columns)];
     const width = head.map((h, c) => Math.max(h.length, ...cells.map((r) => String(r[c]).length)));
     const line = (r) => r.map((v, c) => String(v).padEnd(width[c])).join("  ");
     return [line(head), ...cells.map(line)].join("\n");
+}
+
+// Presses the lobby's EXIT, confirms, and waits for the game to close its connection to the host and
+// for its main menu.
+async function leaveLobby(guest, live, inputs) {
+    const ended = /P2P game connection with .* ended/g;
+    const before = (readLog(guest.log).match(ended) ?? []).length;
+    const at = (Date.now() - guest.started) / 1000 + 2;
+    for (const [after, pose] of [[0, EXIT_POSE], [3, EXIT_CONFIRM_POSE]]) {
+        inputs.push(`${(at + after).toFixed(1)} 2 ${pose}`, `${(at + after + 1).toFixed(1)} 0.4 r2 ${pose}`);
+    }
+    fs.writeFileSync(live, inputs.join("\n") + "\n");
+    if (!(await waitFor(guest.log, ended, before + 1, 30))) return false;
+    await sleep(8000);
+    return true;
 }
 
 // ---- the run ---------------------------------------------------------------------------------
@@ -440,7 +462,7 @@ async function main() {
         // The host's whole input is the live script: LOGIN, TRAINING > PRIVATE, then one INVITE
         // press per cycle, appended when the guest is in its menu.
         const live = path.join(o.out, "host-input.txt");
-        const lobbyInputs = ["1 0.2 worn=1", "45 12 padrot=0,-11,0", "50 0.4 r2 padrot=0,-11,0", "80 50 padrot=-13,9,0", "88 0.4 r2 padrot=-13,9,0", `130 100000 ${INVITE_POSE}`];
+        const lobbyInputs = [...LOGIN_INPUTS, "80 50 padrot=-13,9,0", "88 0.4 r2 padrot=-13,9,0", `130 100000 ${INVITE_POSE}`];
         let base;
         let host;
         let hostSince;
@@ -470,11 +492,19 @@ async function main() {
         };
         await startHost(1);
 
+        const guestLive = path.join(o.out, "guest-input.txt");
+        let guestInputs;
+        let guest;
         for (let cycle = 1; cycle <= o.cycles; cycle++) {
             if (o["restart-host-every"] > 0 && cycle > 1 && (cycle - 1) % o["restart-host-every"] === 0) await startHost(cycle);
-            const guest = await startInstance(o, o.guest, { script: path.join(repo, "tools", "input", "invite-guest.txt") });
-            started.push(guest.pid);
-            const inMenu = await waitFor(guest.log, /MmCreateJoinRoomA: ctx=/g, 1, 180);
+            const guestBefore = guest ? readLog(guest.log).length : 0;
+            if (!guest) {
+                guestInputs = [...LOGIN_INPUTS, "60 2 padrot=0,0,0"];
+                fs.writeFileSync(guestLive, guestInputs.join("\n") + "\n");
+                guest = await startInstance(o, o.guest, o.stay ? { script: guestLive, live: guestLive } : { script: path.join(repo, "tools", "input", "invite-guest.txt") });
+                started.push(guest.pid);
+            }
+            const inMenu = guestBefore > 0 || (await waitFor(guest.log, /MmCreateJoinRoomA: ctx=/g, 1, 180));
             const hostBefore = readLog(host.log).length;
             let squadJoined = true;
             if (inMenu && o.scenario === "squad") {
@@ -511,9 +541,13 @@ async function main() {
                 ghost?.close();
             }
 
-            const guestLog = readLog(guest.log);
+            const guestLog = readLog(guest.log).slice(guestBefore);
             const hostProcess = processSize(host.pid);
-            killTree(guest.pid);
+            const left = o.stay && inMenu && (await leaveLobby(guest, guestLive, guestInputs));
+            if (!left) {
+                killTree(guest.pid);
+                guest = undefined;
+            }
             // The host hears that the guest is gone and writes how the connection ended.
             await sleep(3000);
             const hostLog = readLog(host.log).slice(hostBefore);
@@ -526,6 +560,10 @@ async function main() {
                 : !squadJoined
                   ? { result: "squad room not joined" }
                   : outcome(guestLog, o.scenario === "squad" ? 2 : 1);
+            // A guest to whom the lobby gives no character has a connection, but neither a panel, nor
+            // hands, nor a voice: the host receives nothing on the voice port.
+            if (row.result === "ok" && !/P2P port 12321: receive queue held/.test(hostLog)) row.result = "joined, no character";
+            if (o.stay) row.left = left;
             Object.assign(row, { guest: link(guestLog), host: link(hostLog), hostProcess, hostAge: cycle - hostSince + 1 });
             rows.push(row);
             console.log(`cycle ${cycle}: ${row.result}, guest dropped ${row.guest.dropped}, queue ${row.guest.queuePeak}, wait ${row.guest.longestWaitMs} ms`);

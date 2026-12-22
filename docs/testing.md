@@ -119,15 +119,16 @@ The internet between the two is simulated, since on one PC everything arrives at
 - `--notify-delay` (ms) holds back the server's notifications to the other players
   (`TEST_NOTIFY_DELAY_MS`, a variable of the Worker meant for local runs only).
 
-`<out>\results.txt` has one row per cycle: the result (`ok`, `failed: <the game's message>`,
-`game connection closed`, ...), how many times the game opened its connection, and the times from
-the accept to the room and to the first game packet. The rest of the row is what each side's log
-says of the game's P2P port: datagrams dropped, the fullest the receive queue got, the longest a
-datagram waited to be read, packets sent in the busiest 10 seconds (the game sends in step with its
-frames), and the memory, handles and age in cycles of the host. `<out>\cycle-NN\` keeps the guest's log and
-the host's lines of that cycle; every line starts with the time of day, and the first 64 datagrams
-of each P2P socket are listed (`socket N datagram K of the first 64`), so the two can be read side
-by side. A cycle takes about two minutes, most of it the guest starting.
+`<out>\results.txt` has one row per cycle: the result (`ok`, `failed: <the game's message>`, `game
+connection closed`, `joined, no character`: a connection that holds, but the lobby gave the guest
+neither a panel, nor hands, nor a voice; ...), how many times the game opened its connection, and
+the times from the accept to the room and to the first game packet. The rest of the row is what each
+side's log says of the game's P2P port: datagrams dropped, the fullest the receive queue got, the
+longest a datagram waited to be read, packets sent in the busiest 10 seconds (the game sends in step
+with its frames), and the memory, handles and age in cycles of the host. `<out>\cycle-NN\` keeps the
+guest's log and the host's lines of that cycle; every line starts with the time of day, and the
+first 64 datagrams of each P2P socket are listed (`socket N datagram K of the first 64`), so the two
+can be read side by side. A cycle takes about two minutes, most of it the guest starting.
 
 More of the network can go wrong on request:
 
@@ -138,6 +139,8 @@ More of the network can go wrong on request:
 - `--ghost` lets a fake player nobody can reach enter the lobby 15 seconds after the invitation;
 - `--mute-stun 12` keeps the host's public address from the server until 12 seconds after the
   invitation (with `--restart-host-every 1`);
+- `--stay` keeps the guest running: it leaves with the lobby's EXIT and accepts the next invitation
+  from its menu, instead of being stopped (which is what a crash looks like to the host);
 - `--restart-host-every 40` starts the host afresh now and then, to tell what grows with its age
   from what grows with the run.
 
