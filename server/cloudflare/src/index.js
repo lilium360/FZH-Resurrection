@@ -72,4 +72,12 @@ export class Status extends WorkerEntrypoint {
     async joinStats(days = 7) {
         return hubOf(this.env).joinStats(days);
     }
+
+    // Per UTC day, newest first, what the joining players' emulators reported: [{ day, held,
+    // failed, closedByHost, closedByGuest, unanswered, left, noConnection, refused, relayed,
+    // natVaries, averageConnectMs }] for the last `days` days (1..90). Emulators before the one
+    // that reports are not in it.
+    async joinReportStats(days = 7) {
+        return hubOf(this.env).joinReportStats(days);
+    }
 }

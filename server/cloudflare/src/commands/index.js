@@ -3,7 +3,7 @@ import { Command } from "../protocol.js";
 import { touchGame } from "../usage.js";
 import { create, deleteAccount, getAuthorizationCode, getToken, login, terminate } from "./account.js";
 import { addBlock, addFriend, lookupOnlineId, removeBlock, removeFriend, setAppearOffline } from "./friends.js";
-import { contextStart, contextStop, createRoom, joinRoom, kickoutRoomMember, leaveRoom } from "./matching.js";
+import { contextStart, contextStop, createRoom, joinRoom, kickoutRoomMember, leaveRoom, reportJoin } from "./matching.js";
 import { sendRoomMessage, setRoomDataExternal, setRoomDataInternal, setRoomMemberDataInternal } from "./matching_data.js";
 import {
     getRoomDataExternalList,
@@ -106,4 +106,5 @@ export const dispatcher = new Dispatcher({ onComIdCommand: touchGame })
     .register(Command.UnlockTrophy, unlockTrophy, withComId)
     .register(Command.SyncTrophies, syncTrophies, withComId)
     .register(Command.SetSignalingAddr, setSignalingAddr)
-    .register(Command.GetRelays, getRelays);
+    .register(Command.GetRelays, getRelays)
+    .register(Command.ReportJoin, reportJoin);

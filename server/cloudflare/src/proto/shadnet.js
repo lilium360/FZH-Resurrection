@@ -13384,6 +13384,196 @@ export const shadnet = $root.shadnet = (() => {
         return GetRelaysReply;
     })();
 
+    shadnet.ReportJoinRequest = (function() {
+
+        const ReportJoinRequest = function (p) {
+            if (p)
+                for (var ks = $Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        };
+
+        ReportJoinRequest.prototype.result = "";
+        ReportJoinRequest.prototype.closedBy = "";
+        ReportJoinRequest.prototype.cause = "";
+        ReportJoinRequest.prototype.route = "";
+        ReportJoinRequest.prototype.nat = "";
+        ReportJoinRequest.prototype.roomMs = 0;
+        ReportJoinRequest.prototype.connectedMs = 0;
+        ReportJoinRequest.prototype.lastedMs = 0;
+        ReportJoinRequest.prototype.connections = 0;
+        ReportJoinRequest.prototype.message = false;
+
+        ReportJoinRequest.encode = function (m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === $undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (m.result != null && $Object.hasOwnProperty.call(m, "result") && m.result !== "")
+                w.uint32(10).string(m.result);
+            if (m.closedBy != null && $Object.hasOwnProperty.call(m, "closedBy") && m.closedBy !== "")
+                w.uint32(18).string(m.closedBy);
+            if (m.cause != null && $Object.hasOwnProperty.call(m, "cause") && m.cause !== "")
+                w.uint32(26).string(m.cause);
+            if (m.route != null && $Object.hasOwnProperty.call(m, "route") && m.route !== "")
+                w.uint32(34).string(m.route);
+            if (m.nat != null && $Object.hasOwnProperty.call(m, "nat") && m.nat !== "")
+                w.uint32(42).string(m.nat);
+            if (m.roomMs != null && $Object.hasOwnProperty.call(m, "roomMs") && m.roomMs !== 0)
+                w.uint32(48).uint32(m.roomMs);
+            if (m.connectedMs != null && $Object.hasOwnProperty.call(m, "connectedMs") && m.connectedMs !== 0)
+                w.uint32(56).uint32(m.connectedMs);
+            if (m.lastedMs != null && $Object.hasOwnProperty.call(m, "lastedMs") && m.lastedMs !== 0)
+                w.uint32(64).uint32(m.lastedMs);
+            if (m.connections != null && $Object.hasOwnProperty.call(m, "connections") && m.connections !== 0)
+                w.uint32(72).uint32(m.connections);
+            if (m.message != null && $Object.hasOwnProperty.call(m, "message") && m.message !== false)
+                w.uint32(80).bool(m.message);
+            if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
+                for (var i = 0; i < m.$unknowns.length; ++i)
+                    w.raw(m.$unknowns[i]);
+            return w;
+        };
+
+        ReportJoinRequest.decode = function (r, l, z, q, g) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (q === $undefined)
+                q = 0;
+            if (q > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            var c, m, v;
+            if (l === $undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw $RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = g || new $root.shadnet.ReportJoinRequest();
+            while (r.pos < c) {
+                var s = r.pos;
+                var t = r.tag();
+                if (t === z) {
+                    z = $undefined;
+                    break;
+                }
+                var u = t & 7;
+                switch (t >>>= 3) {
+                case 1: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.result = v;
+                        else
+                            delete m.result;
+                        continue;
+                    }
+                case 2: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.closedBy = v;
+                        else
+                            delete m.closedBy;
+                        continue;
+                    }
+                case 3: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.cause = v;
+                        else
+                            delete m.cause;
+                        continue;
+                    }
+                case 4: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.route = v;
+                        else
+                            delete m.route;
+                        continue;
+                    }
+                case 5: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.nat = v;
+                        else
+                            delete m.nat;
+                        continue;
+                    }
+                case 6: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.uint32())
+                            m.roomMs = v;
+                        else
+                            delete m.roomMs;
+                        continue;
+                    }
+                case 7: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.uint32())
+                            m.connectedMs = v;
+                        else
+                            delete m.connectedMs;
+                        continue;
+                    }
+                case 8: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.uint32())
+                            m.lastedMs = v;
+                        else
+                            delete m.lastedMs;
+                        continue;
+                    }
+                case 9: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.uint32())
+                            m.connections = v;
+                        else
+                            delete m.connections;
+                        continue;
+                    }
+                case 10: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.bool())
+                            m.message = v;
+                        else
+                            delete m.message;
+                        continue;
+                    }
+                }
+                r.skipType(u, q, t);
+                if (!r.discardUnknown) {
+                    $util.makeProp(m, "$unknowns", false);
+                    (m.$unknowns || (m.$unknowns = [])).push(r.raw(s, r.pos));
+                }
+            }
+            if (l !== $undefined) {
+                if (r.pos !== c)
+                    throw $RangeError("index out of range");
+                r.len = l;
+            }
+            if (z !== $undefined)
+                throw $Error("missing end group");
+            return m;
+        };
+
+        return ReportJoinRequest;
+    })();
+
     return shadnet;
 })();
 

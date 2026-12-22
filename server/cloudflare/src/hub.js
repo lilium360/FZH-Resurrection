@@ -8,6 +8,7 @@ import { FramingError, buildReply, buildServerInfo, parsePacket } from "./framin
 import { PayloadReader } from "./payload.js";
 import { onSessionOffline } from "./presence.js";
 import { ErrorType, PacketType } from "./protocol.js";
+import { JoinReports } from "./joinreport.js";
 import { MatchingStore } from "./matching/store.js";
 import { ScoreStore } from "./scores.js";
 import { getSession, setSession, signOut, signedOutSession } from "./session.js";
@@ -49,6 +50,7 @@ export class Hub extends DurableObject {
         this.backend = new BackendStore(ctx.storage);
         this.limiter = new Limiter(ctx.storage);
         this.sessionLog = new SessionLog(ctx.storage);
+        this.joinReports = new JoinReports(ctx.storage);
         this.flags = new FlagStore(ctx.storage);
         this.requestLog = new RequestLog(ctx.storage, this.backendConfig.requestLogEntries);
         this.relaySource = staticRelaySource(this.backendConfig.relayList);
@@ -154,6 +156,10 @@ export class Hub extends DurableObject {
 
     joinStats(days) {
         return this.matching.joins.stats(days);
+    }
+
+    joinReportStats(days) {
+        return this.joinReports.stats(days);
     }
 
     // A failure to log never stops a session from ending.

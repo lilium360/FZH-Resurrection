@@ -74,6 +74,8 @@ export const Command = Object.freeze({
     SetSignalingAddr: 1000,
     // Not in shadNet: the relays served by the players themselves (see commands/signaling.js).
     GetRelays: 1001,
+    // Not in shadNet: how a join went, for the statistics (see joinreport.js).
+    ReportJoin: 1002,
 });
 
 // LoginRequest.features bits.

@@ -1,4 +1,5 @@
 import { reply } from "../dispatcher.js";
+import { MAX_REPORTS_PER_SESSION, validJoinReport } from "../joinreport.js";
 import { createJoinResponse } from "../matching/build.js";
 import {
     allHandleLifecycle,
@@ -286,6 +287,19 @@ export function leaveRoom({ hub, ws, session, reader }) {
     leave(hub, session, room, "leave", EventCause.Leave);
     resetRoom(ws, session, room.roomId);
     return reply(ErrorType.NoError, encodeProto(shadnet.LeaveRoomReply, { roomId: req.roomId }));
+}
+
+// The player's own word on a join, only ever counted.
+export function reportJoin({ hub, ws, session, reader }) {
+    const req = decodeProto(shadnet.ReportJoinRequest, reader);
+    if (!req) return reply(ErrorType.Malformed);
+    if (!validJoinReport(req)) return reply(ErrorType.InvalidInput);
+    const reports = session.joinReports ?? 0;
+    if (reports >= MAX_REPORTS_PER_SESSION) return reply(ErrorType.TooSoon);
+    session.joinReports = reports + 1;
+    setSession(ws, session);
+    hub.joinReports.record(req);
+    return reply(ErrorType.NoError);
 }
 
 export function kickoutRoomMember({ hub, session, reader }) {
