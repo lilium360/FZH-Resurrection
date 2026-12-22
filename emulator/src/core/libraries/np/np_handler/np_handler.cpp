@@ -514,6 +514,7 @@ void NpHandler::DisconnectUser(s32 user_id) {
     // The reader thread is joined, so no reply can race us: complete every
     // in-flight request now, or PollAsync spins and WaitAsync blocks forever.
     FailPendingRequests(user_id, ORBIS_NP_ERROR_SIGNED_OUT);
+    NpMatching2::FailPendingRequests();
     FireStateCallback(user_id, NpManager::OrbisNpState::SignedOut);
     LOG_INFO(NpHandler, "user_id={} disconnected", user_id);
 }

@@ -46,6 +46,7 @@ struct PendingRequest {
     bool a_variant = false;
     OrbisNpMatching2RequestCallback request_cb = nullptr;
     void* request_cb_arg = nullptr;
+    OrbisNpMatching2RoomId room_id = 0; // of a leave
     // When the request left: its answer is not handed to the title sooner than a moment after.
     std::chrono::steady_clock::time_point submitted{std::chrono::steady_clock::now()};
 };
@@ -59,6 +60,8 @@ struct MmClientState {
 
     std::mutex pending_mutex;
     std::map<u64, PendingRequest> pending;
+    // Messages of a room whose join the title has not been told of yet. Reader thread only.
+    std::vector<ShadNet::NotifyRoomMessage> held_messages;
 
     std::mutex sig_mutex;
     std::condition_variable sig_cv;
@@ -352,14 +355,33 @@ std::string ExtractProtoBytes(const std::vector<u8>& payload, size_t offset = 0)
     return std::string(reinterpret_cast<const char*>(payload.data() + offset + 4), len);
 }
 
+void EndRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RoomId room_id);
+void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n);
+
+bool IsEntering(const PendingRequest& pr) {
+    return pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
+           pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A ||
+           pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM ||
+           pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM_A;
+}
+
+template <typename Pred>
+bool AnyPending(Pred&& pred) {
+    std::lock_guard lock(g_mm.pending_mutex);
+    return std::ranges::any_of(g_mm.pending, [&](const auto& entry) { return pred(entry.second); });
+}
+
+// `failure` is the title's error for a request the server never answered.
 void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
-                             const std::vector<u8>& body) {
+                             const std::vector<u8>& body, s32 failure = 0) {
     auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(pr.ctx_id);
     if (!ctx) {
         return;
     }
 
-    const s32 error_code = (error == ShadNet::ErrorType::NoError) ? 0 : static_cast<s32>(error);
+    const s32 error_code = failure != 0                           ? failure
+                           : error == ShadNet::ErrorType::NoError ? 0
+                                                                  : static_cast<s32>(error);
     bool resumed_room = false;
     const bool join = pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
                       pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A;
@@ -480,6 +502,16 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
         SignalingHandler::StartMatching2(*ctx);
     } else if (resumed_room) {
         SignalingHandler::StartMatching2(*ctx);
+    }
+
+    if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM &&
+        error == ShadNet::ErrorType::RoomMissing) {
+        EndRoom(pr.ctx_id, pr.room_id); // it ended while the server could not tell us
+    }
+    if (IsEntering(pr)) {
+        for (const auto& message : std::exchange(g_mm.held_messages, {})) {
+            HandleRoomMessage(message);
+        }
     }
 }
 
@@ -1009,6 +1041,18 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
     }
 }
 
+// Ends a room the context still believes to be in, as if the server had said so.
+void EndRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RoomId room_id) {
+    if (!NpHandler::GetInstance().LockMatching2Cache(ctx_id)->FindRoom(room_id)) {
+        return;
+    }
+    RoomCache gone{};
+    gone.room_id = room_id;
+    for (const auto& event : MissedRoomEvents(gone, nullptr)) {
+        HandleRoomEvent(event);
+    }
+}
+
 void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
     auto ctx = ContextOfRoom(n.ctx_id, static_cast<OrbisNpMatching2RoomId>(n.room_id));
     if (!ctx) {
@@ -1016,6 +1060,13 @@ void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
     }
 
     const auto room_id = static_cast<OrbisNpMatching2RoomId>(n.room_id);
+    // After a dropped connection the messages of a room can come before the repeated reply to its
+    // join.
+    if (!NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id)->FindRoom(room_id) &&
+        AnyPending(IsEntering)) {
+        g_mm.held_messages.push_back(n);
+        return;
+    }
     const auto src_member_id = static_cast<OrbisNpMatching2RoomMemberId>(n.src_member_id);
     MemberCache src_member_copy{};
     bool have_src_member = false;
@@ -1087,12 +1138,11 @@ std::vector<KnownRoom> KnownRooms() {
     return known;
 }
 
-// Whether the title is leaving a room and has not been told yet that it did.
-bool IsLeavingRoom(OrbisNpMatching2ContextId ctx_id) {
-    std::lock_guard lock(g_mm.pending_mutex);
-    return std::ranges::any_of(g_mm.pending, [&](const auto& entry) {
-        return entry.second.ctx_id == ctx_id &&
-               entry.second.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM;
+// Whether the title is leaving that room and has not been told yet that it did.
+bool IsLeavingRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RoomId room_id) {
+    return AnyPending([&](const PendingRequest& pr) {
+        return pr.ctx_id == ctx_id && pr.room_id == room_id &&
+               pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM;
     });
 }
 
@@ -1101,7 +1151,7 @@ bool IsLeavingRoom(OrbisNpMatching2ContextId ctx_id) {
 void CatchUpWithRooms(const std::vector<ShadNet::RoomState>& rooms) {
     for (const auto& [ctx_id, known] : KnownRooms()) {
         const auto now = std::ranges::find(rooms, known.room_id, &ShadNet::RoomState::room_id);
-        if (now == rooms.end() && IsLeavingRoom(ctx_id)) {
+        if (now == rooms.end() && IsLeavingRoom(ctx_id, known.room_id)) {
             continue; // the answer to that comes again
         }
         const auto events =
@@ -1145,9 +1195,22 @@ void RestartContexts() {
 
 void EndLostRooms() {
     for (const auto& [ctx_id, known] : KnownRooms()) {
-        for (const auto& event : MissedRoomEvents(known, nullptr)) {
-            HandleRoomEvent(event);
-        }
+        EndRoom(ctx_id, known.room_id);
+    }
+}
+
+void FailPendingRequests() {
+    std::map<u64, PendingRequest> pending;
+    {
+        std::lock_guard lock(g_mm.pending_mutex);
+        pending.swap(g_mm.pending);
+    }
+    g_mm.held_messages.clear();
+    for (const auto& [pkt_id, request] : pending) {
+        LOG_WARNING(Lib_NpMatching2, "reqId={} event={:#x} fails, the server is gone",
+                    request.req_id, static_cast<u16>(request.req_event));
+        DispatchRequestComplete(request, ShadNet::ErrorType::Invalid, {},
+                                ORBIS_NP_MATCHING2_ERROR_CONNECTION_CLOSED_BY_SERVER);
     }
 }
 
@@ -1333,7 +1396,7 @@ s32 MmContextStop(OrbisNpMatching2ContextId ctx_id) {
 
 s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                     OrbisNpMatching2Event req_event, MmCommand cmd, const std::vector<u8>& payload,
-                    bool a_variant) {
+                    bool a_variant, OrbisNpMatching2RoomId room_id) {
     std::shared_ptr<ShadNet::ShadNetClient> client;
     {
         std::lock_guard lock(g_mm.mutex);
@@ -1396,11 +1459,13 @@ s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId 
              ctx_id, req_id, static_cast<u16>(req_event), static_cast<u16>(cmd), a_variant,
              reinterpret_cast<std::uintptr_t>(request_cb.callback), fmt::ptr(request_cb.arg));
 
-    const u64 pkt_id = client->SubmitRequest(static_cast<ShadNet::CommandType>(cmd), payload);
+    u64 pkt_id = 0;
     {
+        // Held while sending: the reply must not come before the entry is there.
         std::lock_guard lock(g_mm.pending_mutex);
+        pkt_id = client->SubmitRequest(static_cast<ShadNet::CommandType>(cmd), payload);
         g_mm.pending[pkt_id] = {ctx_id,        req_id, req_event, a_variant, request_cb.callback,
-                                request_cb.arg};
+                                request_cb.arg, room_id};
     }
     LOG_DEBUG(Lib_NpMatching2, "submit cmd={} pkt_id={} ctx={} reqId={}", static_cast<u16>(cmd),
               pkt_id, ctx_id, req_id);
@@ -1597,7 +1662,7 @@ s32 MmLeaveRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_
     req.set_room_id(request.roomId);
     req.set_req_id(req_id);
     return MmSubmitRequest(ctx_id, req_id, ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM,
-                           MmCommand::LeaveRoom, MakeProtoPayload(req));
+                           MmCommand::LeaveRoom, MakeProtoPayload(req), false, request.roomId);
 }
 
 s32 MmGetWorldInfoList(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,

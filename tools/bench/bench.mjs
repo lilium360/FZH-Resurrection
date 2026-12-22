@@ -32,6 +32,8 @@
 //                          (--cut-host, --cut-guest, --restart-server) does so --cut-at seconds after
 //                          they started (default 240, when the match is on). Needs a --data folder
 //                          whose mod pak starts a match with two players (docs/testing.md)
+// --server <folder>        the server of another checkout than this one's server/cloudflare, to try an
+//                          emulator with an older server
 // --emulator               another shadps4.exe than emulator\build\win's
 // --host/--guest           instance numbers (<data>\run<N>), set up once by tools\run.ps1
 //
@@ -71,7 +73,7 @@ function options() {
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
-        if (!(name in o) && !["data", "out", "emulator"].includes(name)) throw new Error(`unknown option ${args[i]}`);
+        if (!(name in o) && !["data", "out", "emulator", "server"].includes(name)) throw new Error(`unknown option ${args[i]}`);
         o[name] = typeof o[name] === "boolean" ? true : args[++i];
     }
     for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "cut-at", "mute-stun"]) o[k] = Number(o[k]);
@@ -127,7 +129,7 @@ async function startServer(o) {
     const args = ["wrangler", "dev", "--port", String(SERVER_PORT), "--ip", "127.0.0.1", "--persist-to", `"${path.join(o.out, "server-state")}"`];
     for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
     const log = fs.openSync(path.join(o.out, "server.log"), "a");
-    const child = spawn("npx", args, { cwd: path.join(repo, "server", "cloudflare"), shell: true, stdio: ["ignore", log, log] });
+    const child = spawn("npx", args, { cwd: path.resolve(o.server ?? path.join(repo, "server", "cloudflare")), shell: true, stdio: ["ignore", log, log] });
     for (let i = 0; i < 120; i++) {
         await sleep(500);
         try {

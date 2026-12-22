@@ -53,6 +53,9 @@ void NoteGameMessage();
 void NoteSignedOut();
 // The connection to the server was resumed: tells the title what happened in its rooms meanwhile.
 void CatchUpWithRooms(const std::vector<ShadNet::RoomState>& rooms);
+// The connection to the server is lost for good: no answer comes to what the title asked, and it is
+// told so.
+void FailPendingRequests();
 // After signing in anew the server knows neither the title's contexts nor its rooms, and the title
 // does not start them again by itself: starts the contexts...
 void RestartContexts();
@@ -64,7 +67,7 @@ s32 MmContextStop(OrbisNpMatching2ContextId ctx_id);
 
 s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                     OrbisNpMatching2Event req_event, MmCommand cmd, const std::vector<u8>& payload,
-                    bool a_variant = false);
+                    bool a_variant = false, OrbisNpMatching2RoomId room_id = 0);
 
 s32 MmCreateJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                      const OrbisNpMatching2CreateJoinRoomRequest& request);

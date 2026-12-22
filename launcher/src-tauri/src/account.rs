@@ -40,6 +40,9 @@ const AVATARS: u64 = 5;
 /// A server may still hold the session just closed when the next login arrives.
 const RELOGIN_TRIES: u32 = 4;
 const RELOGIN_PAUSE: Duration = Duration::from_millis(500);
+/// How long the server is told that the game ended. It keeps the place of a lost connection for less;
+/// later than that it could only end a game of the same account on another PC.
+const GAME_ENDED_NEWS: Duration = Duration::from_secs(60);
 
 /// What the account service needs from the application: the Tauri app, or a test harness.
 pub trait Env: Send + Sync + 'static {
@@ -119,8 +122,8 @@ struct Inner {
     next: u64,
     friends: FriendsState,
     suspended: bool,
-    /// The game started here has ended and the server has not been told yet.
-    game_ended: bool,
+    /// When the game started here ended, until the server has been told.
+    game_ended: Option<Instant>,
     status: Option<ServerStatus>,
     /// The players online as last asked: when, of which server, and the answer.
     players: Option<(Instant, String, Option<u32>)>,
@@ -321,7 +324,7 @@ impl Account {
             .map_err(|e| shadnet::net_error(host, &e))?;
         let result = (|| {
             let appear_offline = store::load_settings(&env.layout().settings_json()).appear_offline;
-            let game_ended = self.inner.lock().unwrap().game_ended;
+            let game_ended = self.inner.lock().unwrap().game_ended.is_some_and(|at| at.elapsed() < GAME_ENDED_NEWS);
             let reply = shadnet::login(&conn, host, &c.npid, &c.password, appear_offline, game_ended)?;
             {
                 let mut i = self.inner.lock().unwrap();
@@ -333,7 +336,7 @@ impl Account {
                 i.active = gen;
                 i.friends = FriendsState::from_login(&reply);
                 i.problem.clear();
-                i.game_ended = false;
+                i.game_ended = None;
                 emit_friends(env, &i.friends);
             }
             shadnet::report_version(&conn, host, &env.client_version())
@@ -817,7 +820,7 @@ impl Account {
         {
             let mut i = self.inner.lock().unwrap();
             i.suspended = true;
-            i.game_ended = false;
+            i.game_ended = None;
         }
         if let Some(conn) = self.take_conn() {
             conn.close();
@@ -829,7 +832,9 @@ impl Account {
     pub fn resume(&self) {
         {
             let mut i = self.inner.lock().unwrap();
-            i.game_ended |= std::mem::replace(&mut i.suspended, false);
+            if std::mem::replace(&mut i.suspended, false) {
+                i.game_ended = Some(Instant::now());
+            }
         }
         self.wake();
     }
@@ -1408,7 +1413,9 @@ mod tests {
         account.resume();
         sign_in();
         sign_in();
-        assert_eq!(logins.try_iter().map(|l| l.1).collect::<Vec<_>>(), [false, true, false]);
+        account.inner.lock().unwrap().game_ended = Instant::now().checked_sub(GAME_ENDED_NEWS);
+        sign_in();
+        assert_eq!(logins.try_iter().map(|l| l.1).collect::<Vec<_>>(), [false, true, false, false]);
     }
 
     #[test]

@@ -110,8 +110,8 @@ export class Connections {
         this.away = new Map();
         this.saved = new Map();
         this.alarmAt = null;
-        this.lastSeq = 0;
         for (const s of SCHEMA) this.sql.exec(s);
+        this.lastSeq = this.sql.exec("SELECT MAX(seq) AS seq FROM kept_packet").one().seq ?? 0;
         ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
 
         const open = new Set(ctx.getWebSockets().map((ws) => getSession(ws).userId));
@@ -198,7 +198,7 @@ export class Connections {
         }
     }
 
-    // Growing also across restarts, when lastSeq starts over: the clock never goes back that far.
+    // Growing also across restarts: from the last one kept, and from the clock when none is.
     number(now) {
         this.lastSeq = Math.max(this.lastSeq + 1, now * 1000);
         return this.lastSeq;
