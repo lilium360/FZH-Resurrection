@@ -400,6 +400,8 @@ add_executable(shadps4_net_test
     network/test_unreal_connection.cpp
     network/test_join_tracker.cpp
     network/test_handshake_timer.cpp
+    network/test_outbox.cpp
+    network/test_room_catch_up.cpp
 )
 list(APPEND TEST_TARGETS shadps4_net_test)
 

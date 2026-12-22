@@ -29,6 +29,7 @@
 #include "core/libraries/np/np_matching2/np_matching2_internal.h"
 #include "core/libraries/np/np_matching2/np_matching2_mm.h"
 #include "core/libraries/np/np_matching2/np_matching2_signaling.h"
+#include "core/libraries/np/np_matching2/room_catch_up.h"
 #include "core/libraries/np/np_signaling/np_signaling_transport.h"
 #include "core/libraries/np/signaling_handler.h"
 #include "shadnet.pb.h"
@@ -1065,7 +1066,90 @@ void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
     ScheduleEvent(std::move(ev));
 }
 
+struct KnownRoom {
+    OrbisNpMatching2ContextId ctx_id;
+    RoomCache room;
+};
+
+// The rooms every context is in.
+std::vector<KnownRoom> KnownRooms() {
+    std::vector<KnownRoom> known;
+    for (u32 id = 1; id <= ContextManager::kMaxContexts; ++id) {
+        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
+            static_cast<OrbisNpMatching2ContextId>(id));
+        if (ctx) {
+            NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id)->ForEachRoom(
+                [&](OrbisNpMatching2RoomId, const RoomCache& room) {
+                    known.push_back({ctx->ctx_id, room});
+                });
+        }
+    }
+    return known;
+}
+
+// Whether the title is leaving a room and has not been told yet that it did.
+bool IsLeavingRoom(OrbisNpMatching2ContextId ctx_id) {
+    std::lock_guard lock(g_mm.pending_mutex);
+    return std::ranges::any_of(g_mm.pending, [&](const auto& entry) {
+        return entry.second.ctx_id == ctx_id &&
+               entry.second.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM;
+    });
+}
+
 } // namespace
+
+void CatchUpWithRooms(const std::vector<ShadNet::RoomState>& rooms) {
+    for (const auto& [ctx_id, known] : KnownRooms()) {
+        const auto now = std::ranges::find(rooms, known.room_id, &ShadNet::RoomState::room_id);
+        if (now == rooms.end() && IsLeavingRoom(ctx_id)) {
+            continue; // the answer to that comes again
+        }
+        const auto events =
+            MissedRoomEvents(known, now == rooms.end() ? nullptr : std::to_address(now));
+        LOG_INFO(Lib_NpMatching2, "Room {} after the interruption: {} events missed", known.room_id,
+                 events.size());
+        for (const auto& event : events) {
+            HandleRoomEvent(event);
+        }
+    }
+    for (const auto& room : rooms) {
+        for (const auto& member : room.members) {
+            SignalingHandler::PeerAddressChanged(
+                member.member_npid, IpStringToAddr(member.member_addr),
+                Net::sceNetHtons(static_cast<u16>(member.member_port)));
+        }
+    }
+    Net::AskP2PStunNow(); // our own address may have changed with the line
+}
+
+void RestartContexts() {
+    std::shared_ptr<ShadNet::ShadNetClient> client;
+    {
+        std::lock_guard lock(g_mm.mutex);
+        client = g_mm.client;
+    }
+    if (!client) {
+        return;
+    }
+    for (u32 id = 1; id <= ContextManager::kMaxContexts; ++id) {
+        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
+            static_cast<OrbisNpMatching2ContextId>(id));
+        if (ctx && ctx->started) {
+            LOG_INFO(Lib_NpMatching2, "Context {} started again on the server", id);
+            shadnet::ContextStartRequest req;
+            req.set_ctx_id(id);
+            client->SubmitRequest(ShadNet::CommandType::ContextStart, MakeProtoPayload(req));
+        }
+    }
+}
+
+void EndLostRooms() {
+    for (const auto& [ctx_id, known] : KnownRooms()) {
+        for (const auto& event : MissedRoomEvents(known, nullptr)) {
+            HandleRoomEvent(event);
+        }
+    }
+}
 
 void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType error,
                      const std::vector<u8>& body) {
@@ -1081,6 +1165,9 @@ void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType er
         std::lock_guard lock(g_mm.pending_mutex);
         auto it = g_mm.pending.find(pkt_id);
         if (it == g_mm.pending.end()) {
+            if (cmd == ShadNet::CommandType::ContextStart) {
+                return; // from RestartContexts
+            }
             LOG_WARNING(Lib_NpMatching2, "reply pkt_id={} cmd={} has no pending entry (have {})",
                         pkt_id, static_cast<u16>(cmd), g_mm.pending.size());
             return;
@@ -1171,6 +1258,9 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
     }
     client->onRoomEvent = [](const ShadNet::NotifyRoomEvent& n) { HandleRoomEvent(n); };
     client->onRoomMessage = [](const ShadNet::NotifyRoomMessage& n) { HandleRoomMessage(n); };
+    client->onPeerAddress = [](const std::string& npid, const std::string& addr, u16 port) {
+        SignalingHandler::PeerAddressChanged(npid, IpStringToAddr(addr), Net::sceNetHtons(port));
+    };
     if (!websocket) {
         Net::ServeP2PRelay(false);
     }
@@ -1205,6 +1295,7 @@ void ClearMmShadNetClient() {
     if (old_client) {
         old_client->onRoomEvent = nullptr;
         old_client->onRoomMessage = nullptr;
+        old_client->onPeerAddress = nullptr;
     }
     NpSignaling::Transport::SetTransportHooks({});
     NpSignaling::Transport::SetPeerResolver(nullptr);

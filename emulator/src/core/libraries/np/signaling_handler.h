@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <string_view>
 #include "common/types.h"
 #include "core/libraries/np/np_matching2/np_matching2.h"
 #include "core/libraries/np/np_types.h"
@@ -30,6 +31,9 @@ void DeactivateSig1(NpSignaling::OrbisNpSignalingConnectionId conn_id);
 void TerminateSig1(NpSignaling::OrbisNpSignalingConnectionId conn_id);
 
 void StartMatching2(NpMatching2::ContextObject& ctx);
+// A player's public address changed: its rooms take the new one, and the connection to it starts
+// over from there unless the old one is up. Address and port in network order.
+void PeerAddressChanged(std::string_view online_id, u32 addr, u16 port);
 void StopMatching2(NpMatching2::ContextObject& ctx, s32 error_code);
 void StopMatching2(NpMatching2::ContextObject& ctx, NpMatching2::OrbisNpMatching2RoomId room_id,
                    s32 error_code);

@@ -149,17 +149,25 @@ bool NpHandler::SendSessionInvitation(s32 user_id, const std::string& session_id
     cli.set_connection_timeout(5);
     cli.set_read_timeout(10);
     const httplib::Headers headers = {{"Authorization", "Bearer " + token}};
-    const auto res = cli.Post(path.c_str(), headers, body, content_type.c_str());
-    if (!res) {
-        LOG_ERROR(NpHandler, "POST {} failed (no response)", path);
-        return false;
+    // Without an answer the invitation may have gone out all the same. The friend is then asked
+    // twice, which is better than not at all.
+    constexpr int Attempts = 3;
+    for (int attempt = 1;; ++attempt) {
+        const auto res = cli.Post(path.c_str(), headers, body, content_type.c_str());
+        if (res && (res->status == 200 || res->status == 204)) {
+            LOG_INFO(NpHandler, "sent invite to {} recipient(s) for session '{}', attempt {}",
+                     to.size(), session_id, attempt);
+            return true;
+        }
+        const bool final = attempt == Attempts || (res && res->status < 500);
+        LOG_ERROR(NpHandler, "POST {} -> {}, attempt {} of {}", path,
+                  res ? fmt::format("HTTP {}", res->status) : httplib::to_string(res.error()),
+                  attempt, Attempts);
+        if (final) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(attempt));
     }
-    if (res->status != 200 && res->status != 204) {
-        LOG_ERROR(NpHandler, "POST {} -> HTTP {}", path, res->status);
-        return false;
-    }
-    LOG_INFO(NpHandler, "sent invite to {} recipient(s) for session '{}'", to.size(), session_id);
-    return true;
 }
 
 void NpHandler::PostSessionInvitationEvent(s32 user_id, const std::string& session_id,

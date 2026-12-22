@@ -438,7 +438,8 @@ s32 EnsureTransportLocked(const OrbisNpOnlineId& local_online_id,
             transport.online_id = peer_online_id;
             transport.npid = peer_npid;
         }
-        if (addr != 0 && port != 0) {
+        // One that works goes on where it is.
+        if (addr != 0 && port != 0 && transport.state != NpSignaling::ConnState::Established) {
             transport.addr = addr;
             transport.port = port;
         }
@@ -1784,6 +1785,43 @@ void ReleaseUnusedTransport(s32 transport_id) {
 
 void StartMatching2(NpMatching2::ContextObject& ctx) {
     StartMatching2Peers(ctx, false);
+}
+
+void PeerAddressChanged(std::string_view online_id, u32 addr, u16 port) {
+    if (addr == 0 || port == 0) {
+        return;
+    }
+    for (u32 id = 1; id <= NpMatching2::ContextManager::kMaxContexts; ++id) {
+        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
+            static_cast<NpMatching2::OrbisNpMatching2ContextId>(id));
+        if (!ctx) {
+            continue;
+        }
+        bool start = false;
+        {
+            auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id);
+            cache->ForEachRoom([&](NpMatching2::OrbisNpMatching2RoomId room_id,
+                                   NpMatching2::RoomCache& room) {
+                for (auto& [member_id, member] : room.members) {
+                    if (OnlineIdString(member.np_id.handle) != online_id ||
+                        (member.addr == addr && member.port == port)) {
+                        continue;
+                    }
+                    member.addr = addr;
+                    member.port = port;
+                    const auto peer = room.peers.find(member_id);
+                    const bool up =
+                        peer != room.peers.end() && peer->second.status == kMatching2ConnActive;
+                    start |= !up;
+                    LOG_INFO(Lib_NpMatching2, "'{}' of room {} has a new address, connection {}",
+                             online_id, room_id, up ? "up on the old one" : "started from it");
+                }
+            });
+        }
+        if (start) {
+            StartMatching2(*ctx);
+        }
+    }
 }
 
 void StopMatching2(NpMatching2::ContextObject& ctx, NpMatching2::OrbisNpMatching2RoomId room_id,

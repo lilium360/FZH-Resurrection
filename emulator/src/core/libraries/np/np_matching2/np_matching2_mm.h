@@ -12,6 +12,7 @@
 
 namespace ShadNet {
 class ShadNetClient;
+struct RoomState;
 enum class CommandType : u16;
 enum class ErrorType : u8;
 } // namespace ShadNet
@@ -50,6 +51,13 @@ void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType er
 void NoteGameMessage();
 // The connection to the server ended.
 void NoteSignedOut();
+// The connection to the server was resumed: tells the title what happened in its rooms meanwhile.
+void CatchUpWithRooms(const std::vector<ShadNet::RoomState>& rooms);
+// After signing in anew the server knows neither the title's contexts nor its rooms, and the title
+// does not start them again by itself: starts the contexts...
+void RestartContexts();
+// ... and ends the rooms.
+void EndLostRooms();
 
 void MmContextStart(OrbisNpMatching2ContextId ctx_id);
 s32 MmContextStop(OrbisNpMatching2ContextId ctx_id);

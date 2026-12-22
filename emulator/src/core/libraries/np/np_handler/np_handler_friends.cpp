@@ -106,7 +106,7 @@ void NpHandler::OnLoginResult(s32 user_id, const ShadNet::LoginResult& res) {
              res.blocked.size());
 
     // Surface friend requests that arrived while offline (no live notification fires for these).
-    if (!res.requestsReceived.empty()) {
+    if (!res.requestsReceived.empty() && !res.resumed) {
         ImGui::ShadNetNotify::Push(ImGui::ShadNetNotify::Kind::FriendRequest,
                                    std::to_string(res.requestsReceived.size()) +
                                        " pending friend request(s)");

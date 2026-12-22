@@ -78,7 +78,26 @@ void ShadNetClient::Start(const std::string& host, u16 port, const std::string& 
     m_thread_connect = std::thread(&ShadNetClient::ConnectThread, this);
 }
 
+void ShadNetClient::SignOff() {
+    if (!m_can_resume || !m_authenticated || m_signing_off.exchange(true)) {
+        return;
+    }
+    {
+        std::lock_guard lock(m_mutex_send_queue);
+        if (m_send_paused) {
+            return; // no connection to say it over
+        }
+    }
+    if (!SendAll(BuildPacket(CommandType::Terminate, m_pkt_counter.fetch_add(1), {}))) {
+        return;
+    }
+    for (u32 waited = 0; waited < 500 && m_connected; waited += 10) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 void ShadNetClient::Stop() {
+    SignOff();
     m_terminate = true;
     try {
         m_sem_connected.release();
@@ -200,7 +219,15 @@ void ShadNetClient::ConnectThread() {
     m_thread_writer = std::thread(&ShadNetClient::WriterThread, this);
     m_sem_connected.release();
 
-    // Build Login request as protobuf
+    if (!SendLogin({})) {
+        LOG_ERROR(ShadNet, "ShadNet: Failed to send Login packet");
+        m_state = ShadNetState::FailureOther;
+        return;
+    }
+    LOG_INFO(ShadNet, "Login packet sent for '{}'", m_npid);
+}
+
+bool ShadNetClient::SendLogin(const std::string& resume_token) {
     shadnet::LoginRequest req;
     req.set_npid(m_npid);
     req.set_password(m_password);
@@ -210,15 +237,11 @@ void ShadNetClient::ConnectThread() {
     req.set_title_name(std::string(Common::ElfInfo::Instance().Title()));
     // Appear-Offline preference. shadNet handles us as offline for everyone else while set.
     req.set_appear_offline(m_appear_offline);
-    req.set_features(LoginFeatureRoomLifecycleEvents);
-
-    const u64 id = m_pkt_counter.fetch_add(1);
-    if (!SendAll(BuildPacket(CommandType::Login, id, MakeProtoPayload(req)))) {
-        LOG_ERROR(ShadNet, "ShadNet: Failed to send Login packet");
-        m_state = ShadNetState::FailureOther;
-        return;
-    }
-    LOG_INFO(ShadNet, "Login packet sent for '{}'", m_npid);
+    req.set_features(LoginFeatureRoomLifecycleEvents | LoginFeatureResume | LoginFeaturePeerAddress);
+    req.set_resume_token(resume_token);
+    req.set_last_notification(m_last_notification);
+    return SendAll(BuildPacket(CommandType::Login, m_pkt_counter.fetch_add(1),
+                               MakeProtoPayload(req)));
 }
 
 namespace {
@@ -232,37 +255,10 @@ bool ShadNetClient::OnReaderThread() {
 void ShadNetClient::ReaderThread() {
     Common::SetCurrentThreadName("ShadNet:Reader");
     t_reader_thread = true;
-    while (!m_terminate) {
-        u8 hdr[SHAD_HEADER_SIZE];
-        if (!RecvN(hdr, SHAD_HEADER_SIZE)) {
-            if (!m_terminate)
-                LOG_WARNING(ShadNet, "Reader header recv failed, disconnecting ({}): {}",
-                            DropContext(), RecvError());
-            break;
+    do {
+        while (!m_terminate && ReadPacket()) {
         }
-        const auto ptype = static_cast<PacketType>(hdr[0]);
-        const u16 cmd_raw = GetLE16(hdr + 1);
-        const u32 total_sz = GetLE32(hdr + 3);
-        const u64 pkt_id = GetLE64(hdr + 7);
-
-        if (total_sz < SHAD_HEADER_SIZE || total_sz > SHAD_MAX_PACKET_SIZE) {
-            LOG_ERROR(ShadNet, "Corrupt packet (total_sz={})", total_sz);
-            m_state = ShadNetState::FailureProtocol;
-            break;
-        }
-        std::vector<u8> payload;
-        const u32 payload_sz = total_sz - static_cast<u32>(SHAD_HEADER_SIZE);
-        if (payload_sz > 0) {
-            payload.resize(payload_sz);
-            if (!RecvN(payload.data(), payload_sz)) {
-                if (!m_terminate)
-                    LOG_WARNING(ShadNet, "Reader payload recv failed ({}): {}", DropContext(),
-                                RecvError());
-                break;
-            }
-        }
-        DispatchPacket(ptype, cmd_raw, pkt_id, payload);
-    }
+    } while (!m_terminate && Resume());
 
     if (!m_authenticated) {
         if (m_state == ShadNetState::Ok)
@@ -274,43 +270,150 @@ void ShadNetClient::ReaderThread() {
     LOG_INFO(ShadNet, "ReaderThread exiting");
 }
 
-void ShadNetClient::WriterThread() {
-    Common::SetCurrentThreadName("ShadNet:Writer");
-    while (!m_terminate) {
+bool ShadNetClient::ReadPacket() {
+    u8 hdr[SHAD_HEADER_SIZE];
+    if (!RecvN(hdr, SHAD_HEADER_SIZE)) {
+        if (!m_terminate && !m_signing_off)
+            LOG_WARNING(ShadNet, "Reader header recv failed, disconnecting ({}): {}", DropContext(),
+                        RecvError());
+        return false;
+    }
+    const auto ptype = static_cast<PacketType>(hdr[0]);
+    const u16 cmd_raw = GetLE16(hdr + 1);
+    const u32 total_sz = GetLE32(hdr + 3);
+    const u64 pkt_id = GetLE64(hdr + 7);
+
+    if (total_sz < SHAD_HEADER_SIZE || total_sz > SHAD_MAX_PACKET_SIZE) {
+        LOG_ERROR(ShadNet, "Corrupt packet (total_sz={})", total_sz);
+        m_state = ShadNetState::FailureProtocol;
+        return false;
+    }
+    std::vector<u8> payload(total_sz - SHAD_HEADER_SIZE);
+    if (!payload.empty() && !RecvN(payload.data(), static_cast<u32>(payload.size()))) {
+        if (!m_terminate)
+            LOG_WARNING(ShadNet, "Reader payload recv failed ({}): {}", DropContext(), RecvError());
+        return false;
+    }
+    DispatchPacket(ptype, cmd_raw, pkt_id, payload);
+    return true;
+}
+
+bool ShadNetClient::Resume() {
+    if (!m_can_resume || m_signing_off || !m_authenticated ||
+        m_state == ShadNetState::FailureProtocol) {
+        return false;
+    }
+    const auto dropped = std::chrono::steady_clock::now();
+    const auto deadline = dropped + m_resume_time;
+    {
+        // The writer lets go of the connection before another one takes its place.
         std::unique_lock lock(m_mutex_send_queue);
-        const auto ready = [&] { return m_terminate.load() || !m_send_queue.empty(); };
-        if (!m_ws) {
-            m_cv_send_queue.wait(lock, ready);
-        } else if (!m_cv_send_queue.wait_for(
-                       lock, std::chrono::milliseconds(SHAD_WS_PING_INTERVAL_MS), ready)) {
-            lock.unlock();
-            if (m_connected && !m_ws->SendPing()) {
-                LOG_ERROR(ShadNet, "WriterThread ping failed ({}): {}", DropContext(),
-                          SendError());
-                return;
+        m_send_paused = true;
+        ShutdownSocket();
+        m_cv_send_queue.wait(lock, [&] { return !m_sending; });
+    }
+    LOG_WARNING(ShadNet, "Connection dropped at {}, the server keeps our place for {} s",
+                Common::TimeOfDay(), m_resume_time.count());
+    if (onConnectionLost) {
+        onConnectionLost();
+    }
+
+    m_resume_result = ResumeResult::Waiting;
+    u32 attempt = 0;
+    for (; m_resume_result == ResumeResult::Waiting; ++attempt) {
+        const auto next = std::chrono::steady_clock::now() + ResumeDelay(attempt);
+        while (!m_terminate && !m_signing_off && std::chrono::steady_clock::now() < next) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (m_terminate || m_signing_off || std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        DoDisconnect();
+        if (!DoConnect(SHAD_RESUME_CONNECT_TIMEOUT_MS)) {
+            if (m_state == ShadNetState::FailureProtocol) {
+                break;
             }
             continue;
         }
-        if (m_terminate)
-            break;
-        std::vector<std::vector<u8>> batch;
-        std::swap(batch, m_send_queue);
-        lock.unlock();
-        for (auto& pkt : batch) {
-            if (!m_connected)
-                break;
-            if (!SendAll(pkt)) {
-                LOG_ERROR(ShadNet, "WriterThread send failed ({}): {}", DropContext(),
-                          SendError());
-                return;
-            }
+        SetRecvTimeout(SHAD_RESUME_CONNECT_TIMEOUT_MS);
+        if (!SendLogin(m_resume_token)) {
+            continue;
         }
+        while (!m_terminate && m_resume_result == ResumeResult::Waiting && ReadPacket()) {
+        }
+    }
+
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - dropped);
+    if (m_resume_result != ResumeResult::Resumed) {
+        LOG_WARNING(ShadNet, "Connection not resumed after {} ms and {} attempts: {}", took.count(),
+                    attempt,
+                    m_resume_result == ResumeResult::Refused ? "the server let go of our session"
+                                                             : "no answer from the server");
+        return false;
+    }
+    LOG_INFO(ShadNet, "Session resumed at {}, {} ms after the drop, attempt {}",
+             Common::TimeOfDay(), took.count(), attempt);
+    {
+        std::lock_guard lock(m_mutex_send_queue);
+        m_outbox.SendAgain();
+        m_send_paused = false;
+    }
+    m_cv_send_queue.notify_all();
+    return true;
+}
+
+void ShadNetClient::WriterThread() {
+    Common::SetCurrentThreadName("ShadNet:Writer");
+    using Clock = std::chrono::steady_clock;
+    auto last_ping = Clock::now();
+    std::unique_lock lock(m_mutex_send_queue);
+    while (!m_terminate) {
+        const auto ready = [&] {
+            return m_terminate.load() || (!m_send_paused && m_outbox.HasUnsent());
+        };
+        if (!m_websocket) {
+            m_cv_send_queue.wait(lock, ready);
+        } else {
+            m_cv_send_queue.wait_until(
+                lock, last_ping + std::chrono::milliseconds(PingIntervalMs()), ready);
+        }
+        if (m_terminate) {
+            break;
+        }
+        const bool ping = m_websocket && Clock::now() - last_ping >=
+                                             std::chrono::milliseconds(PingIntervalMs());
+        if (ping) {
+            last_ping = Clock::now();
+        }
+        if (m_send_paused) {
+            continue;
+        }
+        const auto batch = m_outbox.TakeUnsent();
+        m_sending = true;
+        lock.unlock();
+
+        const bool sent =
+            std::ranges::all_of(batch, [this](const auto& packet) { return SendAll(packet); }) &&
+            (!ping || (m_can_resume ? m_ws->SendKeepAlive() : m_ws->SendPing()));
+        if (!sent) {
+            LOG_ERROR(ShadNet, "WriterThread send failed ({}): {}", DropContext(), SendError());
+        }
+
+        lock.lock();
+        m_sending = false;
+        if (!sent) {
+            // The reader decides what happens next.
+            m_send_paused = true;
+            ShutdownSocket();
+        }
+        m_cv_send_queue.notify_all();
     }
 }
 
 // Connect / Disconnect
 
-bool ShadNetClient::DoConnect() {
+bool ShadNetClient::DoConnect(u32 timeout_ms) {
     m_state = ShadNetState::Ok; // reset; this attempt sets a failure code only on error
     struct addrinfo hints{}, *res_list = nullptr;
     hints.ai_family = AF_INET;
@@ -323,11 +426,16 @@ bool ShadNetClient::DoConnect() {
         return false;
     }
 
-    m_sock = ::socket(res_list->ai_family, SOCK_STREAM, IPPROTO_TCP);
-    if (m_sock == SHAD_INVALID_SOCK) {
-        ::freeaddrinfo(res_list);
-        m_state = ShadNetState::FailureConnect;
-        return false;
+    {
+        std::lock_guard lock(m_mutex_sock);
+        if (!m_terminate) {
+            m_sock = ::socket(res_list->ai_family, SOCK_STREAM, IPPROTO_TCP);
+        }
+        if (m_sock == SHAD_INVALID_SOCK) {
+            ::freeaddrinfo(res_list);
+            m_state = ShadNetState::FailureConnect;
+            return false;
+        }
     }
 
     // Use non-blocking connect + select() so we time out instead of hanging
@@ -357,8 +465,8 @@ bool ShadNetClient::DoConnect() {
         fd_set wfds;
         FD_ZERO(&wfds);
         FD_SET(m_sock, &wfds);
-        struct timeval tv{static_cast<long>(SHAD_CONNECT_TIMEOUT_MS / 1000),
-                          static_cast<long>((SHAD_CONNECT_TIMEOUT_MS % 1000) * 1000)};
+        struct timeval tv{static_cast<long>(timeout_ms / 1000),
+                          static_cast<long>((timeout_ms % 1000) * 1000)};
         if (::select(static_cast<int>(m_sock) + 1, nullptr, &wfds, nullptr, &tv) > 0) {
             int err = 0;
             socklen_t len = sizeof(err);
@@ -368,8 +476,7 @@ bool ShadNetClient::DoConnect() {
     }
     if (!connected) {
         LOG_ERROR(ShadNet, "connect() timed out or failed for {}:{}", m_host, m_port);
-        SHAD_CLOSE(m_sock);
-        m_sock = SHAD_INVALID_SOCK;
+        DoDisconnect();
         m_state = ShadNetState::FailureConnect;
         return false;
     }
@@ -402,14 +509,7 @@ bool ShadNetClient::DoConnect() {
 
     // Apply receive timeout for the ServerInfo handshake.
     // Cleared after success so ReaderThread's RecvN blocks indefinitely as intended.
-#ifdef _WIN32
-    DWORD so_rcv = static_cast<DWORD>(SHAD_CONNECT_TIMEOUT_MS);
-#else
-    struct timeval so_rcv{static_cast<long>(SHAD_CONNECT_TIMEOUT_MS / 1000),
-                          static_cast<long>((SHAD_CONNECT_TIMEOUT_MS % 1000) * 1000)};
-#endif
-    ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&so_rcv),
-                 sizeof(so_rcv));
+    SetRecvTimeout(timeout_ms);
 
     m_ws.reset();
     if (m_websocket) {
@@ -459,21 +559,39 @@ bool ShadNetClient::DoConnect() {
 
     // Clear the receive timeout ReaderThread handles the socket from here. A WebSocket server
     // answers our pings, so there the timeout stays and tells us the server is gone.
-    const u32 idle_ms = m_ws ? SHAD_WS_RECV_TIMEOUT_MS : 0;
-#ifdef _WIN32
-    DWORD idle_timeout = static_cast<DWORD>(idle_ms);
-#else
-    struct timeval idle_timeout{static_cast<long>(idle_ms / 1000), 0};
-#endif
-    ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&idle_timeout),
-                 sizeof(idle_timeout));
+    SetRecvTimeout(!m_ws          ? 0
+                   : m_can_resume ? SHAD_KEEP_ALIVE_TIMEOUT_MS
+                                  : SHAD_WS_RECV_TIMEOUT_MS);
 
     m_connected_since = std::chrono::steady_clock::now();
     m_connected = true;
     return true;
 }
 
+void ShadNetClient::SetRecvTimeout(u32 timeout_ms) {
+#ifdef _WIN32
+    const DWORD timeout = timeout_ms;
+#else
+    const struct timeval timeout{static_cast<long>(timeout_ms / 1000),
+                                 static_cast<long>((timeout_ms % 1000) * 1000)};
+#endif
+    ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout),
+                 sizeof(timeout));
+}
+
+void ShadNetClient::ShutdownSocket() {
+    std::lock_guard lock(m_mutex_sock);
+    if (m_sock != SHAD_INVALID_SOCK) {
+#ifdef _WIN32
+        ::shutdown(m_sock, SD_BOTH);
+#else
+        ::shutdown(m_sock, SHUT_RDWR);
+#endif
+    }
+}
+
 void ShadNetClient::DoDisconnect() {
+    std::lock_guard lock(m_mutex_sock);
     if (m_sock != SHAD_INVALID_SOCK) {
 #ifdef _WIN32
         ::shutdown(m_sock, SD_BOTH);
@@ -556,7 +674,7 @@ u64 ShadNetClient::SubmitRequest(CommandType cmd, const std::vector<u8>& payload
     auto pkt = BuildPacket(cmd, pkt_id, payload);
     {
         std::lock_guard lock(m_mutex_send_queue);
-        m_send_queue.push_back(std::move(pkt));
+        m_outbox.Add(pkt_id, std::move(pkt));
     }
     m_cv_send_queue.notify_all();
     return pkt_id;
@@ -690,14 +808,7 @@ bool ShadNetClient::IsTrophiesEnabled() const {
 }
 
 bool ShadNetClient::RequestServerFeatures() {
-    const u64 pkt_id = m_pkt_counter.fetch_add(1);
-    std::vector<u8> empty_payload;
-    std::vector<u8> pkt = BuildPacket(CommandType::GetServerFeatures, pkt_id, empty_payload);
-    {
-        std::lock_guard lock(m_mutex_send_queue);
-        m_send_queue.push_back(std::move(pkt));
-    }
-    m_cv_send_queue.notify_one();
+    const u64 pkt_id = SubmitRequest(CommandType::GetServerFeatures, {});
     LOG_DEBUG(ShadNet, "GetServerFeatures request fired pkt_id={}", pkt_id);
     return true;
 }
@@ -708,9 +819,17 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
                                    const std::vector<u8>& payload) {
     switch (type) {
     case PacketType::Reply:
+        {
+            std::lock_guard lock(m_mutex_send_queue);
+            m_outbox.Answered(pkt_id);
+        }
         switch (static_cast<CommandType>(cmd_raw)) {
         case CommandType::Login:
-            HandleLoginReply(payload);
+            if (m_authenticated) {
+                HandleResumeReply(payload);
+            } else {
+                HandleLoginReply(payload);
+            }
             break;
         case CommandType::GetToken:
             HandleGetTokenReply(payload);
@@ -757,6 +876,13 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
         }
         break;
     case PacketType::Notification:
+        // One with a number may come twice after a dropped connection.
+        if (pkt_id != 0) {
+            if (pkt_id <= m_last_notification) {
+                break;
+            }
+            m_last_notification = pkt_id;
+        }
         HandleNotification(cmd_raw, payload);
         break;
     case PacketType::ServerInfo:
@@ -769,6 +895,92 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
 }
 
 // Login reply
+
+static LoginResult MakeLoginResult(const shadnet::LoginReply& pb) {
+    LoginResult res;
+    res.error = ErrorType::NoError;
+    res.avatarUrl = pb.avatar_url();
+    res.userId = pb.user_id();
+    for (const auto& f : pb.friends()) {
+        res.friends.push_back({.npid = f.npid(), .online = f.online()});
+    }
+    res.requestsSent.assign(pb.friend_requests_sent().begin(), pb.friend_requests_sent().end());
+    res.requestsReceived.assign(pb.friend_requests_received().begin(),
+                                pb.friend_requests_received().end());
+    res.blocked.assign(pb.blocked().begin(), pb.blocked().end());
+    res.resumed = pb.resumed();
+    return res;
+}
+
+static void AppendBinAttrs(
+    std::vector<MatchingBinAttr>& out,
+    const google::protobuf::RepeatedPtrField<shadnet::MatchingBinAttr>& attrs) {
+    for (const auto& a : attrs) {
+        out.push_back({.attr_id = a.attr_id(),
+                       .update_date = a.update_date(),
+                       .update_member_id = a.update_member_id(),
+                       .data = {a.data().begin(), a.data().end()}});
+    }
+}
+
+static void SetMember(NotifyRoomEvent& n, const shadnet::MatchingRoomMemberData& m) {
+    n.member_npid = m.npid();
+    n.member_account_id = m.account_id();
+    n.member_platform = m.platform();
+    n.member_id = m.member_id();
+    n.member_team_id = m.team_id();
+    n.member_is_owner = m.is_owner();
+    n.member_join_date = m.join_date();
+    n.member_nat_type = m.nat_type();
+    n.member_flag_attr = m.flag_attr();
+    n.member_group_id = m.group_id();
+    n.member_addr = m.addr();
+    n.member_port = m.port();
+    AppendBinAttrs(n.member_bin_attrs, m.bin_attrs_internal());
+}
+
+void ShadNetClient::HandleResumeReply(const std::vector<u8>& payload) {
+    const auto error =
+        payload.empty() ? ErrorType::Malformed : static_cast<ErrorType>(payload[0]);
+    if (error == ErrorType::DbFail) {
+        LOG_WARNING(ShadNet, "The server could not resume the session, trying again");
+        ShutdownSocket();
+        return;
+    }
+    shadnet::LoginReply pb;
+    // An older server signs us in anew instead: that session is of no use, its rooms are gone.
+    if (error != ErrorType::NoError || !pb.ParseFromString(ExtractBlob(payload, 1)) ||
+        !pb.resumed()) {
+        LOG_WARNING(ShadNet, "Session not resumed, error code {}", static_cast<u8>(error));
+        m_resume_result = ResumeResult::Refused;
+        return;
+    }
+    m_resume_result = ResumeResult::Resumed;
+    SetRecvTimeout(SHAD_KEEP_ALIVE_TIMEOUT_MS);
+    const LoginResult res = MakeLoginResult(pb);
+    {
+        std::lock_guard lock(m_mutex_friends);
+        m_friends = res.friends;
+    }
+    if (onLoginResult) {
+        onLoginResult(res);
+    }
+    if (onResumed) {
+        std::vector<RoomState> rooms;
+        for (const auto& r : pb.rooms()) {
+            RoomState& room = rooms.emplace_back();
+            room.room_id = r.room_data().room_id();
+            room.owner_member_id = r.owner_member_id();
+            room.flags = r.room_data().flags();
+            room.passwd_slot_mask = r.room_data().passwd_slot_mask();
+            AppendBinAttrs(room.bin_attrs, r.room_data().bin_attrs_internal());
+            for (const auto& m : r.members()) {
+                SetMember(room.members.emplace_back(), m);
+            }
+        }
+        onResumed(rooms);
+    }
+}
 
 void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
     LoginResult res;
@@ -785,20 +997,13 @@ void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
             shadnet::LoginReply pb;
             const std::string blob = ExtractBlob(payload, 1);
             if (!blob.empty() && pb.ParseFromString(blob)) {
-                res.avatarUrl = pb.avatar_url();
-                res.userId = pb.user_id();
-                for (const auto& f : pb.friends()) {
-                    FriendEntry fe;
-                    fe.npid = f.npid();
-                    fe.online = f.online();
-                    res.friends.push_back(std::move(fe));
+                res = MakeLoginResult(pb);
+                if (m_websocket && !pb.resume_token().empty()) {
+                    m_resume_token = pb.resume_token();
+                    m_resume_time = std::chrono::seconds{pb.resume_seconds()};
+                    m_can_resume = true;
+                    SetRecvTimeout(SHAD_KEEP_ALIVE_TIMEOUT_MS);
                 }
-                for (const auto& n : pb.friend_requests_sent())
-                    res.requestsSent.push_back(n);
-                for (const auto& n : pb.friend_requests_received())
-                    res.requestsReceived.push_back(n);
-                for (const auto& n : pb.blocked())
-                    res.blocked.push_back(n);
 
                 m_avatar_url = res.avatarUrl;
                 m_user_id = res.userId;
@@ -810,14 +1015,7 @@ void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
                 LOG_INFO(ShadNet, "Logged in npid='{}' userId={} friends={}", m_npid, m_user_id,
                          m_friends.size());
 
-                const u64 pkt_id = m_pkt_counter.fetch_add(1);
-                std::vector<u8> empty_payload;
-                std::vector<u8> pkt = BuildPacket(CommandType::GetToken, pkt_id, empty_payload);
-                {
-                    std::lock_guard lock(m_mutex_send_queue);
-                    m_send_queue.push_back(std::move(pkt));
-                }
-                m_cv_send_queue.notify_one();
+                const u64 pkt_id = SubmitRequest(CommandType::GetToken, {});
                 LOG_DEBUG(ShadNet, "GetToken request fired pkt_id={}", pkt_id);
             } else {
                 res.error = ErrorType::Malformed;
@@ -929,6 +1127,16 @@ void ShadNetClient::HandleNotification(u16 cmd_raw, const std::vector<u8>& paylo
     }
 
     switch (static_cast<NotificationType>(cmd_raw)) {
+    case NotificationType::PeerAddress: {
+        shadnet::NotifyPeerAddress pb;
+        if (!pb.ParseFromString(blob)) {
+            LOG_WARNING(ShadNet, "PeerAddress parse error");
+            break;
+        }
+        if (onPeerAddress)
+            onPeerAddress(pb.npid(), pb.addr(), static_cast<u16>(pb.port()));
+        break;
+    }
     case NotificationType::FriendQuery: {
         shadnet::NotifyFriendQuery pb;
         if (!pb.ParseFromString(blob)) {
@@ -1001,36 +1209,9 @@ void ShadNetClient::HandleNotification(u16 cmd_raw, const std::vector<u8>& paylo
         n.passwd_slot_mask = pb.passwd_slot_mask();
         n.prev_owner_member_id = pb.prev_owner_member_id();
         if (pb.has_member()) {
-            const auto& m = pb.member();
-            n.member_npid = m.npid();
-            n.member_account_id = m.account_id();
-            n.member_platform = m.platform();
-            n.member_id = m.member_id();
-            n.member_team_id = m.team_id();
-            n.member_is_owner = m.is_owner();
-            n.member_join_date = m.join_date();
-            n.member_nat_type = m.nat_type();
-            n.member_flag_attr = m.flag_attr();
-            n.member_group_id = m.group_id();
-            n.member_addr = m.addr();
-            n.member_port = m.port();
-            for (const auto& a : m.bin_attrs_internal()) {
-                MatchingBinAttr ba;
-                ba.attr_id = a.attr_id();
-                ba.update_date = a.update_date();
-                ba.update_member_id = a.update_member_id();
-                ba.data.assign(a.data().begin(), a.data().end());
-                n.member_bin_attrs.push_back(std::move(ba));
-            }
+            SetMember(n, pb.member());
         }
-        for (const auto& a : pb.bin_attrs()) {
-            MatchingBinAttr ba;
-            ba.attr_id = a.attr_id();
-            ba.update_date = a.update_date();
-            ba.update_member_id = a.update_member_id();
-            ba.data.assign(a.data().begin(), a.data().end());
-            n.bin_attrs.push_back(std::move(ba));
-        }
+        AppendBinAttrs(n.bin_attrs, pb.bin_attrs());
         LOG_DEBUG(ShadNet, "RoomEvent room_id={} event={:#x} cause={}", n.room_id, n.event,
                   n.event_cause);
         if (onRoomEvent)

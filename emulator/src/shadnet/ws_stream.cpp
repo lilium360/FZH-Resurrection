@@ -202,6 +202,10 @@ bool WebSocketStream::SendPing() {
     return SendFrame(OpPing, nullptr, 0);
 }
 
+bool WebSocketStream::SendKeepAlive() {
+    return SendFrame(OpText, reinterpret_cast<const u8*>("ping"), 4);
+}
+
 bool WebSocketStream::ReadFrame() {
     u8 head[2];
     if (!RecvRaw(head, sizeof(head))) {
@@ -274,6 +278,10 @@ bool WebSocketStream::ReadFrame() {
         LOG_INFO(ShadNet, "WebSocket: {}", m_recv_error);
         return false;
     case OpText:
+        if (std::string_view{reinterpret_cast<const char*>(body.data()), body.size()} == "pong") {
+            return true;
+        }
+        [[fallthrough]];
     default:
         LOG_ERROR(ShadNet, "WebSocket: unexpected frame type {:#x}", opcode);
         m_recv_error = fmt::format("unexpected frame type {:#x}", opcode);

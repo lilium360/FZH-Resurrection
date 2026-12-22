@@ -83,6 +83,9 @@ public:
     // Disconnect all clients, stop worker threads, fire SignedOut for each.
     void Shutdown();
 
+    // Tells the servers that the players are leaving, for a process about to exit.
+    void SignOff();
+
     // Connect/disconnect a single user in response to a user service login/logout event.
     void OnUserLoggedIn(s32 user_id);
     void OnUserLoggedOut(s32 user_id);

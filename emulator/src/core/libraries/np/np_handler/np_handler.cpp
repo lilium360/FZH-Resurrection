@@ -262,6 +262,19 @@ void NpHandler::Shutdown() {
     LOG_INFO(NpHandler, "Shutdown complete");
 }
 
+void NpHandler::SignOff() {
+    std::vector<std::shared_ptr<ShadNet::ShadNetClient>> clients;
+    {
+        std::lock_guard lock(m_mutex_clients);
+        for (const auto& [uid, client] : m_clients) {
+            clients.push_back(client);
+        }
+    }
+    for (const auto& client : clients) {
+        client->SignOff();
+    }
+}
+
 bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, const std::string& npid,
                             const std::string& password, const std::string& token) {
     LOG_INFO(NpHandler, "Connecting user_id={} npid='{}' to {}:{} (timeout {}s)", user_id, npid,
@@ -297,6 +310,15 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
     };
     client->onLoginResult = [this, user_id](const ShadNet::LoginResult& res) {
         OnLoginResult(user_id, res);
+    };
+    client->onConnectionLost = [] {
+        Net::GameConnection::NoteEvent("connection to the server lost, resuming it");
+    };
+    client->onResumed = [this, user_id, npid](const std::vector<ShadNet::RoomState>& rooms) {
+        Net::GameConnection::NoteEvent("connection to the server resumed");
+        NpMatching2::CatchUpWithRooms(rooms);
+        // One may have been sent over the connection that was already dead.
+        std::thread([this, user_id, npid] { FetchPendingInvitations(user_id, npid); }).detach();
     };
 
     // Seed the current Appear-Offline preference so the login packet carries it (the send
@@ -372,7 +394,9 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
 
     std::thread([this, user_id, npid] { FetchPendingInvitations(user_id, npid); }).detach();
 
+    NpMatching2::RestartContexts();
     FireStateCallback(user_id, NpManager::OrbisNpState::SignedIn);
+    NpMatching2::EndLostRooms();
     return true;
 }
 
@@ -541,6 +565,8 @@ void NpHandler::WorkerThread() {
 void NpHandler::MarkForReconnect(s32 user_id) {
     if (!EmulatorSettings.IsShadNetEnabled())
         return; // offline mode: nothing to reconnect to
+    // Not sooner: another emulator with this account may have taken our place, and would lose it to
+    // us in turn. A connection that only dropped has been tried again at once by the client itself.
     constexpr auto kInitialBackoff = std::chrono::milliseconds(2000);
     std::lock_guard lock(m_mutex_clients);
     auto& st = m_reconnect[user_id];

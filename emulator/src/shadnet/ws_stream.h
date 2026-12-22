@@ -30,6 +30,9 @@ public:
     bool Recv(u8* buf, u32 n);
     bool SendBinary(const u8* data, size_t n);
     bool SendPing();
+    // The text message the game server's object answers "pong" to without being woken: unlike a
+    // ping frame, which its front end answers, it says that both ends are there.
+    bool SendKeepAlive();
 
     // Why the last Recv returned false: the other end closed (and its close code), or the error.
     const std::string& RecvError() const {
