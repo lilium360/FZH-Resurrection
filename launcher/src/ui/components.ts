@@ -406,19 +406,25 @@ export function updAction(cls: string): string {
   return `<button class="${cls}" data-upd="download">${th("screen.about.download")}</button>`;
 }
 
-/** The update the server asks for: it downloads by itself, whatever the setting, and cannot be put off. */
-export function requiredUpdate(): string {
+/** The update the server asks for, as a row of the Info screen or the notice of the Game screen: it downloads by itself, whatever the setting, and cannot be put off. */
+export function requiredUpdate(row: (title: string, note: string, buttons: string) => string, size = " sm"): string {
   const none = UPD.phase === "latest";
   const text = none ? "screen.play.updateRequiredWait" : app.run ? "screen.play.updateRequiredGame" : "screen.play.updateRequiredNote";
   const note = UPD.phase === "failed" ? trh(UPD.err) : th(text, { version: PR.outdated ?? "", current: UPD.cur });
   const action =
     UPD.phase === "failed" || none
-      ? `<button class="btn sm fill" data-upd="require">${th("screen.about.tryAgain")}</button>`
+      ? `<button class="btn${size} fill" data-upd="require">${th("screen.about.tryAgain")}</button>`
       : ["available", "downloading", "ready"].includes(UPD.phase) && !app.run
-        ? updAction("btn sm fill")
+        ? updAction(`btn${size} fill`)
         : "";
-  return `<div class="b-ready hold b-need" role="alert"><span class="nb">${I("alert", 14)}</span><div><b>${th("screen.play.updateRequired")}</b><small>${note}</small></div>${UPD.next && UPD.notes.length ? updNotes() : ""}${action}</div>`;
+  return row(th("screen.play.updateRequired"), note, action);
 }
+
+export const requiredBanner = (): string =>
+  requiredUpdate(
+    (title, note, buttons) =>
+      `<div class="b-ready hold b-need" role="alert"><span class="nb">${I("alert", 14)}</span><div><b>${title}</b><small>${note}</small></div>${UPD.next && UPD.notes.length ? updNotes() : ""}${buttons}</div>`,
+  );
 
 const updNotes = (): string => `<button class="b-link" data-upd="notes">${th("screen.about.whatsNew")}</button>`;
 

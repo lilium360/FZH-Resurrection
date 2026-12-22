@@ -23,6 +23,7 @@ import {
   relaysBox,
   row,
   trh,
+  requiredBanner,
   requiredUpdate,
   updAction,
   updBanner,
@@ -37,6 +38,10 @@ export const SHOW_EMAIL = false;
 const btn = (attrs: string, key: string, cls = "btn") => `<button class="${cls}" ${attrs}>${th(key)}</button>`;
 
 function updateRow(): string {
+  if (PR.outdated !== null && UPD.phase !== "checking") {
+    const notes = UPD.next && UPD.notes.length ? btn('data-upd="notes"', "screen.about.whatsNew") : "";
+    return requiredUpdate((title, note, buttons) => btnRow(title, note, notes + buttons), "");
+  }
   const version = { version: UPD.next };
   switch (UPD.phase) {
     case "checking":
@@ -57,7 +62,7 @@ function updateRow(): string {
 
 export const SCREENS: Record<ScreenId, () => string> = {
   play() {
-    const top = (PR.outdated === null ? updBanner() : requiredUpdate()) + `<div class="b-banner">${art()}</div>`;
+    const top = (PR.outdated === null ? updBanner() : requiredBanner()) + `<div class="b-banner">${art()}</div>`;
     if (F.prep === 2 && F.base && F.update)
       return (
         top +
