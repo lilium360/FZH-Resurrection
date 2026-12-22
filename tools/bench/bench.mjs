@@ -83,6 +83,7 @@ function options() {
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
     o.out ??= path.join(repo, "test-runs", `bench-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
     o.out = path.resolve(o.out); // the emulator reads the host's script from its own folder
+    o.data = path.resolve(o.data);
     return o;
 }
 
@@ -390,7 +391,8 @@ export function outcome(log, accepts = 1) {
 // A match between the two: whether both games still play together at the end. `since` is when things
 // went wrong, as the logs' time of day.
 export function matchOutcome(logs, since) {
-    if (!logs.every((l) => /P2P port 7777: receive queue held/.test(l))) return { result: "no match" };
+    // The game's port is 7777 for the host and one from 32768 on for who joined it.
+    if (!logs.every((l) => /P2P port (7777|327\d\d): receive queue held/.test(l))) return { result: "no match" };
     const after = (log, re) => log.split(/\r?\n/).filter((l) => l.slice(0, 12) >= since).flatMap((l) => re.exec(l)?.[1] ?? []);
     const [guest, host] = logs;
     const dialogs = [...after(guest, /sceMsgDialogOpen: user message[^']*'(.*)'/), ...after(host, /sceMsgDialogOpen: user message[^']*'(.*)'/)];
