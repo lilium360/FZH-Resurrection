@@ -28,6 +28,7 @@ export async function player(titleId, { ctxId = 7, headers = {}, start = true, f
     const client = await signIn(account, { titleId, features }, headers);
     if (start) await ok(client, Command.ContextStart, shadnet.ContextStartRequest, { ctxId });
     client.npid = account.npid;
+    client.ctxId = start ? ctxId : 0;
     return client;
 }
 

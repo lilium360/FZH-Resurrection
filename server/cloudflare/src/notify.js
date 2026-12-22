@@ -1,5 +1,5 @@
 import { buildNotification } from "./framing.js";
-import { socketOfNpid, socketsOfUser } from "./session.js";
+import { socketsOfUser } from "./session.js";
 
 function send(ws, packet) {
     try {
@@ -32,13 +32,5 @@ export function notifyUser(hub, userId, type, payload) {
     const packet = buildNotification(type, payload);
     for (const ws of socketsOfUser(hub.ctx, userId)) {
         deliver(hub, ws, packet);
-    }
-}
-
-// ClientSession::SendMatchingNotification: to a user by npid, if online.
-export function notifyNpid(hub, npid, type, payload) {
-    const ws = socketOfNpid(hub.ctx, npid);
-    if (ws) {
-        deliver(hub, ws, buildNotification(type, payload));
     }
 }

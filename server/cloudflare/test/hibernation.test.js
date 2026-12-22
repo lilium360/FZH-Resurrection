@@ -53,7 +53,7 @@ describe("hibernation", () => {
             [b.npid, 0x22, false, "", 0],
         ]);
         const ev = await roomEvent(a);
-        expect(ev.body).toMatchObject({ ctxId: 32, event: Event.MemberJoined });
+        expect(ev.body).toMatchObject({ ctxId: 31, event: Event.MemberJoined });
         expect(ev.body.member.npid).toBe(b.npid);
         const infos = await call(b, Command.RequestSignalingInfos, shadnet.RequestSignalingInfosRequest, { targetNpid: a.npid });
         expect(decodeBody(shadnet.RequestSignalingInfosReply, infos)).toMatchObject({ targetIp: "203.0.113.20", targetPort: 1234 });
@@ -62,7 +62,7 @@ describe("hibernation", () => {
         // a's context and room survive in its socket attachment: dropping it still leaves the room.
         a.close();
         const left = await roomEvent(b);
-        expect(left.body).toMatchObject({ ctxId: 31, event: Event.MemberLeft });
+        expect(left.body).toMatchObject({ ctxId: 32, event: Event.MemberLeft });
         const list = await ok(
             b,
             Command.GetRoomMemberDataExternalList,
