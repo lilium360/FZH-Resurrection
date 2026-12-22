@@ -4,15 +4,18 @@
 //
 //   node tools/bench/bench.mjs [--cycles 10] [--delay 28] [--jitter 4] [--loss 0]
 //                              [--notify-delay 150] [--watch 35] [--host 3] [--guest 4]
-//                              [--scenario single|squad] [--gap 1]
+//                              [--scenario single|squad] [--gap 1] [--restart-host-every 0]
 //                              [--data <launcher data folder>] [--out <folder>] [--keep-server]
 //
 // --delay/--jitter/--loss  one way, per instance: 28 ms gives the 55 ms round trip of a real evening
 // --notify-delay           ms before a server notification reaches the other players
 // --watch                  seconds the guest is left in the lobby before its outcome is read
+// --restart-host-every     cycles after which the host is started afresh, to tell what grows with
+//                          the host's age from what grows with the run (0 = never)
 // --scenario squad         the guest first accepts an invitation to the host's squad (sent here in
 //                          the host's name), then the one to the lobby (--gap seconds, plus about 4 for the host to send it); the
 //                          outcome is that of the second join
+// --emulator               another shadps4.exe than emulator\build\win's
 // --host/--guest           instance numbers (<data>\run<N>), set up once by tools\run.ps1
 //
 // The two instances' config.json, users.json and host_overrides.json are saved first and put back
@@ -30,19 +33,20 @@ import { Command, HEADER_SIZE, PacketType } from "../../server/cloudflare/src/pr
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER_PORT = 8787;
 const STUN_PORT = 3478;
+const STUN_SECOND_PORT = 3479;
 const SERVER = `127.0.0.1:${SERVER_PORT}`;
 const INVITE_POSE = "padrot=24,-18,0";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
-        if (!(name in o) && name !== "data" && name !== "out") throw new Error(`unknown option ${args[i]}`);
+        if (!(name in o) && !["data", "out", "emulator"].includes(name)) throw new Error(`unknown option ${args[i]}`);
         o[name] = typeof o[name] === "boolean" ? true : args[++i];
     }
-    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap"]) o[k] = Number(o[k]);
+    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every"]) o[k] = Number(o[k]);
     if (!["single", "squad"].includes(o.scenario)) throw new Error("--scenario is single or squad");
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
     o.out ??= path.join(repo, "test-runs", `bench-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
@@ -53,7 +57,7 @@ function options() {
 // ---- local services --------------------------------------------------------------------------
 
 // A STUN server for the emulators: answers a binding request with the address it came from.
-function startStun() {
+function startStun(port) {
     const socket = dgram.createSocket("udp4");
     socket.on("message", (msg, from) => {
         if (msg.length < 20 || msg.readUInt16BE(0) !== 0x0001) return;
@@ -72,7 +76,7 @@ function startStun() {
     });
     return new Promise((resolve, reject) => {
         socket.once("error", reject);
-        socket.bind(STUN_PORT, "127.0.0.1", () => resolve(socket));
+        socket.bind(port, "127.0.0.1", () => resolve(socket));
     });
 }
 
@@ -245,6 +249,7 @@ function startInstance(o, n, { script, live = "", invite = {} }) {
     const env = {
         ...process.env,
         SHADPS4_STUN_SERVER: `127.0.0.1:${STUN_PORT}`,
+        SHADPS4_STUN_SECOND_PORT: String(STUN_SECOND_PORT),
         SHADPS4_P2P_TEST_DELAY_MS: String(o.delay),
         SHADPS4_P2P_TEST_JITTER_MS: String(o.jitter),
         SHADPS4_P2P_TEST_LOSS: String(o.loss),
@@ -254,6 +259,7 @@ function startInstance(o, n, { script, live = "", invite = {} }) {
     };
     const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(repo, "tools", "run.ps1"), "-Instance", String(n), "-DataDir", o.data];
     if (script) args.push("-InputScript", script);
+    if (o.emulator) args.push("-Emulator", path.resolve(o.emulator));
     const child = spawn("powershell", args, { env, stdio: ["ignore", "pipe", "inherit"] });
     return new Promise((resolve, reject) => {
         let out = "";
@@ -305,6 +311,7 @@ export function outcome(log, accepts = 1) {
     const closed = lastSocket < 0 ? -1 : find(/P2P socket \d+ closed/, lastSocket);
     const ms = (i) => (i >= 0 ? stamp(lines[i]) : null);
     const between = (a, b) => (ms(a) !== null && ms(b) !== null ? ms(b) - ms(a) : null);
+    const report = lines.slice(accepted).map((l) => /Join report: (\w+), closed by (\w+), cause '(\w*)'/.exec(l)).filter(Boolean).at(-1);
     const exchanged = closed >= 0 ? /closed: (sent .*?calls).*?(received .*?calls)/.exec(lines[closed])?.slice(1).join(", ") : undefined;
     let result = "ok";
     if (dialog) result = `failed: ${dialog}`;
@@ -317,13 +324,61 @@ export function outcome(log, accepts = 1) {
         acceptToRoomMs: between(accepted, joined),
         acceptToConnectionMs: between(accepted, firstData),
         connectionLastedMs: between(firstData, closed),
+        report: report && [report[1], report[1] === "ok" ? "" : report[2], report[3]].filter(Boolean).join("/"),
         exchanged,
     };
 }
 
+// What one side's log says of the game's P2P port during the cycle: datagrams dropped, the fullest
+// its receive queue got, the longest a datagram waited to be read, packets sent in the busiest
+// 10 seconds (the game sends in step with its frames).
+export function link(log) {
+    const out = { dropped: 0, queuePeak: 0, longestWaitMs: 0, busiestSent: 0, receivedKB: 0 };
+    for (const line of log.split(/\r?\n/)) {
+        const q = /P2P port (\d+): receive queue held up to (\d+) of \d+ bytes, (\d+) datagrams \/ \d+ bytes dropped, longest wait to be read (\d+) ms/.exec(line);
+        if (q && q[1] !== "13000" && q[1] !== "12321") {
+            out.dropped += Number(q[3]);
+            out.queuePeak = Math.max(out.queuePeak, Number(q[2]));
+            out.longestWaitMs = Math.max(out.longestWaitMs, Number(q[4]));
+        }
+        const p = /P2P peer .*: sent (\d+) packets \/ \d+ bytes, received \d+ \/ (\d+)/.exec(line);
+        if (p) {
+            out.busiestSent = Math.max(out.busiestSent, Number(p[1]));
+            out.receivedKB += Number(p[2]) / 1000;
+        }
+    }
+    out.receivedKB = Math.round(out.receivedKB);
+    return out;
+}
+
+// Megabytes and handles of a process, from outside.
+function processSize(pid) {
+    const r = spawnSync("powershell", ["-NoProfile", "-Command", `$p = Get-Process -Id ${pid}; "$([int]($p.PrivateMemorySize64 / 1MB)) $($p.HandleCount)"`], { encoding: "utf8" });
+    const [mb, handles] = (r.stdout ?? "").trim().split(" ").map(Number);
+    return { mb, handles };
+}
+
 function table(rows) {
-    const cells = rows.map((r, i) => [i + 1, r.result, r.gameSockets ?? "", r.acceptToRoomMs ?? "", r.acceptToConnectionMs ?? "", r.connectionLastedMs ?? ""]);
-    const head = ["cycle", "result", "game sockets", "accept>room ms", "accept>connection ms", "connection lasted ms"];
+    const columns = {
+        result: (r) => r.result,
+        "game sockets": (r) => r.gameSockets,
+        "accept>room ms": (r) => r.acceptToRoomMs,
+        "accept>connection ms": (r) => r.acceptToConnectionMs,
+        "lasted ms": (r) => r.connectionLastedMs,
+        "report": (r) => r.report,
+        "guest dropped": (r) => r.guest?.dropped,
+        "guest queue": (r) => r.guest?.queuePeak,
+        "guest wait ms": (r) => r.guest?.longestWaitMs,
+        "guest sent/10s": (r) => r.guest?.busiestSent,
+        "guest got KB": (r) => r.guest?.receivedKB,
+        "host dropped": (r) => r.host?.dropped,
+        "host wait ms": (r) => r.host?.longestWaitMs,
+        "host MB": (r) => r.hostProcess?.mb,
+        "host handles": (r) => r.hostProcess?.handles,
+        "host age": (r) => r.hostAge,
+    };
+    const cells = rows.map((r, i) => [i + 1, ...Object.values(columns).map((f) => f(r) ?? "")]);
+    const head = ["cycle", ...Object.keys(columns)];
     const width = head.map((h, c) => Math.max(h.length, ...cells.map((r) => String(r[c]).length)));
     const line = (r) => r.map((v, c) => String(v).padEnd(width[c])).join("  ");
     return [line(head), ...cells.map(line)].join("\n");
@@ -336,10 +391,10 @@ async function main() {
     fs.mkdirSync(o.out, { recursive: true });
     const started = [];
     let server;
-    let stun;
+    const stun = [];
     const rows = [];
     try {
-        stun = await startStun();
+        stun.push(await startStun(STUN_PORT), await startStun(STUN_SECOND_PORT));
         server = await startServer(o);
         const [hostAccount, guestAccount] = await makeAccounts();
         prepareInstance(o, o.host, hostAccount);
@@ -349,16 +404,30 @@ async function main() {
         // The host's whole input is the live script: LOGIN, TRAINING > PRIVATE, then one INVITE
         // press per cycle, appended when the guest is in its menu.
         const live = path.join(o.out, "host-input.txt");
-        const base = ["1 0.2 worn=1", "45 12 padrot=0,-11,0", "50 0.4 r2 padrot=0,-11,0", "80 50 padrot=-13,9,0", "88 0.4 r2 padrot=-13,9,0", `130 100000 ${INVITE_POSE}`];
-        fs.writeFileSync(live, base.join("\n") + "\n");
-        // The emulator only follows a live script when it was also given as the input script.
-        const host = await startInstance(o, o.host, { script: live, live, invite: { SHADPS4_DBG_INVITE_TO: guestAccount.npid } });
-        started.push(host.pid);
-        console.log("host starting; waiting for its lobby...");
-        if (!(await waitFor(host.log, /MmCreateJoinRoomA: ctx=/g, 2, 240))) throw new Error("the host did not reach its lobby (two rooms created) in 240 s");
-        await sleep(15000);
+        const lobbyInputs = ["1 0.2 worn=1", "45 12 padrot=0,-11,0", "50 0.4 r2 padrot=0,-11,0", "80 50 padrot=-13,9,0", "88 0.4 r2 padrot=-13,9,0", `130 100000 ${INVITE_POSE}`];
+        let base;
+        let host;
+        let hostSince;
+        const startHost = async (cycle) => {
+            if (host) {
+                killTree(host.pid);
+                await sleep(5000);
+                fs.copyFileSync(host.log, path.join(o.out, `host-before-cycle-${cycle}.txt`));
+            }
+            base = [...lobbyInputs];
+            fs.writeFileSync(live, base.join("\n") + "\n");
+            // The emulator only follows a live script when it was also given as the input script.
+            host = await startInstance(o, o.host, { script: live, live, invite: { SHADPS4_DBG_INVITE_TO: guestAccount.npid } });
+            hostSince = cycle;
+            started.push(host.pid);
+            console.log("host starting; waiting for its lobby...");
+            if (!(await waitFor(host.log, /MmCreateJoinRoomA: ctx=/g, 2, 240))) throw new Error("the host did not reach its lobby (two rooms created) in 240 s");
+            await sleep(15000);
+        };
+        await startHost(1);
 
         for (let cycle = 1; cycle <= o.cycles; cycle++) {
+            if (o["restart-host-every"] > 0 && cycle > 1 && (cycle - 1) % o["restart-host-every"] === 0) await startHost(cycle);
             const guest = await startInstance(o, o.guest, { script: path.join(repo, "tools", "input", "invite-guest.txt") });
             started.push(guest.pid);
             const inMenu = await waitFor(guest.log, /MmCreateJoinRoomA: ctx=/g, 1, 180);
@@ -379,25 +448,30 @@ async function main() {
             }
 
             const guestLog = readLog(guest.log);
+            const hostProcess = processSize(host.pid);
             killTree(guest.pid);
+            // The host hears that the guest is gone and writes how the connection ended.
+            await sleep(3000);
+            const hostLog = readLog(host.log).slice(hostBefore);
             const dir = path.join(o.out, `cycle-${String(cycle).padStart(2, "0")}`);
             fs.mkdirSync(dir, { recursive: true });
             fs.writeFileSync(path.join(dir, "guest.txt"), guestLog, "latin1");
-            fs.writeFileSync(path.join(dir, "host.txt"), readLog(host.log).slice(hostBefore), "latin1");
+            fs.writeFileSync(path.join(dir, "host.txt"), hostLog, "latin1");
             const row = !inMenu
                 ? { result: "guest did not reach its menu" }
                 : !squadJoined
                   ? { result: "squad room not joined" }
                   : outcome(guestLog, o.scenario === "squad" ? 2 : 1);
+            Object.assign(row, { guest: link(guestLog), host: link(hostLog), hostProcess, hostAge: cycle - hostSince + 1 });
             rows.push(row);
-            console.log(`cycle ${cycle}: ${row.result}`);
+            console.log(`cycle ${cycle}: ${row.result}, guest dropped ${row.guest.dropped}, queue ${row.guest.queuePeak}, wait ${row.guest.longestWaitMs} ms`);
             fs.writeFileSync(path.join(o.out, "results.json"), JSON.stringify({ options: o, rows }, null, 2));
-            await sleep(5000);
+            await sleep(2000);
         }
     } finally {
         for (const pid of started) killTree(pid);
         if (!o["keep-server"]) killTree(server?.pid);
-        stun?.close();
+        for (const socket of stun) socket.close();
         restoreInstance(o, o.host);
         restoreInstance(o, o.guest);
     }
