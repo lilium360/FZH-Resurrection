@@ -256,6 +256,7 @@ request on.
 | `doubleXp` | `true` or `false` (`false`) | Every player owns the game's double-XP entitlement `FWXP01`; the game doubles XP and shows it. |
 | `doubleCoins` | `true` or `false` (`false`) | The server doubles the Coins players gain; the game shows the normal amount. |
 | `privateRewards` | `0` to `1` (`1`) | Share of the XP and Coins of a private match that players keep: `0.5` halves them, `0` takes them away. Matches in a public session, as solo training is, keep all of it. |
+| `minVersion` | `"x.y.z"` or `""` (`""`) | The oldest launcher that may sign in, and so the oldest game: a launcher starts the game with its own version. Anyone below it is told to update; a launcher that is connected is told at once, a match in progress goes on. Launchers up to 0.8.0 send no version and are below any minimum. Raise it only when the version it asks for can be downloaded. |
 
 `privateRewards` applies to the results a host posts while it belongs to a private match session
 (the game's NP session of type `owner-bind`; its squad session is always private and does not

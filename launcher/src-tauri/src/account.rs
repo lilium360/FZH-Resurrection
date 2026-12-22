@@ -506,6 +506,7 @@ impl Account {
         i.friends = FriendsState::default();
         i.problem.clear();
         i.in_use = false;
+        i.update_required = None;
         emit_friends(env, &i.friends);
     }
 
@@ -1453,6 +1454,25 @@ mod tests {
         assert!(account.is_signed_in(&pc.env));
         account.ensure(&pc.env).unwrap();
         assert_eq!((account.get_account(&pc.env).update_required, told()), (None, 2));
+    }
+
+    #[test]
+    fn the_update_a_server_asks_for_is_forgotten_with_it() {
+        let pc = Pc::new("too-old-elsewhere");
+        let (server, _logins) = login_server(|_| Some([vec![35], packet::blob(b"\x22\x050.9.0")].concat()));
+        pc.go(A, &server);
+        pc.signed_in(&server, "Synthetic_1", "pw");
+        let account = &pc.test.account;
+        let asked = || account.get_account(&pc.env).update_required.is_some();
+        account.ensure(&pc.env).err().unwrap();
+        assert!(asked());
+        pc.go(&server, B);
+        assert!(!asked());
+        pc.go(B, &server);
+        account.ensure(&pc.env).err().unwrap();
+        assert!(asked());
+        account.sign_out(&pc.env).unwrap();
+        assert!(!asked());
     }
 
     #[test]
