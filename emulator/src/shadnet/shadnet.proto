@@ -23,8 +23,18 @@ message LoginRequest {
     string title_name  = 5;  // running title name (param.sfo TITLE)
     bool appear_offline = 6; // user's Appear-Offline preference (handled as offline by others)
     // Not in upstream shadNet. Bit 0: the client handles the RoomDestroyed (0x1104) and
-    // RoomOwnerChanged (0x1105) room events. Clients that predate the field send 0.
+    // RoomOwnerChanged (0x1105) room events. Bit 1: it can resume its session after a dropped
+    // connection and sends the text message "ping" every 10 seconds. Bit 2: it takes the
+    // PeerAddress notification. Clients that predate the field send 0.
     uint32 features = 7;
+    // Not in upstream shadNet. The token of the session to resume. A server that no longer has
+    // that session answers LoginInvalidToken.
+    string resume_token = 8;
+    // With resume_token: the number of the last notification that arrived. The server numbers those
+    // it can send again in the packet id, and does so for the ones after this.
+    uint64 last_notification = 9;
+    // From the launcher: the game it had started on this PC has ended, however it ended.
+    bool game_ended = 10;
 }
 
 // Mid-session Appear-Offline toggle.
@@ -50,6 +60,13 @@ message LoginReply {
     repeated string      friend_requests_sent     = 4;
     repeated string      friend_requests_received = 5;
     repeated string      blocked                  = 6;
+    // Not in upstream shadNet, only to clients with bit 1 of LoginRequest.features. The server
+    // keeps the session for resume_seconds after the connection drops. With `resumed` the session
+    // is the one resume_token named, and `rooms` are those the player is in, as they are now.
+    string               resume_token             = 7;
+    uint32               resume_seconds           = 8;
+    bool                 resumed                  = 9;
+    repeated CreateJoinRoomResponse rooms         = 10;
 }
 
 message RegistrationRequest {
@@ -836,6 +853,14 @@ message SetClientVersionRequest {
 message SetSignalingAddrRequest {
     string addr = 1; // dotted IPv4
     uint32 port = 2;
+}
+
+// Notification 1000, not in upstream shadNet: a player in one of our rooms has a new public UDP
+// address.
+message NotifyPeerAddress {
+    string npid = 1;
+    string addr = 2; // dotted IPv4
+    uint32 port = 3;
 }
 
 // Command 1001, not in upstream shadNet. Players serve the P2P relay from their own P2P port;

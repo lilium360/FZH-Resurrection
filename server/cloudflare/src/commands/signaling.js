@@ -1,4 +1,5 @@
 import { reply } from "../dispatcher.js";
+import { sendPeerAddress } from "../matching/events.js";
 import { findByNpid } from "../matching/room.js";
 import { decodeProto, encodeProto, shadnet } from "../proto.js";
 import { ErrorType } from "../protocol.js";
@@ -12,13 +13,22 @@ import { unixSeconds } from "../clock.js";
 
 const isDottedIpv4 = (s) => /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(s) && s.split(".").every((o) => Number(o) <= 255);
 
-export function setSignalingAddr({ ws, session, reader }) {
+export function setSignalingAddr({ hub, ws, session, reader }) {
     const req = decodeProto(shadnet.SetSignalingAddrRequest, reader);
     if (!req) return reply(ErrorType.Malformed);
     if (!isDottedIpv4(req.addr) || req.port === 0 || req.port > 0xffff) return reply(ErrorType.InvalidInput);
     session.sigAddr = req.addr;
     session.sigPort = req.port;
     setSession(ws, session);
+    // Its rooms have the address it entered them with, or none.
+    for (const room of hub.matching.list(session.matching.keyId)) {
+        const me = findByNpid(room, session.npid);
+        if (!me || (me.addr === req.addr && me.port === req.port)) continue;
+        me.addr = req.addr;
+        me.port = req.port;
+        hub.matching.save(room);
+        sendPeerAddress(hub, room, me);
+    }
     return reply(ErrorType.NoError);
 }
 
@@ -36,7 +46,7 @@ export function getRelays({ hub, ws, session, reader }) {
     const reached = new Set(req.reachable.slice(0, MAX_RELAYS).map((r) => `${r.addr}:${r.port}`));
     const confirmed = [];
     const untried = [];
-    for (const other of hub.ctx.getWebSockets()) {
+    for (const other of hub.connections.getWebSockets()) {
         if (other === ws) continue;
         const s = getSession(other);
         // A relay behind the caller's own address is of no use to it, and its word is no proof.
@@ -63,7 +73,7 @@ export function getRelays({ hub, ws, session, reader }) {
 
 // udpExt[npid]: the endpoint `npid` reported, if it is signed in and reported one.
 function reportedAddr(hub, npid) {
-    const ws = socketOfNpid(hub.ctx, npid);
+    const ws = socketOfNpid(hub.connections, npid);
     const s = ws ? getSession(ws) : null;
     return s?.sigAddr ? { addr: s.sigAddr, port: s.sigPort } : null;
 }

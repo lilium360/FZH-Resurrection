@@ -1,7 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { AuthCodeStore } from "./authcodes.js";
 import { dispatcher } from "./commands/index.js";
-import { cleanupMatchingOnDisconnect } from "./commands/matching.js";
+import { cleanupMatchingOnDisconnect, roomNow } from "./commands/matching.js";
+import { Connections } from "./connections.js";
 import { Database } from "./database.js";
 import { FlagStore } from "./flags.js";
 import { FramingError, buildReply, buildServerInfo, parsePacket } from "./framing.js";
@@ -29,15 +30,19 @@ import { SessionStore } from "./http/webapi/sessionstore.js";
 import { ShaderStore } from "./shaders/store.js";
 
 const CLOSE_NORMAL = 1000;
+const CLOSE_GOING_AWAY = 1001;
 const CLOSE_PROTOCOL_ERROR = 1002;
 const CLOSE_UNSUPPORTED_DATA = 1003;
 const CLOSE_POLICY_VIOLATION = 1008;
+// The ends of a connection after which the player may come back.
+const DROPPED = new Set(["close", "error", "silent"]);
 
 export class Hub extends DurableObject {
     constructor(ctx, env) {
         super(ctx, env);
         this.db = new Database(ctx.storage);
-        this.matching = new MatchingStore(ctx);
+        this.connections = new Connections(ctx);
+        this.matching = new MatchingStore(ctx, this.connections);
         this.scores = new ScoreStore(ctx.storage);
         this.tus = new TusStore(ctx.storage);
         this.tss = new TssStore(ctx.storage);
@@ -100,20 +105,27 @@ export class Hub extends DurableObject {
             return;
         }
 
-        let result;
-        this.replyingTo = ws;
-        try {
-            result = dispatcher.dispatch(packet.command, {
-                hub: this,
-                ws,
-                session: getSession(ws),
-                reader: new PayloadReader(packet.payload),
-            });
-        } catch (e) {
-            console.error(`command ${packet.command} failed:`, e);
-            result = { error: ErrorType.DbFail, body: null, close: false };
-        } finally {
-            this.replyingTo = null;
+        const session = getSession(ws);
+        let result = this.connections.replyTo(session, packet.command, packet.packetId);
+        if (result) {
+            result = roomNow(this, session, packet.command, result);
+        } else {
+            this.replyingTo = ws;
+            try {
+                result = dispatcher.dispatch(packet.command, {
+                    hub: this,
+                    ws,
+                    session,
+                    reader: new PayloadReader(packet.payload),
+                });
+                this.connections.save(getSession(ws));
+                this.connections.keepReply(session, packet.command, packet.packetId, result);
+            } catch (e) {
+                console.error(`command ${packet.command} failed:`, e);
+                result = { error: ErrorType.DbFail, body: null, close: false };
+            } finally {
+                this.replyingTo = null;
+            }
         }
 
         ws.send(buildReply(packet.command, packet.packetId, result.error, result.body));
@@ -131,7 +143,7 @@ export class Hub extends DurableObject {
     statusSummary() {
         const users = new Set();
         let sessions = 0;
-        for (const ws of this.ctx.getWebSockets()) {
+        for (const ws of this.connections.getWebSockets()) {
             const s = getSession(ws);
             if (s.authenticated) {
                 users.add(s.userId);
@@ -179,18 +191,33 @@ export class Hub extends DurableObject {
         this.endSession(ws, "error");
     }
 
-    // ClientSession::CleanupOnDisconnect: the room first, then friends. Safe to call more than
-    // once per socket.
+    // A connection is over. A player that may come back is only marked as away, and nobody is told;
+    // for the others it is ClientSession::CleanupOnDisconnect: the room first, then friends. Safe
+    // to call more than once per socket.
     endSession(ws, reason) {
         const session = getSession(ws);
-        if (session.authenticated) {
-            this.logSessionEnd(session, reason);
-            purgeUserFromSessions(this, session.userId);
-            this.presence.clear(session.userId);
+        if (!session.authenticated) return;
+        if (DROPPED.has(reason) && this.connections.leave(session)) {
             signOut(ws);
-            cleanupMatchingOnDisconnect(this, session);
-            onSessionOffline(this, session);
+            return;
         }
+        this.logSessionEnd(session, reason);
+        this.connections.forget(session.userId);
+        purgeUserFromSessions(this, session.userId);
+        this.presence.clear(session.userId);
+        if (!this.connections.isAway(ws)) signOut(ws);
+        cleanupMatchingOnDisconnect(this, session);
+        onSessionOffline(this, session);
+    }
+
+    // Ends the sessions of the players that did not come back, and drops the connections of the
+    // clients that went silent.
+    alarm() {
+        const now = Date.now();
+        this.connections.alarmAt = null;
+        for (const away of this.connections.expired(now)) this.endSession(away, "away");
+        for (const ws of this.connections.silent(now)) this.closeSocket(ws, CLOSE_GOING_AWAY, "no sign of life", "silent");
+        this.connections.schedule(now);
     }
 
     closeSocket(ws, code, reason, logged = "server") {

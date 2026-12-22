@@ -111,7 +111,7 @@ function play(hub, ctx) {
     const seconds = hub.backendConfig.sessionSeconds;
     // The launcher's session may come from another address than this request (IPv4 there, IPv6
     // here), and the game's requests from either: both are the player's.
-    const sessions = socketsOfUser(hub.ctx, grant.userId).map((ws) => getSession(ws).peerAddr);
+    const sessions = socketsOfUser(hub.connections, grant.userId).map((ws) => getSession(ws).peerAddr);
     for (const ip of new Set([ctx.ip, ...sessions.filter(Boolean)])) {
         hub.backend.grant(accountId, onlineId, ip, seconds);
     }

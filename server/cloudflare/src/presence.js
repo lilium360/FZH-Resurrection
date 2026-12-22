@@ -9,12 +9,12 @@ const friendStatusTimestamp = () => u64(BigInt(Date.now()) * 1000000n);
 
 // Mutual friends of `userId` that are online, as { userId, npid }.
 export function onlineFriends(hub, userId) {
-    return hub.db.getRelationships(userId).friends.filter((f) => socketsOfUser(hub.ctx, f.userId).length > 0);
+    return hub.db.getRelationships(userId).friends.filter((f) => socketsOfUser(hub.connections, f.userId).length > 0);
 }
 
 // Whether other players are shown `userId` as online: signed in and not appearing offline.
 export function shownOnline(hub, userId) {
-    return socketsOfUser(hub.ctx, userId).some((ws) => !getSession(ws).appearOffline);
+    return socketsOfUser(hub.connections, userId).some((ws) => !getSession(ws).appearOffline);
 }
 
 // FriendStatus plus the WebApi onlineStatus push to every online friend.

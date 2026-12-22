@@ -55,7 +55,7 @@ function remove(hub, name) {
     });
     if (a.userId !== null) {
         hub.scores.forgetCachedBoards();
-        for (const ws of socketsOfUser(hub.ctx, a.userId)) hub.closeSocket(ws, 1000, "account deleted");
+        for (const ws of socketsOfUser(hub.connections, a.userId)) hub.closeSocket(ws, 1000, "account deleted");
     }
     return json(200, result);
 }

@@ -67,7 +67,7 @@ export function parsePaging(query, fallback, maxLimit) {
 // The clients entry of a signed-in user (shadNet's SharedState::clients plus usageClientGame),
 // or null when the user is offline.
 export function clientOf(hub, userId) {
-    const ws = socketsOfUser(hub.ctx, userId)[0];
+    const ws = socketsOfUser(hub.connections, userId)[0];
     if (!ws) return null;
     const s = getSession(ws);
     return {

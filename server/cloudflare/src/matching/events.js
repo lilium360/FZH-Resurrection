@@ -16,7 +16,7 @@ const contextOf = (ws, senderCtxId) => getSession(ws).matching?.ctxId || senderC
 // `onlyLifecycle` limits it to the members whose client handles the RoomDestroyed and
 // RoomOwnerChanged events.
 export function notifyRoomMembers(hub, room, type, proto, senderCtxId, message, { excludeNpid = null, onlyLifecycle = false } = {}) {
-    const online = onlineSockets(hub.ctx);
+    const online = onlineSockets(hub.connections);
     const packets = new Map();
     for (const m of room.members.values()) {
         if (m.npid === excludeNpid) continue;
@@ -30,7 +30,7 @@ export function notifyRoomMembers(hub, room, type, proto, senderCtxId, message, 
 
 // The same to one user, if online.
 export function notifyMatching(hub, npid, type, proto, senderCtxId, message) {
-    const ws = socketOfNpid(hub.ctx, npid);
+    const ws = socketOfNpid(hub.connections, npid);
     if (ws) deliver(hub, ws, buildNotification(type, encodeProto(proto, { ...message, ctxId: contextOf(ws, senderCtxId) })));
 }
 
@@ -39,7 +39,7 @@ const handlesLifecycle = (ws) => ((getSession(ws).features ?? 0) & ClientFeature
 // True when every member of `room` but `excludeNpid` is online with a client that handles the
 // RoomDestroyed and RoomOwnerChanged events.
 export function allHandleLifecycle(hub, room, excludeNpid) {
-    const online = onlineSockets(hub.ctx);
+    const online = onlineSockets(hub.connections);
     for (const m of room.members.values()) {
         if (m.npid === excludeNpid) continue;
         const ws = online.get(m.npid);
@@ -72,6 +72,16 @@ export function sendRoomOwnerChanged(hub, ctxId, room, cause, prevOwnerMemberId)
 export function sendRoomMemberEvent(hub, ctxId, room, event, cause, member, excludeNpid = null) {
     const message = { roomId: u64(room.roomId), event, eventCause: cause, member: memberData(member) };
     notifyRoomMembers(hub, room, Notification.RoomEvent, shadnet.NotifyRoomEvent, ctxId, message, { excludeNpid });
+}
+
+// PeerAddress to the other members of a room whose client takes it.
+export function sendPeerAddress(hub, room, { npid, addr, port }) {
+    const packet = buildNotification(Notification.PeerAddress, encodeProto(shadnet.NotifyPeerAddress, { npid, addr, port }));
+    const online = onlineSockets(hub.connections);
+    for (const m of room.members.values()) {
+        const ws = m.npid === npid ? null : online.get(m.npid);
+        if (ws && (getSession(ws).features & ClientFeature.PeerAddress) !== 0) deliver(hub, ws, packet);
+    }
 }
 
 // SendRoomEventToTarget.
