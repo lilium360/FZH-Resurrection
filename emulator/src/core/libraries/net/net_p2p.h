@@ -27,6 +27,7 @@ std::shared_ptr<Core::Net::P2P::Keyring> GetP2PKeyring();
 void ConfigureP2PRelay(u32 server_addr, u16 server_udp_port);
 // Our address as the signaling server sees it (STUN echo): what peers are told to send to.
 void SetP2PObservedAddress(u32 addr, u16 port);
+bool GetP2PObservedAddress(u32* addr, u16* port); // false when not known yet
 
 // Relays the players serve from their own P2P ports, for a server that only keeps their list.
 // The list replaces the previous one; SHADPS4_P2P_RELAY, when set, wins over it. Network order.

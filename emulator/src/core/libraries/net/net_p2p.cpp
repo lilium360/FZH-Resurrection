@@ -468,6 +468,14 @@ bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
     return got;
 }
 
+bool GetP2PObservedAddress(u32* addr, u16* port) {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    *addr = state.observed_addr;
+    *port = state.observed_port;
+    return state.observed_addr != 0 && state.observed_port != 0;
+}
+
 NatMapping GetP2PNatMapping() {
     return g_nat_mapping.load();
 }
@@ -491,6 +499,16 @@ void ConfigureP2P(u16 udp_port, u32 advertised_addr) {
 void ConfigureP2PRelay(u32 server_addr, u16 server_udp_port) {
     const char* env = std::getenv("SHADPS4_P2P_RELAY");
     const std::string spec = env ? env : "";
+    if (spec.empty() && server_addr == 0) {
+        // The players serve the relays and the server lists them soon after a sign-in. Signing in
+        // again must not cut off a match that goes through one of the last list.
+        auto& state = P2PStateInstance();
+        std::scoped_lock lock{state.mutex};
+        if (state.relay) {
+            LOG_INFO(Lib_Net, "P2P relay: {} kept until the next list", state.relay->relays.size());
+            return;
+        }
+    }
     const char* only = std::getenv("SHADPS4_P2P_RELAY_ONLY");
     const char* block = std::getenv("SHADPS4_P2P_BLOCK_DIRECT");
     std::optional<P2P::RelayConfig> config;
