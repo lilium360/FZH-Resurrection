@@ -93,12 +93,13 @@ fn number(f: Field<'_>) -> Result<u64, ProtoError> {
     }
 }
 
-/// `LoginRequest {npid = 1, password = 2, appear_offline = 6}`.
-pub fn login_request(npid: &str, password: &str, appear_offline: bool) -> Vec<u8> {
+/// `LoginRequest {npid = 1, password = 2, appear_offline = 6, game_ended = 10}`.
+pub fn login_request(npid: &str, password: &str, appear_offline: bool, game_ended: bool) -> Vec<u8> {
     let mut out = Vec::new();
     put_str(&mut out, 1, npid);
     put_str(&mut out, 2, password);
     put_bool(&mut out, 6, appear_offline);
+    put_bool(&mut out, 10, game_ended);
     out
 }
 

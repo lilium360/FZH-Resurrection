@@ -119,6 +119,8 @@ struct Inner {
     next: u64,
     friends: FriendsState,
     suspended: bool,
+    /// The game started here has ended and the server has not been told yet.
+    game_ended: bool,
     status: Option<ServerStatus>,
     /// The players online as last asked: when, of which server, and the answer.
     players: Option<(Instant, String, Option<u32>)>,
@@ -319,7 +321,8 @@ impl Account {
             .map_err(|e| shadnet::net_error(host, &e))?;
         let result = (|| {
             let appear_offline = store::load_settings(&env.layout().settings_json()).appear_offline;
-            let reply = shadnet::login(&conn, host, &c.npid, &c.password, appear_offline)?;
+            let game_ended = self.inner.lock().unwrap().game_ended;
+            let reply = shadnet::login(&conn, host, &c.npid, &c.password, appear_offline, game_ended)?;
             {
                 let mut i = self.inner.lock().unwrap();
                 if i.suspended {
@@ -330,6 +333,7 @@ impl Account {
                 i.active = gen;
                 i.friends = FriendsState::from_login(&reply);
                 i.problem.clear();
+                i.game_ended = false;
                 emit_friends(env, &i.friends);
             }
             shadnet::report_version(&conn, host, &env.client_version())
@@ -810,7 +814,11 @@ impl Account {
     /// Before a launch: the game signs in with the same account, so the launcher lets go of it.
     pub fn suspend(&self, env: &EnvRef) {
         let _g = self.connect.lock().unwrap();
-        self.inner.lock().unwrap().suspended = true;
+        {
+            let mut i = self.inner.lock().unwrap();
+            i.suspended = true;
+            i.game_ended = false;
+        }
         if let Some(conn) = self.take_conn() {
             conn.close();
             env.log(Msg::new("log.event.handoverToGame", "Network: launcher signed out so that the game can sign in"));
@@ -819,7 +827,10 @@ impl Account {
 
     /// After the game: the monitor signs in again and refreshes the friends list.
     pub fn resume(&self) {
-        self.inner.lock().unwrap().suspended = false;
+        {
+            let mut i = self.inner.lock().unwrap();
+            i.game_ended |= std::mem::replace(&mut i.suspended, false);
+        }
         self.wake();
     }
 
@@ -1302,8 +1313,9 @@ mod tests {
     }
 
     /// A shadNet server on this PC that signs in everybody, but refuses the logins of the numbers in
-    /// `refused` as in use; whether each `Login` asked to appear offline arrives at the receiver.
-    fn welcoming_server(refused: &'static [usize]) -> (String, std::sync::mpsc::Receiver<bool>) {
+    /// `refused` as in use; whether each `Login` asked to appear offline and whether it said that the
+    /// game had ended arrive at the receiver.
+    fn welcoming_server(refused: &'static [usize]) -> (String, std::sync::mpsc::Receiver<(bool, bool)>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1324,13 +1336,15 @@ mod tests {
                     let mut answer = vec![0];
                     if header.command == packet::LOGIN {
                         let request = packet::read_blob(&payload).unwrap();
-                        let hidden = request == shadnet::proto::login_request("Synthetic_1", "pw", true);
-                        assert!(hidden || request == shadnet::proto::login_request("Synthetic_1", "pw", false));
+                        let said = [(false, false), (false, true), (true, false), (true, true)]
+                            .into_iter()
+                            .find(|&(hidden, ended)| request == shadnet::proto::login_request("Synthetic_1", "pw", hidden, ended))
+                            .unwrap();
                         if refused.contains(&logins) {
                             answer = vec![6];
                         } else {
                             answer.extend(packet::blob(&[]));
-                            if tx.send(hidden).is_err() {
+                            if tx.send(said).is_err() {
                                 return;
                             }
                         }
@@ -1374,7 +1388,27 @@ mod tests {
         account.set_appear_offline(&pc.env, true).unwrap();
         account.take_conn().unwrap().close();
         account.ensure(&pc.env).unwrap();
-        assert_eq!(logins.try_iter().collect::<Vec<_>>(), [false, true, false, true, true]);
+        assert_eq!(logins.try_iter().map(|l| l.0).collect::<Vec<_>>(), [false, true, false, true, true]);
+    }
+
+    #[test]
+    fn the_first_sign_in_after_a_game_says_that_it_ended() {
+        let pc = Pc::new("game-ended");
+        let (server, logins) = welcoming_server(&[]);
+        pc.go(A, &server);
+        pc.signed_in(&server, "Synthetic_1", "pw");
+        let account = &pc.test.account;
+        let sign_in = || {
+            account.ensure(&pc.env).unwrap();
+            account.take_conn().unwrap().close();
+        };
+        account.resume(); // no game was running
+        sign_in();
+        account.suspend(&pc.env);
+        account.resume();
+        sign_in();
+        sign_in();
+        assert_eq!(logins.try_iter().map(|l| l.1).collect::<Vec<_>>(), [false, true, false]);
     }
 
     #[test]
@@ -1403,7 +1437,7 @@ mod tests {
         account.resume();
         account.set_appear_offline(&pc.env, true).unwrap();
         account.ensure(&pc.env).unwrap();
-        assert_eq!(logins.try_iter().collect::<Vec<_>>(), [true]);
+        assert_eq!(logins.try_iter().collect::<Vec<_>>(), [(true, true)]);
     }
 
     #[test]

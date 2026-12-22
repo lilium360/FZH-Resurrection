@@ -103,8 +103,10 @@ fn send(conn: &Connection, host: &str, command: u16, proto: &[u8]) -> Res<connec
     conn.request(command, &packet::blob(proto), REQUEST_TIMEOUT).map_err(|e| net_error(host, &e))
 }
 
-pub fn login(conn: &Connection, host: &str, npid: &str, password: &str, appear_offline: bool) -> Res<proto::LoginReply> {
-    let r = send(conn, host, packet::LOGIN, &proto::login_request(npid, password, appear_offline))?;
+/// `game_ended`: the game this launcher had started is over. The server keeps the place of a game that
+/// only lost its connection, also when it crashed; this tells it not to.
+pub fn login(conn: &Connection, host: &str, npid: &str, password: &str, appear_offline: bool, game_ended: bool) -> Res<proto::LoginReply> {
+    let r = send(conn, host, packet::LOGIN, &proto::login_request(npid, password, appear_offline, game_ended))?;
     if r.error != 0 {
         return Err(login_error(r.error));
     }
