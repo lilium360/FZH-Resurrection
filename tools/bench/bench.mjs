@@ -4,7 +4,7 @@
 //
 //   node tools/bench/bench.mjs [--cycles 10] [--delay 28] [--jitter 4] [--loss 0]
 //                              [--notify-delay 150] [--watch 35] [--host 3] [--guest 4]
-//                              [--scenario single|squad] [--gap 1] [--restart-host-every 0]
+//                              [--scenario single|squad|match] [--gap 1] [--restart-host-every 0]
 //                              [--stay] [--data <launcher data folder>] [--out <folder>] [--keep-server]
 //
 // --delay/--jitter/--loss  one way, per instance: 28 ms gives the 55 ms round trip of a real evening
@@ -15,6 +15,8 @@
 //                          third player (a fake one) serves
 // --cut-host <s>           25 s after the invitation the host loses the server for s seconds
 // --cut-guest <s>          the same for the guest
+// --restart-server         25 s after the invitation the server is stopped and started again with the
+//                          data it had, as when a new version of it is published
 // --ghost                  15 s after the invitation a fake player whom nobody can reach enters the
 //                          lobby and stays
 // --mute-stun <s>          the server learns the host's address only s seconds after the invitation;
@@ -26,6 +28,10 @@
 // --scenario squad         the guest first accepts an invitation to the host's squad (sent here in
 //                          the host's name), then the one to the lobby (--gap seconds, plus about 4 for the host to send it); the
 //                          outcome is that of the second join
+// --scenario match         no invitation: the two meet in a public TRAINING match and what goes wrong
+//                          (--cut-host, --cut-guest, --restart-server) does so --cut-at seconds after
+//                          they started (default 240, when the match is on). Needs a --data folder
+//                          whose mod pak starts a match with two players (docs/testing.md)
 // --emulator               another shadps4.exe than emulator\build\win's
 // --host/--guest           instance numbers (<data>\run<N>), set up once by tools\run.ps1
 //
@@ -55,20 +61,23 @@ const INVITE_POSE = "padrot=24,-18,0";
 const EXIT_POSE = "padrot=24,-20.5,0"; // the lobby's button below INVITE
 const EXIT_CONFIRM_POSE = "padrot=1.5,-7,0"; // EXIT in the dialog that asks whether one is sure
 const LOGIN_INPUTS = ["1 0.2 worn=1", "45 12 padrot=0,-11,0", "50 0.4 r2 padrot=0,-11,0"];
+// The inputs' times are those of a game that signs in to its backend this many seconds after its
+// start, on the way to the title screen. On a busy PC it takes longer, and everything shifts.
+const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, ghost: false, "mute-stun": 0, stay: false };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 240, ghost: false, "mute-stun": 0, stay: false };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
         if (!(name in o) && !["data", "out", "emulator"].includes(name)) throw new Error(`unknown option ${args[i]}`);
         o[name] = typeof o[name] === "boolean" ? true : args[++i];
     }
-    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "mute-stun"]) o[k] = Number(o[k]);
+    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "cut-at", "mute-stun"]) o[k] = Number(o[k]);
     o["guest-loss"] = o["guest-loss"] === null ? o.loss : Number(o["guest-loss"]);
     if (o.stay && o.scenario === "squad") throw new Error("--stay goes with --scenario single");
-    if (!["single", "squad"].includes(o.scenario)) throw new Error("--scenario is single or squad");
+    if (!["single", "squad", "match"].includes(o.scenario)) throw new Error("--scenario is single, squad or match");
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
     o.out ??= path.join(repo, "test-runs", `bench-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
     o.out = path.resolve(o.out); // the emulator reads the host's script from its own folder
@@ -117,7 +126,7 @@ async function startServer(o) {
     };
     const args = ["wrangler", "dev", "--port", String(SERVER_PORT), "--ip", "127.0.0.1", "--persist-to", `"${path.join(o.out, "server-state")}"`];
     for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
-    const log = fs.openSync(path.join(o.out, "server.log"), "w");
+    const log = fs.openSync(path.join(o.out, "server.log"), "a");
     const child = spawn("npx", args, { cwd: path.join(repo, "server", "cloudflare"), shell: true, stdio: ["ignore", log, log] });
     for (let i = 0; i < 120; i++) {
         await sleep(500);
@@ -303,6 +312,22 @@ function startInstance(o, n, { script, live = "", invite = {} }) {
     });
 }
 
+// Starts an instance that plays `inputs`, moved to when its title screen is really there. Resolves
+// with the instance, `played` being the inputs as moved.
+async function startPlayer(o, n, live, inputs, invite) {
+    fs.writeFileSync(live, inputs[0] + "\n");
+    // The emulator only follows a live script when it was also given as the input script.
+    const instance = await startInstance(o, n, { script: live, live, invite });
+    await waitFor(instance.log, /sceHttpCreateRequestWithURL: called.*functions\/login/g, 1, 120);
+    const late = Math.max(0, (Date.now() - instance.started) / 1000 - USUAL_SIGN_IN);
+    instance.played = inputs.map((line) => line.replace(/^\S+/, (t) => (Number(t) < 10 ? t : (Number(t) + late).toFixed(1))));
+    fs.writeFileSync(live, instance.played.join("\n") + "\n");
+    return instance;
+}
+
+const inputScript = (name) =>
+    fs.readFileSync(path.join(repo, "tools", "input", name), "utf8").split(/\r?\n/).filter((l) => l && !l.startsWith("#"));
+
 const readLog = (file) => {
     try {
         return fs.readFileSync(file, "latin1");
@@ -360,6 +385,19 @@ export function outcome(log, accepts = 1) {
     };
 }
 
+// A match between the two: whether both games still play together at the end. `since` is when things
+// went wrong, as the logs' time of day.
+export function matchOutcome(logs, since) {
+    if (!logs.every((l) => /P2P port 7777: receive queue held/.test(l))) return { result: "no match" };
+    const after = (log, re) => log.split(/\r?\n/).filter((l) => l.slice(0, 12) >= since).flatMap((l) => re.exec(l)?.[1] ?? []);
+    const [guest, host] = logs;
+    const dialogs = [...after(guest, /sceMsgDialogOpen: user message[^']*'(.*)'/), ...after(host, /sceMsgDialogOpen: user message[^']*'(.*)'/)];
+    const ended = logs.flatMap((l) => after(l, /P2P game connection with .* ended, (.*?);/));
+    const talking = logs.every((l) => after(l, /P2P peer .*: sent \d+ packets \/ \d+ bytes, received (\d+)/).slice(-2).every((n) => Number(n) > 50));
+    const result = dialogs.length ? `failed: ${dialogs[0]}` : ended.length ? `game connection ended: ${ended[0]}` : talking ? "ok" : "the two no longer talk";
+    return { result };
+}
+
 // What one side's log says of the game's P2P port during the cycle: datagrams dropped, the fullest
 // its receive queue got, the longest a datagram waited to be read, packets sent in the busiest
 // 10 seconds (the game sends in step with its frames), frames per second at the end.
@@ -379,6 +417,8 @@ export function link(log) {
         }
     }
     out.receivedKB = Math.round(out.receivedKB);
+    // How long the connection to the server was away, each time it was resumed.
+    out.resumed = [...log.matchAll(/Session resumed at \S+ (\d+) ms after the drop/g)].map((m) => m[1]).join(",");
     const frames = [...log.matchAll(/^(\d\d:\d\d:\d\d\.\d\d\d) .*HMD frame (\d+) eye 0/gm)].map((m) => [stamp(m[1] + " "), Number(m[2])]);
     const [from, to] = [frames.at(-2), frames.at(-1)];
     if (from && to[0] > from[0]) out.fps = Math.round(((to[1] - from[1]) * 1000) / (to[0] - from[0]));
@@ -400,6 +440,7 @@ function table(rows) {
         "accept>connection ms": (r) => r.acceptToConnectionMs,
         "lasted ms": (r) => r.connectionLastedMs,
         "report": (r) => r.report,
+        "resumed ms": (r) => [r.guest?.resumed, r.host?.resumed].filter(Boolean).join(" / "),
         "guest dropped": (r) => r.guest?.dropped,
         "guest queue": (r) => r.guest?.queuePeak,
         "guest wait ms": (r) => r.guest?.longestWaitMs,
@@ -479,12 +520,10 @@ async function main() {
             // The first start of a new build can be too slow for the timed clicks (shaders made again,
             // an antivirus looking at it): another start is not.
             for (let attempt = 1; ; attempt++) {
-                base = [...lobbyInputs];
-                fs.writeFileSync(live, base.join("\n") + "\n");
-                // The emulator only follows a live script when it was also given as the input script.
-                host = await startInstance(o, o.host, { script: live, live, invite: { SHADPS4_DBG_INVITE_TO: guestAccount.npid } });
-                started.push(host.pid);
                 console.log("host starting; waiting for its lobby...");
+                host = await startPlayer(o, o.host, live, lobbyInputs, { SHADPS4_DBG_INVITE_TO: guestAccount.npid });
+                started.push(host.pid);
+                base = [...host.played];
                 if (await waitFor(host.log, /MmCreateJoinRoomA: ctx=/g, 2, 150)) break;
                 killTree(host.pid);
                 if (attempt === 3) throw new Error("the host did not reach its lobby (two rooms created) in 150 s, three times");
@@ -493,6 +532,39 @@ async function main() {
             hostSince = cycle;
             await sleep(15000);
         };
+        // What goes wrong with the server during a join or a match.
+        const serverTrouble = async () => {
+            if (o["cut-host"] > 0) proxy.cut(o["cut-host"] * 1000);
+            if (o["cut-guest"] > 0) guestProxy.cut(o["cut-guest"] * 1000);
+            if (o["restart-server"]) {
+                const down = Date.now();
+                killTree(server.pid);
+                server = await startServer(o);
+                console.log(`server restarted, away for ${Date.now() - down} ms`);
+            }
+        };
+        if (o.scenario === "match") {
+            for (let cycle = 1; cycle <= o.cycles; cycle++) {
+                const pair = await Promise.all([
+                    startPlayer(o, o.guest, path.join(o.out, "guest-input.txt"), inputScript("public-match-second.txt")),
+                    startPlayer(o, o.host, path.join(o.out, "host-input.txt"), inputScript("public-match-first.txt")),
+                ]);
+                started.push(...pair.map((p) => p.pid));
+                await sleep(o["cut-at"] * 1000);
+                const since = new Date().toTimeString().slice(0, 8) + ".000";
+                await serverTrouble();
+                await sleep(o.watch * 1000);
+                for (const p of pair) killTree(p.pid);
+                await sleep(3000);
+                const dir = path.join(o.out, `cycle-${String(cycle).padStart(2, "0")}`);
+                fs.mkdirSync(dir, { recursive: true });
+                const logs = pair.map((p) => readLog(p.log));
+                ["guest.txt", "host.txt"].forEach((name, i) => fs.writeFileSync(path.join(dir, name), logs[i], "latin1"));
+                rows.push({ ...matchOutcome(logs, since), guest: link(logs[0]), host: link(logs[1]) });
+                console.log(`cycle ${cycle}: ${rows.at(-1).result}, trouble at ${since}`);
+            }
+            return;
+        }
         await startHost(1);
 
         const guestLive = path.join(o.out, "guest-input.txt");
@@ -502,10 +574,9 @@ async function main() {
             if (o["restart-host-every"] > 0 && cycle > 1 && (cycle - 1) % o["restart-host-every"] === 0) await startHost(cycle);
             const guestBefore = guest ? readLog(guest.log).length : 0;
             if (!guest) {
-                guestInputs = [...LOGIN_INPUTS, "60 2 padrot=0,0,0"];
-                fs.writeFileSync(guestLive, guestInputs.join("\n") + "\n");
-                guest = await startInstance(o, o.guest, o.stay ? { script: guestLive, live: guestLive } : { script: path.join(repo, "tools", "input", "invite-guest.txt") });
+                guest = await startPlayer(o, o.guest, guestLive, [...LOGIN_INPUTS, "60 2 padrot=0,0,0"]);
                 started.push(guest.pid);
+                guestInputs = [...guest.played];
             }
             const inMenu = guestBefore > 0 || (await waitFor(guest.log, /MmCreateJoinRoomA: ctx=/g, 1, 180));
             const hostBefore = readLog(host.log).length;
@@ -524,8 +595,7 @@ async function main() {
                 let ghost;
                 const later = [];
                 if (o["mute-stun"] > 0) later.push([o["mute-stun"], () => mutedPorts.clear()]);
-                if (o["cut-host"] > 0) later.push([25, () => proxy.cut(o["cut-host"] * 1000)]);
-                if (o["cut-guest"] > 0) later.push([25, () => guestProxy.cut(o["cut-guest"] * 1000)]);
+                later.push([25, serverTrouble]);
                 if (o.ghost) {
                     later.push([15, async () => {
                         const roomId = /signaling established: ctx=\d+ room=(\d+)/.exec(readLog(guest.log))?.[1];
@@ -580,7 +650,11 @@ async function main() {
         for (const service of [...stun, ...services]) service.close();
         restoreInstance(o, o.host);
         restoreInstance(o, o.guest);
+        if (rows.length > 0) writeSummary(o, rows);
     }
+}
+
+function writeSummary(o, rows) {
     const ok = rows.filter((r) => r.result === "ok").length;
     const summary = `${table(rows)}\n\n${ok} of ${rows.length} joins held\n`;
     fs.writeFileSync(path.join(o.out, "results.txt"), summary);

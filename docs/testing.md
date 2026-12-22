@@ -137,6 +137,8 @@ More of the network can go wrong on request:
   player, as between two players behind routers that cannot be reached;
 - `--cut-host 20` cuts the host off the server for 20 seconds, 25 seconds after the invitation;
   `--cut-guest 5` does it to the guest;
+- `--restart-server` stops the local server at that moment and starts it again with its data, as when
+  a new version is published;
 - `--ghost` lets a fake player nobody can reach enter the lobby 15 seconds after the invitation;
 - `--mute-stun 12` keeps the host's public address from the server until 12 seconds after the
   invitation (with `--restart-host-every 1`);
@@ -147,6 +149,23 @@ More of the network can go wrong on request:
 
 `--emulator <exe>` runs another build, to compare two under the same conditions. Leave the PC alone
 meanwhile, and `server/cloudflare/src` too: the local server restarts when a file there changes.
+
+## When the connection to the server drops
+
+The server keeps the place of a player whose connection drops for 45 seconds
+(`server/cloudflare/src/connections.js`): the others are not told, and the emulator gets back in with
+a token, without a word to the game. The log says so:
+
+```
+Connection dropped at 20:17:30, the server keeps our place for 45 s
+Session resumed at 20:17:31, 640 ms after the drop, attempt 2
+Room 2 after the interruption: 0 events missed
+```
+
+`Connection not resumed after ...` is the end of it: the game is told that the player signed out, the
+emulator signs in anew, starts the game's matching contexts on the server again and ends the rooms
+the game believed to be in. The bench's `resumed ms` column has how long each interruption lasted, the
+guest's first, then the host's.
 
 ## Reading how a game connection ended
 
