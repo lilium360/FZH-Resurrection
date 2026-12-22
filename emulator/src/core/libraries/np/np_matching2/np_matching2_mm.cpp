@@ -617,6 +617,27 @@ void BuildMemberDataInternalUpdate(CallbackPayload& p, const RoomCache& rc, cons
     p.room_event_data = p.room_member_data_internal_update.get();
 }
 
+// The context a notification about `room_id` is for. The server may name the sender's instead of
+// ours, and forgets ours when we sign in again: the room itself decides.
+std::shared_ptr<ContextObject> ContextOfRoom(u32 ctx_id, OrbisNpMatching2RoomId room_id) {
+    auto& manager = NpHandler::GetInstance().GetMatching2ContextManager();
+    const auto holds = [&](const std::shared_ptr<ContextObject>& ctx) {
+        return ctx && NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id)->FindRoom(room_id);
+    };
+    const auto named = manager.Get(static_cast<OrbisNpMatching2ContextId>(ctx_id));
+    if (holds(named)) {
+        return named;
+    }
+    for (u32 id = 1; id <= ContextManager::kMaxContexts; ++id) {
+        if (const auto ctx = manager.Get(static_cast<OrbisNpMatching2ContextId>(id)); holds(ctx)) {
+            LOG_INFO(Lib_NpMatching2, "Room {} belongs to context {}, not to {} as the server says",
+                     room_id, id, ctx_id);
+            return ctx;
+        }
+    }
+    return named;
+}
+
 const char* RoomEventName(u32 event) {
     switch (event) {
     case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_JOINED:
@@ -640,8 +661,7 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
                                                    n.room_id, name, n.member_id, n.member_npid,
                                                    n.event_cause));
     }
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
-        static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
+    auto ctx = ContextOfRoom(n.ctx_id, static_cast<OrbisNpMatching2RoomId>(n.room_id));
     if (!ctx) {
         LOG_WARNING(Lib_NpMatching2, "Room {} event {:#x} is for context {}, which does not exist",
                     n.room_id, n.event, n.ctx_id);
@@ -988,8 +1008,7 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
 }
 
 void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
-        static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
+    auto ctx = ContextOfRoom(n.ctx_id, static_cast<OrbisNpMatching2RoomId>(n.room_id));
     if (!ctx) {
         return;
     }
