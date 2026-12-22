@@ -30,7 +30,8 @@
 //                          outcome is that of the second join
 // --scenario match         no invitation: the two meet in a public TRAINING match and what goes wrong
 //                          (--cut-host, --cut-guest, --restart-server) does so --cut-at seconds after
-//                          they started (default 240, when the match is on). Needs a --data folder
+//                          both reached the title (default 185: the match is on, and the game has not
+//                          yet removed the two for standing still). Needs a --data folder
 //                          whose mod pak starts a match with two players (docs/testing.md)
 // --server <folder>        the server of another checkout than this one's server/cloudflare, to try an
 //                          emulator with an older server
@@ -69,7 +70,7 @@ const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 240, ghost: false, "mute-stun": 0, stay: false };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
@@ -134,7 +135,7 @@ async function startServer(o) {
     for (let i = 0; i < 120; i++) {
         await sleep(500);
         try {
-            const r = await fetch(`http://${SERVER}/status/v1/none`);
+            const r = await fetch(`http://${SERVER}/status/v1/none`, { signal: AbortSignal.timeout(2000) });
             if (r.status > 0) return child;
         } catch {
             // Not listening yet.
@@ -397,7 +398,11 @@ export function matchOutcome(logs, since) {
     const [guest, host] = logs;
     const dialogs = [...after(guest, /sceMsgDialogOpen: user message[^']*'(.*)'/), ...after(host, /sceMsgDialogOpen: user message[^']*'(.*)'/)];
     const ended = logs.flatMap((l) => after(l, /P2P game connection with .* ended, (.*?);/));
-    const talking = logs.every((l) => after(l, /P2P peer .*: sent \d+ packets \/ \d+ bytes, received (\d+)/).slice(-2).every((n) => Number(n) > 50));
+    // Without a single report after the trouble they had parted before it: the game removes idle players.
+    const talking = logs.every((l) => {
+        const received = after(l, /P2P peer .*: sent \d+ packets \/ \d+ bytes, received (\d+)/).slice(-2).map(Number);
+        return received.length > 0 && received.every((n) => n > 50);
+    });
     const result = dialogs.length ? `failed: ${dialogs[0]}` : ended.length ? `game connection ended: ${ended[0]}` : talking ? "ok" : "the two no longer talk";
     return { result };
 }

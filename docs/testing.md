@@ -147,7 +147,22 @@ More of the network can go wrong on request:
 - `--restart-host-every 40` starts the host afresh now and then, to tell what grows with its age
   from what grows with the run.
 
-`--emulator <exe>` runs another build, to compare two under the same conditions. Leave the PC alone
+`--scenario match` plays a match instead: the two meet in a public TRAINING lobby, and what goes wrong
+(`--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
+title. It needs a `--data` folder whose mod pak starts a match with two players after a short
+countdown, with junctions (`mklink /J`) named `run3`, `run4` and `game\CUSA11182` to the launcher's
+own folders; remove those with `rmdir` before deleting the folder, or what they point to goes with it:
+
+```
+python tools\modpak.py mod 2 20 --server=127.0.0.1 --out <folder>\game\CUSA11182-mods\firewall\content\paks\zz-fzh-mod_P.pak
+```
+
+Nobody moves the players, and after a few minutes the game removes them for being idle: keep
+`--cut-at` and `--watch` short. `SHADPS4_SHOT_SECONDS=30,200` in the environment makes both emulators save
+a picture every 30 seconds from the 200th on, in `<data>\run<N>\user\screenshots`.
+
+`--emulator <exe>` runs another build and `--server <folder>` another checkout's server, to compare
+two under the same conditions or to try an old one with a new one. Leave the PC alone
 meanwhile, and `server/cloudflare/src` too: the local server restarts when a file there changes.
 
 ## When the connection to the server drops
