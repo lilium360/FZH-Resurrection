@@ -93,13 +93,27 @@ fn number(f: Field<'_>) -> Result<u64, ProtoError> {
     }
 }
 
-/// `LoginRequest {npid = 1, password = 2, appear_offline = 6, game_ended = 10}`.
-pub fn login_request(npid: &str, password: &str, appear_offline: bool, game_ended: bool) -> Vec<u8> {
+/// What the launcher says when it signs in.
+#[derive(Clone, Copy)]
+pub struct Login<'a> {
+    pub npid: &'a str,
+    pub password: &'a str,
+    pub appear_offline: bool,
+    /// The game this launcher had started is over. The server keeps the place of a game that only lost
+    /// its connection, also when it crashed; this tells it not to.
+    pub game_ended: bool,
+    /// The launcher's version, `x.y.z`: the server may ask for a minimum.
+    pub version: &'a str,
+}
+
+/// `LoginRequest {npid = 1, password = 2, appear_offline = 6, game_ended = 10, client_version = 11}`.
+pub fn login_request(login: &Login) -> Vec<u8> {
     let mut out = Vec::new();
-    put_str(&mut out, 1, npid);
-    put_str(&mut out, 2, password);
-    put_bool(&mut out, 6, appear_offline);
-    put_bool(&mut out, 10, game_ended);
+    put_str(&mut out, 1, login.npid);
+    put_str(&mut out, 2, login.password);
+    put_bool(&mut out, 6, login.appear_offline);
+    put_bool(&mut out, 10, login.game_ended);
+    put_str(&mut out, 11, login.version);
     out
 }
 
@@ -215,7 +229,8 @@ pub enum Notification {
     FriendNew { npid: String, online: bool },
     FriendLost { npid: String },
     FriendStatus { npid: String, online: bool, timestamp_ns: u64 },
-    ClientRejected { message: String },
+    /// The server turns this client away; `minimum` is the oldest version it takes, if that is why.
+    ClientRejected { message: String, minimum: String },
     /// A player invited this account to a game session (WebAPI `POST /v1/sessions/<id>/invitations`).
     Invitation { from: String },
 }
@@ -260,6 +275,7 @@ impl Notification {
         for (n, f) in fields(proto)? {
             match (kind, n) {
                 (CLIENT_REJECTED, 2) => s2 = text(f)?,
+                (CLIENT_REJECTED, 4) => s1 = text(f)?,
                 (CLIENT_REJECTED, _) => {}
                 (_, 1) => s1 = text(f)?,
                 (FRIEND_NEW | FRIEND_STATUS, 2) => flag = number(f)? != 0,
@@ -272,7 +288,7 @@ impl Notification {
             FRIEND_NEW => Notification::FriendNew { npid: s1, online: flag },
             FRIEND_LOST => Notification::FriendLost { npid: s1 },
             FRIEND_STATUS => Notification::FriendStatus { npid: s1, online: flag, timestamp_ns: ts },
-            _ => Notification::ClientRejected { message: s2 },
+            _ => Notification::ClientRejected { message: s2, minimum: s1 },
         }))
     }
 }
@@ -383,7 +399,12 @@ mod tests {
         put_str(&mut r, 3, "x");
         assert_eq!(
             Notification::decode(CLIENT_REJECTED, &r),
-            Ok(Some(Notification::ClientRejected { message: "Please update.".into() }))
+            Ok(Some(Notification::ClientRejected { message: "Please update.".into(), minimum: String::new() }))
+        );
+        put_str(&mut r, 4, "0.9.0");
+        assert_eq!(
+            Notification::decode(CLIENT_REJECTED, &r),
+            Ok(Some(Notification::ClientRejected { message: "Please update.".into(), minimum: "0.9.0".into() }))
         );
         assert_eq!(Notification::decode(17, &[0xff]), Ok(None));
     }

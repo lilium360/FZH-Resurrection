@@ -18,7 +18,7 @@ use crate::layout::Layout;
 use crate::settings::Settings;
 use crate::shadnet::connection::{self, Connection, Event};
 use crate::shadnet::friends::FriendsState;
-use crate::shadnet::proto::Notification;
+use crate::shadnet::proto::{Login, Notification};
 use crate::shadnet::{self, packet};
 use crate::users::{self, Credentials};
 use crate::vault::{self, Vault};
@@ -50,8 +50,8 @@ pub trait Env: Send + Sync + 'static {
     fn account(&self) -> &Account;
     fn emit(&self, event: &str, payload: Value);
     fn log(&self, line: Msg);
-    /// Reported with `SetClientVersion (13)`.
-    fn client_version(&self) -> String;
+    /// This launcher's version, `x.y.z`.
+    fn version(&self) -> String;
     fn vault(&self) -> &dyn Vault;
 }
 
@@ -74,6 +74,8 @@ pub struct AccountState {
     pub last_online_id: String,
     /// The server's last answer to the launcher's sign-in was that the account is in use elsewhere.
     pub in_use_elsewhere: bool,
+    /// The oldest launcher the server takes, when this one is older: it has to be updated to play online.
+    pub update_required: Option<String>,
 }
 
 /// The outcome of a registration. The account exists once the backend said so, so the code is
@@ -129,6 +131,8 @@ struct Inner {
     players: Option<(Instant, String, Option<u32>)>,
     problem: String,
     in_use: bool,
+    /// The minimum version the server asked for when it turned this launcher away.
+    update_required: Option<String>,
 }
 
 #[derive(Default)]
@@ -265,16 +269,29 @@ impl Account {
         }
     }
 
+    /// As `set_in_use`.
+    fn set_update_required(&self, env: &EnvRef, minimum: Option<String>) {
+        let before = std::mem::replace(&mut self.inner.lock().unwrap().update_required, minimum.clone());
+        if before != minimum {
+            env.emit("account", serde_json::to_value(self.get_account(env)).unwrap_or(Value::Null));
+        }
+    }
+
     fn on_event(env: &EnvRef, gen: u64, e: Event) {
         let account = env.account();
         match e {
             Event::Notification(kind, payload) => {
                 let Some(n) = shadnet::decode_notification(kind, &payload) else { return };
-                if let Notification::ClientRejected { message } = &n {
-                    env.log(
-                        Msg::new("log.event.serverRefused", format!("Network: the server turned the launcher away: {message}"))
-                            .with("reason", message.clone()),
-                    );
+                if let Notification::ClientRejected { message, minimum } = &n {
+                    if minimum.is_empty() {
+                        env.log(
+                            Msg::new("log.event.serverRefused", format!("Network: the server turned the launcher away: {message}"))
+                                .with("reason", message.clone()),
+                        );
+                    } else if account.inner.lock().unwrap().active == gen {
+                        // While connected: the server has just raised its minimum.
+                        account.set_update_required(env, Some(minimum.clone()));
+                    }
                     return;
                 }
                 let mut i = account.inner.lock().unwrap();
@@ -325,7 +342,9 @@ impl Account {
         let result = (|| {
             let appear_offline = store::load_settings(&env.layout().settings_json()).appear_offline;
             let game_ended = self.inner.lock().unwrap().game_ended.is_some_and(|at| at.elapsed() < GAME_ENDED_NEWS);
-            let reply = shadnet::login(&conn, host, &c.npid, &c.password, appear_offline, game_ended)?;
+            let version = env.version();
+            let login = Login { npid: &c.npid, password: &c.password, appear_offline, game_ended, version: &version };
+            let reply = shadnet::login(&conn, host, &login)?;
             {
                 let mut i = self.inner.lock().unwrap();
                 if i.suspended {
@@ -339,7 +358,7 @@ impl Account {
                 i.game_ended = None;
                 emit_friends(env, &i.friends);
             }
-            shadnet::report_version(&conn, host, &env.client_version())
+            shadnet::report_version(&conn, host, &format!("FZH-Launcher v{}", env.version()))
         })();
         if result.is_err() {
             if self.inner.lock().unwrap().active == gen {
@@ -348,6 +367,11 @@ impl Account {
             conn.close();
         }
         self.set_in_use(env, result.as_ref().is_err_and(shadnet::in_use_elsewhere));
+        // A server that cannot be reached says nothing about the version.
+        if result.as_ref().err().is_none_or(|e| e.code != "server_unreachable") {
+            let minimum = result.as_ref().err().filter(|e| e.code == "update_required").and_then(|e| e.params["version"].as_str());
+            self.set_update_required(env, minimum.map(str::to_string));
+        }
         result
     }
 
@@ -370,8 +394,11 @@ impl Account {
     }
 
     pub fn get_account(&self, env: &EnvRef) -> AccountState {
-        let in_use_elsewhere = self.inner.lock().unwrap().in_use;
-        AccountState { session: stored(env).map(|c| session(env, &c)), last_online_id: prefs(env).last_online_id, in_use_elsewhere }
+        let (in_use_elsewhere, update_required) = {
+            let i = self.inner.lock().unwrap();
+            (i.in_use, i.update_required.clone())
+        };
+        AccountState { session: stored(env).map(|c| session(env, &c)), last_online_id: prefs(env).last_online_id, in_use_elsewhere, update_required }
     }
 
     /// Stores the account for the emulator (`users.json`) and the launcher's preferences.
@@ -780,7 +807,8 @@ impl Account {
     /// redeemed at the backend, which then accepts the game's login for this account from this
     /// address. A failure does not block the launch, since a backend in `open` mode does not need
     /// the grant: it returns the warning for the player. Except when the launcher could not sign in
-    /// because the account is in use elsewhere, which is an error: the game could not sign in either.
+    /// because the account is in use elsewhere or this launcher is too old for the server, which are
+    /// errors: the game could not sign in either.
     pub fn play_grant(&self, env: &EnvRef) -> Res<Option<Msg>> {
         let result = (|| {
             let (conn, host) = self.ensure(env)?;
@@ -801,6 +829,7 @@ impl Account {
                 Ok(None)
             }
             Err(e) if shadnet::in_use_elsewhere(&e) => Err(in_use_elsewhere()),
+            Err(e) if e.code == "update_required" => Err(e),
             Err(e) => {
                 env.log(
                     Msg::new("log.event.playGrantFailed", format!("Network: the server did not confirm the account for this game: {}", e.message))
@@ -960,8 +989,8 @@ mod tests {
             self.events.lock().unwrap().push((event.into(), payload));
         }
         fn log(&self, _: Msg) {}
-        fn client_version(&self) -> String {
-            "test".into()
+        fn version(&self) -> String {
+            "0.8.9".into()
         }
         fn vault(&self) -> &dyn Vault {
             &self.vault
@@ -1321,6 +1350,11 @@ mod tests {
     /// `refused` as in use; whether each `Login` asked to appear offline and whether it said that the
     /// game had ended arrive at the receiver.
     fn welcoming_server(refused: &'static [usize]) -> (String, std::sync::mpsc::Receiver<(bool, bool)>) {
+        login_server(|n| refused.contains(&n).then(|| vec![6]))
+    }
+
+    /// The same with the answers of the logins that are refused, by their number.
+    fn login_server(refusal: impl Fn(usize) -> Option<Vec<u8>> + Send + 'static) -> (String, std::sync::mpsc::Receiver<(bool, bool)>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1343,10 +1377,13 @@ mod tests {
                         let request = packet::read_blob(&payload).unwrap();
                         let said = [(false, false), (false, true), (true, false), (true, true)]
                             .into_iter()
-                            .find(|&(hidden, ended)| request == shadnet::proto::login_request("Synthetic_1", "pw", hidden, ended))
+                            .find(|&(appear_offline, game_ended)| {
+                                let login = Login { npid: "Synthetic_1", password: "pw", appear_offline, game_ended, version: "0.8.9" };
+                                request == shadnet::proto::login_request(&login)
+                            })
                             .unwrap();
-                        if refused.contains(&logins) {
-                            answer = vec![6];
+                        if let Some(refusal) = refusal(logins) {
+                            answer = refusal;
                         } else {
                             answer.extend(packet::blob(&[]));
                             if tx.send(said).is_err() {
@@ -1394,6 +1431,44 @@ mod tests {
         account.take_conn().unwrap().close();
         account.ensure(&pc.env).unwrap();
         assert_eq!(logins.try_iter().map(|l| l.0).collect::<Vec<_>>(), [false, true, false, true, true]);
+    }
+
+    #[test]
+    fn a_launcher_too_old_for_the_server_says_so_and_starts_no_game() {
+        // `NotifyClientRejected {minimum = 4}`, as the reply to the first two logins.
+        let refusal = [vec![35], packet::blob(b"\x22\x050.9.0")].concat();
+        let pc = Pc::new("too-old");
+        let (server, _logins) = login_server(move |n| (n < 2).then(|| refusal.clone()));
+        pc.go(A, &server);
+        pc.signed_in(&server, "Synthetic_1", "pw");
+        let account = &pc.test.account;
+        assert_eq!(account.get_account(&pc.env).update_required, None);
+        let e = account.ensure(&pc.env).err().unwrap();
+        assert_eq!((e.code, e.key, e.params["version"].as_str()), ("update_required", "backend.update_required", Some("0.9.0")));
+        assert_eq!(account.get_account(&pc.env).update_required.as_deref(), Some("0.9.0"));
+        assert_eq!(account.play_grant(&pc.env).err().unwrap().code, "update_required");
+        // Told once, and the account is still there for after the update.
+        let told = || pc.test.events.lock().unwrap().iter().filter(|(name, _)| name == "account").count();
+        assert_eq!(told(), 1);
+        assert!(account.is_signed_in(&pc.env));
+        account.ensure(&pc.env).unwrap();
+        assert_eq!((account.get_account(&pc.env).update_required, told()), (None, 2));
+    }
+
+    #[test]
+    fn a_minimum_raised_while_connected_is_told_at_once() {
+        let pc = Pc::new("minimum-raised");
+        let (server, _logins) = welcoming_server(&[]);
+        pc.go(A, &server);
+        pc.signed_in(&server, "Synthetic_1", "pw");
+        let account = &pc.test.account;
+        account.ensure(&pc.env).unwrap();
+        let active = account.inner.lock().unwrap().active;
+        let rejection = packet::blob(b"\x12\x02Hi\x22\x050.9.0");
+        Account::on_event(&pc.env, active + 1, Event::Notification(19, rejection.clone())); // of another connection
+        assert_eq!(account.get_account(&pc.env).update_required, None);
+        Account::on_event(&pc.env, active, Event::Notification(19, rejection));
+        assert_eq!(account.get_account(&pc.env).update_required.as_deref(), Some("0.9.0"));
     }
 
     #[test]

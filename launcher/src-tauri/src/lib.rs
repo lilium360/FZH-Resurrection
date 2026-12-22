@@ -104,8 +104,8 @@ impl account::Env for TauriEnv {
     fn log(&self, line: error::Msg) {
         log(&self.0, line);
     }
-    fn client_version(&self) -> String {
-        format!("FZH-Launcher v{}", self.0.package_info().version)
+    fn version(&self) -> String {
+        self.0.package_info().version.to_string()
     }
     fn vault(&self) -> &dyn vault::Vault {
         &vault::System

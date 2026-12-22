@@ -21,8 +21,9 @@ pub fn backend_url(server: &str) -> String {
 
 /// The input that asks for the controller icons, followed by `Settings::icons_spec`.
 pub const ICONS: &str = "--icons=";
-/// `--fixes=<n>`: the fixes of the game's own data (`assetfix`) and ini files (`game_changes`),
-/// numbered so that a pak built before a fix existed is built again.
+/// `--fixes=<launcher version>`: the fixes of the game's own data (`assetfix`) and ini files
+/// (`changes`, `game_changes`). A pak built by another version is built again, so that all who play with
+/// the same launcher have the same network configuration.
 pub const FIXES: &str = "--fixes=";
 
 type Change = (String, String, String);

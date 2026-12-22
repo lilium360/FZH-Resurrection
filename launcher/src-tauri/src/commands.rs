@@ -678,6 +678,8 @@ fn launch_environment(settings: &Settings, mode: LaunchMode, warmup_script: &Pat
     };
     env.push(("SHADPS4_VR_TUNING_DIR", tuning.display().to_string()));
     env.push(("SHADPS4_APPEAR_OFFLINE_FILE", appear_offline.display().to_string()));
+    // The game signs in with the version of the launcher that started it (`LoginRequest.client_version`).
+    env.push(("SHADPS4_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_string()));
     env
 }
 
@@ -1137,7 +1139,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_launch_names_the_tuning_folder_and_the_appear_offline_file() {
+    fn every_launch_names_the_tuning_folder_the_appear_offline_file_and_the_version() {
         let tuning = Path::new("C:\\data\\tuning");
         let appear = Path::new("C:\\data\\run\\appear-offline.txt");
         for mode in [LaunchMode::Play, LaunchMode::Warmup, LaunchMode::Prepare] {
@@ -1145,6 +1147,7 @@ mod tests {
             let set: Vec<_> = env.iter().filter(|(k, _)| *k == "SHADPS4_VR_TUNING_DIR").collect();
             assert_eq!(set, [&("SHADPS4_VR_TUNING_DIR", "C:\\data\\tuning".to_string())], "{mode:?}");
             assert!(env.contains(&("SHADPS4_APPEAR_OFFLINE_FILE", appear.display().to_string())), "{mode:?}");
+            assert!(env.contains(&("SHADPS4_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_string())), "{mode:?}");
         }
     }
 

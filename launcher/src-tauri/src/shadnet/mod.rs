@@ -103,10 +103,25 @@ fn send(conn: &Connection, host: &str, command: u16, proto: &[u8]) -> Res<connec
     conn.request(command, &packet::blob(proto), REQUEST_TIMEOUT).map_err(|e| net_error(host, &e))
 }
 
-/// `game_ended`: the game this launcher had started is over. The server keeps the place of a game that
-/// only lost its connection, also when it crashed; this tells it not to.
-pub fn login(conn: &Connection, host: &str, npid: &str, password: &str, appear_offline: bool, game_ended: bool) -> Res<proto::LoginReply> {
-    let r = send(conn, host, packet::LOGIN, &proto::login_request(npid, password, appear_offline, game_ended))?;
+/// The server does not take a launcher as old as this one (`ClientTooOld`).
+const CLIENT_TOO_OLD: u8 = 35;
+
+pub fn update_required(minimum: &str) -> BackendError {
+    BackendError::new(
+        "update_required",
+        "backend.update_required",
+        format!("This version of the launcher is too old to play online: the server asks for {minimum} or later. Install the update."),
+    )
+    .with("version", minimum)
+}
+
+pub fn login(conn: &Connection, host: &str, login: &proto::Login) -> Res<proto::LoginReply> {
+    let r = send(conn, host, packet::LOGIN, &proto::login_request(login))?;
+    if r.error == CLIENT_TOO_OLD {
+        let rejection = packet::read_blob(&r.payload).and_then(|b| proto::Notification::decode(proto::CLIENT_REJECTED, b).ok().flatten());
+        let Some(proto::Notification::ClientRejected { minimum, .. }) = rejection else { return Err(update_required("?")) };
+        return Err(update_required(&minimum));
+    }
     if r.error != 0 {
         return Err(login_error(r.error));
     }
