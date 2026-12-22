@@ -54,8 +54,8 @@ The launcher rejects the USA release (CUSA09831) and other update versions.
 - Your own, legally obtained dump of Firewall Zero Hour: the base game (CUSA11182) and update
   1.83, as PKG files or an extracted folder. When installing from PKG files the launcher extracts
   the game, which takes about 60.1 GB of disk space.
-- A PC VR headset with an OpenXR runtime. The game is played with the Aim controller (emulated on
-  the right VR controller) or with a DualShock 4.
+- A PC VR headset with an OpenXR runtime. The game is played with the Aim controller, driven by
+  the headset's controllers.
 - 64-bit Windows.
 
 ## Quick start
@@ -73,10 +73,10 @@ The launcher rejects the USA release (CUSA09831) and other update versions.
 
 The launcher checks for updates when it starts and from About > Check for updates, and installs
 them itself. Before the first match the launcher prepares shaders on your PC from your game
-dump, using a list it ships with; registered players also contribute and receive a shared list
-of entries found by others (shader identifiers and pipeline settings only, no game code or
-personal data). An optional warm-up can compile more shaders by running solo training matches
-in a window on the monitor, taking 12 to 46 minutes.
+files; it takes a few minutes the first time and after some launcher updates, uses about 2 GB
+on disk and needs 3 GB of free space. PLAY waits until it finishes. Registered players also
+contribute and receive a shared list of entries found by others (shader identifiers and pipeline
+settings only, no game code or personal data).
 
 ## Online
 
