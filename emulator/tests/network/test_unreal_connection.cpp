@@ -189,14 +189,15 @@ TEST(UnrealConnection, TellsAPlayerWhoCameBack) {
     const std::vector<u8> handshake{0x01, 0, 0, 0, 0x01};
     const auto start = Clock::now();
     Connection c;
-    EXPECT_FALSE(c.Reopens(handshake, start));
+    EXPECT_FALSE(c.Reopens(false, handshake, start));
     c.Note(false, handshake, start);
     // However long the handshake takes, it is the same connection.
-    EXPECT_FALSE(c.Reopens(handshake, start + 10s));
+    EXPECT_FALSE(c.Reopens(false, handshake, start + 10s));
     c.Note(false, kHello, start + 10s);
-    EXPECT_FALSE(c.Reopens(handshake, start + 11s)) << "a handshake packet that arrived late";
-    EXPECT_FALSE(c.Reopens(kHello, start + 60s));
-    EXPECT_TRUE(c.Reopens(handshake, start + 60s));
+    EXPECT_FALSE(c.Reopens(false, handshake, start + 11s)) << "a handshake packet that arrived late";
+    EXPECT_FALSE(c.Reopens(false, kHello, start + 60s));
+    EXPECT_TRUE(c.Reopens(false, handshake, start + 60s));
+    EXPECT_FALSE(c.Reopens(true, handshake, start + 60s)) << "the host's answer is not a player who came";
 }
 
 // The engine's side of a guest's connection over a line that dies: what it sends, what it waits for, and

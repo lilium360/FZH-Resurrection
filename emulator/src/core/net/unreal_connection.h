@@ -57,7 +57,8 @@ public:
 
     // This datagram opens another connection between the same two addresses: a player who comes back
     // has the same ones. A handshake packet can also arrive twice, or late, hence SettledAfter.
-    bool Reopens(std::span<const u8> datagram, Clock::time_point now) const;
+    // Who opened the first one opens the next too.
+    bool Reopens(bool sent, std::span<const u8> datagram, Clock::time_point now) const;
 
     ClosedBy Closed() const {
         return closed_by_;

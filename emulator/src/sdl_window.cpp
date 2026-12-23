@@ -105,6 +105,8 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, Input::GameControllers* controller
     if (!SDL_SetHint(SDL_HINT_APP_NAME, "shadPS4")) {
         UNREACHABLE_MSG("Failed to set SDL window hint: {}", SDL_GetError());
     }
+    // The window asks before it closes when other players' match would end with it.
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     // With SHADPS4_HEADLESS there is no display to show the game on: the frames go to a VR host
     // (or nowhere), and SDL only has to provide events.
     const bool headless = std::getenv("SHADPS4_HEADLESS") != nullptr;
@@ -376,6 +378,9 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
     case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
         OnGamepadEvent(&event);
+        break;
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        is_open = Overlay::HoldQuit();
         break;
     case SDL_EVENT_QUIT:
         is_open = false;

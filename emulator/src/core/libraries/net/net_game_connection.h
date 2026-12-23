@@ -37,5 +37,7 @@ struct State {
 };
 // The newest connection this player's game opened to a host.
 std::optional<State> LatestToHost();
+// The players whose game goes on in this one: it is their host, and ends with it.
+size_t Guests();
 
 } // namespace Libraries::Net::GameConnection

@@ -257,9 +257,9 @@ void Connection::Note(bool sent, std::span<const u8> datagram, Clock::time_point
     recent_.push_back(std::move(d));
 }
 
-bool Connection::Reopens(std::span<const u8> datagram, Clock::time_point now) const {
-    return established_ && now - *established_ > SettledAfter && !datagram.empty() &&
-           (datagram[0] & 1) != 0 && Parse(datagram).handshake;
+bool Connection::Reopens(bool sent, std::span<const u8> datagram, Clock::time_point now) const {
+    return sent == outgoing_ && established_ && now - *established_ > SettledAfter &&
+           !datagram.empty() && (datagram[0] & 1) != 0 && Parse(datagram).handshake;
 }
 
 void Connection::Expect(const Packet& packet) {

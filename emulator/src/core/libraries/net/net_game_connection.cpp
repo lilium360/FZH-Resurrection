@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -31,6 +34,7 @@ constexpr size_t MaxConnections = 32;
 constexpr size_t MaxEvents = 48;
 constexpr auto EventsShown = std::chrono::seconds{30};
 constexpr size_t FullReportsPerMinute = 12;
+constexpr auto GuestGoneAfter = std::chrono::seconds{10}; // silent: it does not hold a host back
 
 // Socket, then the peer's address, port and vport: a player who connects again to a host does it
 // from another vport.
@@ -89,6 +93,37 @@ void Report(const Key& key, Entry& entry, std::string_view why, Clock::time_poin
     }
 }
 
+// SHADPS4_P2P_RECORD=<file>: every P2P datagram of the title as it leaves and as it arrives, names
+// and voices included, for tools/bench/traffic.mjs. Before each: ms since the first one (32 bits),
+// sent (16), length (16), the peer's address (32), port (16) and vport (16), all little-endian.
+void Record(bool sent, std::span<const u8> datagram, const OrbisNetSockaddrIn& peer,
+            Clock::time_point now) {
+    static std::FILE* const file = [] {
+        const char* path = std::getenv("SHADPS4_P2P_RECORD");
+        return path != nullptr && *path != '\0' ? std::fopen(path, "wb") : nullptr;
+    }();
+    if (file == nullptr) {
+        return;
+    }
+    static std::mutex mutex;
+    static const Clock::time_point first = now;
+    std::array<u8, 16> head{};
+    const auto put = [&](size_t at, u32 value, size_t bytes) {
+        std::memcpy(&head[at], &value, bytes);
+    };
+    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - first);
+    std::scoped_lock lock{mutex};
+    put(0, static_cast<u32>(since.count()), 4);
+    put(4, sent ? 1 : 0, 2);
+    put(6, static_cast<u32>(datagram.size()), 2);
+    put(8, sceNetNtohl(peer.sin_addr), 4);
+    put(12, sceNetNtohs(peer.sin_port), 2);
+    put(14, sceNetNtohs(peer.sin_vport), 2);
+    std::fwrite(head.data(), 1, head.size(), file);
+    std::fwrite(datagram.data(), 1, datagram.size(), file);
+    std::fflush(file);
+}
+
 void MakeRoom() {
     if (g_connections.size() < MaxConnections) {
         return;
@@ -125,12 +160,15 @@ std::chrono::milliseconds NoteDatagram(OrbisNetId s, bool sent, const void* data
     }
     OrbisNetSockaddrIn in;
     std::memcpy(&in, addr, sizeof(in));
+    const auto now = Clock::now();
+    const std::span datagram{static_cast<const u8*>(data), static_cast<size_t>(bytes)};
+    if (in.sin_vport != 0) {
+        Record(sent, datagram, in, now);
+    }
     if (in.sin_vport == 0 || (sceNetNtohs(in.sin_vport) != GameVport && !IsGameSocket(s))) {
         return milliseconds::zero();
     }
-    const auto now = Clock::now();
     const Key key{s, in.sin_addr, in.sin_port, in.sin_vport};
-    const std::span datagram{static_cast<const u8*>(data), static_cast<size_t>(bytes)};
     std::scoped_lock lock{g_mutex};
     const auto known = g_connections.find(key);
     if (known == g_connections.end()) {
@@ -138,7 +176,7 @@ std::chrono::milliseconds NoteDatagram(OrbisNetId s, bool sent, const void* data
     } else if (known->second.socket_closed) {
         // A closed socket's number is given to the next one, which may well talk to the same host.
         known->second = {};
-    } else if (known->second.connection.Reopens(datagram, now)) {
+    } else if (known->second.connection.Reopens(sent, datagram, now)) {
         Report(key, known->second, "another one opened from the same address", now);
         known->second = {};
     }
@@ -231,6 +269,18 @@ std::optional<State> LatestToHost() {
         state.closed = latest->second.socket_closed;
     }
     return state;
+}
+
+size_t Guests() {
+    const auto now = Clock::now();
+    std::scoped_lock lock{g_mutex};
+    return std::ranges::count_if(g_connections, [&](const auto& entry) {
+        const auto& connection = entry.second.connection;
+        const auto heard = connection.LastReceived();
+        return !connection.Outgoing() && !entry.second.socket_closed &&
+               connection.Closed() == Core::Net::Unreal::ClosedBy::Nobody && heard &&
+               now - *heard < GuestGoneAfter;
+    });
 }
 
 } // namespace Libraries::Net::GameConnection
