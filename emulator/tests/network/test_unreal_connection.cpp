@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <deque>
+#include <map>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -44,6 +46,45 @@ private:
     size_t bits_ = 0;
 };
 
+void EndMarks(BitWriter& w) {
+    w.Bits(3, 2);
+}
+// A packet with these reliable bunches of one byte on channel 2.
+std::vector<u8> FramePacket(u32 id, const std::vector<u32>& bunches) {
+    BitWriter w;
+    w.Bits(0, 1);
+    w.Bits(id, 14);
+    for (const u32 bunch : bunches) {
+        w.Bits(0, 3);  // a bunch, not a control one, not paused
+        w.Bits(1, 1);  // reliable
+        w.Bits(2, 14); // channel
+        w.Bits(0, 3);  // no exports, no guids, whole
+        w.Bits(bunch % 1024, 10);
+        w.Bits(2, 3);
+        w.Bits(8, 13);
+        w.Bits(0x5a, 8);
+    }
+    EndMarks(w);
+    return w.bytes;
+}
+std::vector<u8> AckPacket(u32 id, const std::vector<u32>& acks) {
+    BitWriter w;
+    w.Bits(0, 1);
+    w.Bits(id, 14);
+    for (const u32 ack : acks) {
+        w.Bits(1, 1);
+        w.Bits(ack, 14);
+        w.Bits(0, 1); // no server time
+        w.Bits(0, 8); // rate
+    }
+    EndMarks(w);
+    return w.bytes;
+}
+
+long long Ms(Clock::duration d) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(d).count();
+}
+
 std::vector<u8> FailurePacket(const std::string& text) {
     BitWriter w;
     w.Bits(0, 1);
@@ -86,15 +127,15 @@ TEST(UnrealConnection, ReadsAcksHandshakesAndClose) {
     const auto acks = Parse(kAcks);
     EXPECT_TRUE(acks.valid);
     EXPECT_FALSE(acks.message || acks.closes);
-    EXPECT_TRUE(acks.acks);
-    EXPECT_EQ(acks.reliable, 0u);
+    EXPECT_EQ(acks.acks.size(), 2u);
+    EXPECT_TRUE(acks.reliable.empty());
 
     const auto frame = Parse(kFrame);
     EXPECT_TRUE(frame.valid);
-    EXPECT_EQ(frame.reliable, 1u);
+    EXPECT_EQ(frame.reliable.size(), 1u);
     const auto nothing = Parse(kNothing);
     EXPECT_TRUE(nothing.valid);
-    EXPECT_FALSE(nothing.acks);
+    EXPECT_TRUE(nothing.acks.empty());
 
     EXPECT_TRUE(Parse(std::vector<u8>{0x01, 0, 0, 0, 0x01}).handshake);
 
@@ -158,31 +199,106 @@ TEST(UnrealConnection, TellsAPlayerWhoCameBack) {
     EXPECT_TRUE(c.Reopens(handshake, start + 60s));
 }
 
-// The engine gives up with 256 reliable bunches unconfirmed.
-TEST(UnrealConnection, HoldsTheTitleBackWhileTheHostIsSilent) {
-    for (const auto frame : {8333us, 11111us, 16667us}) {
-        Connection c;
-        auto now = Clock::now();
-        c.Note(true, kHello, now);
-        // All is well for a while: whatever is sent, nobody waits.
-        for (int i = 0; i < 1000; ++i) {
-            c.Note(true, kFrame, now);
-            c.Note(false, kAcks, now);
-            ASSERT_EQ(c.Hold(now), Clock::duration::zero());
-            now += frame;
+// The engine's side of a guest's connection over a line that dies: what it sends, what it waits for, and
+// how a confirmation makes it send again all that was passed over. It lets go of its bunches in order
+// only, and gives up at 256.
+struct Guest {
+    Connection connection;
+    Clock::time_point now = Clock::now();
+    Clock::duration rtt;
+    Clock::time_point dead_from = Clock::time_point::max();
+    Clock::time_point dead_until = Clock::time_point::max();
+    // So many packets with something sent again are lost as well.
+    int again_lost = 0;
+    u32 next_id = 100;
+    u32 next_bunch = 1000; // the numbers of both run round
+    struct Bunch {
+        u32 number;
+        u32 packet;
+        bool confirmed;
+    };
+    std::deque<Bunch> waiting;
+    std::multimap<Clock::time_point, u32> confirmations; // when they arrive
+    size_t most = 0;
+    Clock::duration held{};
+
+    bool Dead(Clock::time_point at) const {
+        return at >= dead_from && at < dead_until;
+    }
+    void Send(const std::vector<u32>& bunches, bool again) {
+        const u32 id = next_id++;
+        for (const u32 number : bunches) {
+            const auto known = std::ranges::find(waiting, number, &Bunch::number);
+            if (known != waiting.end()) {
+                known->packet = id;
+            } else {
+                waiting.push_back({number, id, false});
+            }
         }
-        // The host speaks and confirms nothing: what we send gets lost.
-        const auto silent = now;
-        int sent = 0;
-        for (; sent < 240; ++sent) {
-            c.Note(true, kFrame, now);
-            c.Note(false, kNothing, now);
-            now += frame + c.Hold(now);
+        most = std::max(most, waiting.size());
+        connection.Note(true, FramePacket(id % 16384, bunches), now);
+        const bool lost = again && again_lost > 0 && again_lost-- > 0;
+        if (!lost && !Dead(now) && !Dead(now + rtt)) {
+            confirmations.emplace(now + rtt, id);
         }
-        EXPECT_GT(now - silent, 12s);
-        EXPECT_LT(now - silent, 16s);
-        c.Note(false, kAcks, now);
-        EXPECT_EQ(c.Hold(now), Clock::duration::zero()) << "the host is back";
+        const auto hold = connection.Hold(now);
+        held += hold;
+        now += hold;
+    }
+    void Frame(Clock::duration time) {
+        while (!confirmations.empty() && confirmations.begin()->first <= now) {
+            const u32 id = confirmations.begin()->second;
+            confirmations.erase(confirmations.begin());
+            connection.Note(false, AckPacket(7, {id % 16384}), now);
+            std::vector<u32> again;
+            for (Bunch& bunch : waiting) {
+                bunch.confirmed |= bunch.packet == id;
+                if (!bunch.confirmed && bunch.packet < id) {
+                    again.push_back(bunch.number);
+                }
+            }
+            while (!waiting.empty() && waiting.front().confirmed) {
+                waiting.pop_front();
+            }
+            for (size_t i = 0; i < again.size(); i += 25) {
+                Send({again.begin() + i, again.begin() + std::min(again.size(), i + 25)}, true);
+            }
+        }
+        Send({next_bunch++}, false);
+        now += time;
+    }
+};
+
+TEST(UnrealConnection, SurvivesALineThatIsDeadForSeconds) {
+    for (const auto frame : {8333us, 11111us, 13889us}) {
+        for (const auto rtt : {60ms, 140ms, 300ms}) {
+            for (const auto dead : {1500ms, 4000ms, 8000ms, 12000ms}) {
+                for (const int again_lost : {0, 3}) {
+                    Guest guest{.rtt = rtt, .again_lost = again_lost};
+                    guest.next_id = 16300;
+                    const auto start = guest.now;
+                    guest.dead_from = start + 3s;
+                    guest.dead_until = guest.dead_from + dead;
+                    while (guest.now < guest.dead_from) {
+                        guest.Frame(frame);
+                    }
+                    EXPECT_EQ(guest.held, Clock::duration::zero()) << "held for no reason";
+                    while (guest.now < guest.dead_until + 10 * rtt + 1s) {
+                        guest.Frame(frame);
+                        ASSERT_EQ(guest.connection.Unconfirmed(), guest.waiting.size());
+                    }
+                    EXPECT_LT(guest.most, 256u)
+                        << Ms(dead) << " ms dead, " << Ms(rtt) << " ms away, a frame every "
+                        << frame.count() << " us, lost again " << again_lost;
+                    // And then it is over.
+                    const auto held = guest.held;
+                    while (guest.now < guest.dead_until + 10 * rtt + 4s) {
+                        guest.Frame(frame);
+                    }
+                    EXPECT_EQ(guest.held, held);
+                }
+            }
+        }
     }
 }
 
@@ -193,7 +309,7 @@ TEST(UnrealConnection, NeverHoldsTheHostBack) {
     c.Note(false, kAcks, now);
     for (int i = 0; i < 1000; ++i) {
         now += 10ms;
-        c.Note(true, kFrame, now);
+        c.Note(true, FramePacket(i, {static_cast<u32>(i)}), now);
         ASSERT_EQ(c.Hold(now), Clock::duration::zero());
     }
 }

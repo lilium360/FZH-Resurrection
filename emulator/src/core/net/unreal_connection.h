@@ -10,10 +10,13 @@
 #include <array>
 #include <chrono>
 #include <deque>
+#include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/types.h"
@@ -34,8 +37,10 @@ struct Packet {
     bool valid = false;
     bool handshake = false;
     bool closes = false;
-    bool acks = false; // it confirms something
-    u32 reliable = 0;  // bunches that the other side has to confirm
+    u32 id = 0;
+    std::vector<u32> acks; // the packets it confirms
+    // The bunches that the other side has to confirm: channel and number, which runs round at 1024.
+    std::vector<std::pair<u32, u32>> reliable;
     std::optional<u8> message; // the first control message in it
     std::string failure;       // what a Failure message says
 };
@@ -77,8 +82,14 @@ public:
     // How long to hold the title's thread after the datagram just sent. The engine gives up on a
     // connection once 256 reliable bunches of a channel wait to be confirmed, and a player's title
     // sends the host one a frame: at 120 frames per second a line that is dead for two seconds ends
-    // the match. Slowed down when half of them are gone, it lasts for fourteen.
-    Clock::duration Hold(Clock::time_point now) const;
+    // the match. Slowed down when half of them are gone, and more towards the end, it lasts for as
+    // long as the engine waits for a silent host. Not over with the host's first word: what was lost
+    // is sent again then, and counts until it is confirmed.
+    Clock::duration Hold(Clock::time_point now);
+    // Reliable bunches from the first that is not confirmed yet to the last sent, on the channel where
+    // they are most: the engine lets go of them in order only, so one that is lost again and again
+    // keeps all that follow.
+    u32 Unconfirmed() const;
     const std::string& Failure() const {
         return failure_;
     }
@@ -91,8 +102,14 @@ private:
     static constexpr size_t Remembered = 32;
     static constexpr size_t BytesShown = 48;
     static constexpr u32 HoldAfter = 128;
-    static constexpr auto SilentFor = std::chrono::seconds{1};
     static constexpr auto HoldTime = std::chrono::milliseconds{100};
+    static constexpr u32 HoldMoreAfter = 200;
+    static constexpr auto HoldMoreTime = std::chrono::milliseconds{250};
+    // Several datagrams of one frame are held only once.
+    static constexpr auto SameFrame = std::chrono::milliseconds{3};
+
+    void Confirm(const std::vector<u32>& acks);
+    void Expect(const Packet& packet);
 
     struct Datagram {
         Clock::time_point at;
@@ -109,8 +126,15 @@ private:
     std::optional<Clock::time_point> first_received_;
     std::optional<Clock::time_point> last_received_;
     std::optional<Clock::time_point> last_sent_;
-    std::optional<Clock::time_point> last_confirmed_;
-    u32 unconfirmed_ = 0; // reliable bunches sent since then
+    // The packets sent with reliable bunches in them, and which. The numbers do not run round here.
+    using Bunches = std::vector<std::pair<u32, s64>>;
+    std::deque<std::pair<u32, Bunches>> waiting_;
+    struct Channel {
+        s64 last = 0;
+        std::set<s64> unconfirmed;
+    };
+    std::map<u32, Channel> channels_;
+    std::optional<Clock::time_point> held_until_;
     std::optional<Clock::time_point> established_; // the first packet after the handshake
     std::optional<Clock::time_point> closed_at_;
     ClosedBy closed_by_ = ClosedBy::Nobody;

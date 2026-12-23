@@ -36,6 +36,8 @@ constexpr size_t FullReportsPerMinute = 12;
 // from another vport.
 using Key = std::tuple<OrbisNetId, u32, u16, u16>;
 
+constexpr u32 HeldUntil = 64; // bunches unconfirmed: the slowdown is over, for the log
+
 struct Entry {
     Core::Net::Unreal::Connection connection;
     bool reported = false;
@@ -147,8 +149,10 @@ std::chrono::milliseconds NoteDatagram(OrbisNetId s, bool sent, const void* data
             return milliseconds::zero();
         }
         const auto hold = entry.connection.Hold(now);
-        if (const bool holds = hold > Clock::duration::zero();
-            std::exchange(entry.held, holds) != holds) {
+        // Not held is not over: it may be another datagram of the same frame.
+        const bool holds = hold > Clock::duration::zero() ||
+                           (entry.held && entry.connection.Unconfirmed() >= HeldUntil);
+        if (std::exchange(entry.held, holds) != holds) {
             LOG_INFO(Lib_Net, "P2P game connection with {} (socket {}): {}", PeerName(key), s,
                      holds ? "the host is silent, the game is slowed down so as not to give up"
                            : "the host is back, the game runs at full speed again");

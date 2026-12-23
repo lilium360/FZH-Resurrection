@@ -135,11 +135,10 @@ Packet Parse(std::span<const u8> datagram) {
     }
     BitReader reader{datagram, *inner};
     reader.Bit();
-    reader.Below(MaxPacketId);
+    packet.id = reader.Below(MaxPacketId);
     while (reader.Ok() && !reader.AtEnd()) {
         if (reader.Bit()) {
-            packet.acks = true;
-            reader.Below(MaxPacketId);
+            packet.acks.push_back(reader.Below(MaxPacketId));
             if (reader.Bit()) {
                 reader.Bits(8);
             }
@@ -158,8 +157,7 @@ Packet Parse(std::span<const u8> datagram) {
         reader.Bits(2);
         const bool partial = reader.Bit();
         if (reliable) {
-            ++packet.reliable;
-            reader.Below(MaxSequence);
+            packet.reliable.emplace_back(channel, reader.Below(MaxSequence));
         }
         const bool first = partial ? reader.Bit() : true;
         if (partial) {
@@ -234,11 +232,10 @@ void Connection::Note(bool sent, std::span<const u8> datagram, Clock::time_point
     if (d.packet.valid && !d.packet.handshake && !established_) {
         established_ = now;
     }
-    if (sent) {
-        unconfirmed_ += d.packet.reliable;
-    } else if (d.packet.acks) {
-        unconfirmed_ = 0;
-        last_confirmed_ = now;
+    if (!sent) {
+        Confirm(d.packet.acks);
+    } else if (!d.packet.reliable.empty()) {
+        Expect(d.packet);
     }
     if (d.packet.message == LoginMessage) {
         d.shown = std::min(d.shown, LoginBytesShown);
@@ -265,10 +262,62 @@ bool Connection::Reopens(std::span<const u8> datagram, Clock::time_point now) co
            (datagram[0] & 1) != 0 && Parse(datagram).handshake;
 }
 
-Clock::duration Connection::Hold(Clock::time_point now) const {
-    const bool holds = outgoing_ && closed_by_ == ClosedBy::Nobody && unconfirmed_ >= HoldAfter &&
-                       last_confirmed_ && now - *last_confirmed_ >= SilentFor;
-    return holds ? Clock::duration{HoldTime} : Clock::duration::zero();
+void Connection::Expect(const Packet& packet) {
+    Bunches bunches;
+    for (const auto& [number, sequence] : packet.reliable) {
+        const auto known = channels_.find(number);
+        Channel& channel = known == channels_.end() ? channels_[number] : known->second;
+        if (known == channels_.end()) {
+            channel.last = MaxSequence + sequence;
+        }
+        // One sent again has the number it had.
+        const s64 ahead = (sequence - channel.last) & (MaxSequence - 1);
+        const s64 bunch = channel.last + (ahead < MaxSequence / 2 ? ahead : ahead - MaxSequence);
+        channel.last = std::max(channel.last, bunch);
+        channel.unconfirmed.insert(bunch);
+        bunches.emplace_back(number, bunch);
+    }
+    waiting_.emplace_back(packet.id, std::move(bunches));
+}
+
+u32 Connection::Unconfirmed() const {
+    s64 most = 0;
+    for (const auto& [_, channel] : channels_) {
+        if (!channel.unconfirmed.empty()) {
+            most = std::max(most, channel.last - *channel.unconfirmed.begin() + 1);
+        }
+    }
+    return static_cast<u32>(most);
+}
+
+// The engine takes a packet that is passed over by a confirmation for lost, and sends what was in it
+// again in another one.
+void Connection::Confirm(const std::vector<u32>& acks) {
+    const auto ahead = [](u32 a, u32 b) { // of two numbers that run round
+        return static_cast<int>((a - b + MaxPacketId + MaxPacketId / 2) % MaxPacketId) -
+               static_cast<int>(MaxPacketId / 2);
+    };
+    for (const u32 ack : acks) {
+        while (!waiting_.empty() && ahead(ack, waiting_.front().first) >= 0) {
+            if (waiting_.front().first == ack) {
+                for (const auto& [channel, bunch] : waiting_.front().second) {
+                    channels_[channel].unconfirmed.erase(bunch);
+                }
+            }
+            waiting_.pop_front();
+        }
+    }
+}
+
+Clock::duration Connection::Hold(Clock::time_point now) {
+    const u32 unconfirmed = Unconfirmed();
+    if (!outgoing_ || closed_by_ != ClosedBy::Nobody || unconfirmed < HoldAfter ||
+        (held_until_ && now - *held_until_ < SameFrame)) {
+        return Clock::duration::zero();
+    }
+    const auto hold = unconfirmed < HoldMoreAfter ? HoldTime : HoldMoreTime;
+    held_until_ = now + hold;
+    return hold;
 }
 
 Clock::time_point Connection::LastUsed() const {
