@@ -4,8 +4,8 @@
 import net from "node:net";
 
 // Passes TCP connections on to `target`. `cut(ms)` drops the ones open and refuses new ones for
-// that long, as when a player's line goes down.
-export function startProxy(port, target, host = "127.0.0.1") {
+// that long, as when a player's line goes down. Everything takes `delay` ms each way.
+export function startProxy(port, target, { host = "127.0.0.1", delay = 0 } = {}) {
     const open = new Set();
     let downUntil = 0;
     const server = net.createServer((client) => {
@@ -21,8 +21,14 @@ export function startProxy(port, target, host = "127.0.0.1") {
             s.on("error", () => pair.close());
             s.on("close", () => (pair.close(), open.delete(pair)));
         }
-        client.pipe(upstream);
-        upstream.pipe(client);
+        if (!delay) {
+            client.pipe(upstream);
+            upstream.pipe(client);
+            return;
+        }
+        for (const [from, to] of [[client, upstream], [upstream, client]]) {
+            from.on("data", (data) => setTimeout(() => to.destroyed || to.write(data), delay));
+        }
     });
     return new Promise((resolve, reject) => {
         server.once("error", reject);

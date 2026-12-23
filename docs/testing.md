@@ -139,7 +139,9 @@ addresses are used.
   `others` column says how each reaches the host and the guest: `d` directly, `r` through a relay, `-`
   not at all;
 - `--notify-delay` (ms) holds back the server's notifications to the other players
-  (`TEST_NOTIFY_DELAY_MS`, a variable of the Worker meant for local runs only).
+  (`TEST_NOTIFY_DELAY_MS`, a variable of the Worker meant for local runs only). The game goes another
+  way into a lobby when the host's message is some 60 to 90 ms late, so try both 0 and 120;
+- `--server-delay` (ms, each way) puts the two players that far from the server.
 
 `<out>\results.txt` has one row per cycle: the result (`ok`, `failed: <the game's message>`, `game
 connection closed`, `joined, no character`: a connection that holds, but the lobby gave the guest
@@ -181,8 +183,8 @@ preference goes to the side with more players until that has four, so two are al
 `--versus` the guest changes side in the private lobby and the host presses START.
 
 `--second 5` invites another real guest, instance 5, after the first. The host counts the places that are
-asked for as well as the players that are there, which shows only as a lobby fills up. Three games need 24 GB
-of memory free, page file included.
+asked for as well as the players that are there, which shows only as a lobby fills up. With `--second-again` it
+leaves, or is put out, and is invited once more. Three games need 24 GB of memory free, page file included.
 
 `--scenario match` plays a match instead: the two meet in a public lobby, and what goes wrong
 (`--break`, `--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
