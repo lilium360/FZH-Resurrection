@@ -108,7 +108,7 @@ export async function adminFlags(hub, request) {
     }
     const names = isDict(changes) ? Object.keys(changes) : [];
     if (names.length === 0 || !names.every((n) => validFlagValue(n, changes[n]))) {
-        return json(400, { error: "invalid_request", message: `Send a JSON object of values for: ${FLAG_NAMES.join(", ")} (doubleXp and doubleCoins true or false, privateRewards from 0 to 1, minVersion "x.y.z" or "").` });
+        return json(400, { error: "invalid_request", message: `Send a JSON object of values for: ${FLAG_NAMES.join(", ")} (doubleXp, doubleCoins and hostedRelay true or false, privateRewards from 0 to 1, minVersion "x.y.z" or "").` });
     }
     for (const name of names) hub.flags.set(name, changes[name]);
     if (names.includes("minVersion")) hub.turnAwayOldLaunchers();

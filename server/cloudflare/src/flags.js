@@ -11,6 +11,8 @@ export const FLAGS = Object.freeze({
     privateRewards: { kind: "rate", initial: 1 },
     // The oldest launcher that may sign in (clientversion.js).
     minVersion: { kind: "version", initial: "" },
+    // Rooms on the hosted relay for players that nothing else brings together (hostedrooms.js).
+    hostedRelay: { kind: "switch", initial: true },
 });
 export const FLAG_NAMES = Object.freeze(Object.keys(FLAGS));
 

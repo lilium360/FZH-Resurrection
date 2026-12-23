@@ -6,6 +6,7 @@ import { rejection, tooOld } from "./clientversion.js";
 import { Connections } from "./connections.js";
 import { Database } from "./database.js";
 import { FlagStore } from "./flags.js";
+import { HostedRooms } from "./hostedrooms.js";
 import { FramingError, buildReply, buildServerInfo, parsePacket } from "./framing.js";
 import { PayloadReader } from "./payload.js";
 import { onSessionOffline } from "./presence.js";
@@ -36,6 +37,12 @@ const CLOSE_GOING_AWAY = 1001;
 const CLOSE_PROTOCOL_ERROR = 1002;
 const CLOSE_UNSUPPORTED_DATA = 1003;
 const CLOSE_POLICY_VIOLATION = 1008;
+// Latitude and longitude, whole degrees (index.js), or null.
+function placeOf(request) {
+    const place = (request.headers.get("X-Player-Place") ?? "").split(",").map(Number);
+    return place.length === 2 && place.every(Number.isFinite) ? place : null;
+}
+
 // The ends of a connection after which the player may come back.
 const DROPPED = new Set(["close", "error", "silent"]);
 
@@ -61,6 +68,7 @@ export class Hub extends DurableObject {
         this.flags = new FlagStore(ctx.storage);
         this.requestLog = new RequestLog(ctx.storage, this.backendConfig.requestLogEntries);
         this.relaySource = staticRelaySource(this.backendConfig.relayList);
+        this.hostedRooms = new HostedRooms(ctx.storage, { url: env.HOSTED_RELAY_URL, key: env.HOSTED_RELAY_KEY });
         this.shaders = new ShaderStore(ctx.storage, env.SHADER_LIST_KEY ?? "");
         // TrophiesEnabled is on in the shadnet.cfg we run.
         this.config = {
@@ -83,7 +91,7 @@ export class Hub extends DurableObject {
         const [client, server] = Object.values(new WebSocketPair());
         this.ctx.acceptWebSocket(server);
         // Stands in for shadNet's TCP peer address as the signaling address fallback.
-        setSession(server, signedOutSession(request.headers.get("CF-Connecting-IP") ?? ""));
+        setSession(server, signedOutSession(request.headers.get("CF-Connecting-IP") ?? "", placeOf(request)));
         server.send(buildServerInfo());
         return new Response(null, { status: 101, webSocket: client });
     }

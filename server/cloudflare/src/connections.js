@@ -63,8 +63,8 @@ const ONCE = new Set([
 ]);
 
 // Nothing is lost with these: the rooms are sent whole to a player that comes back
-// (LoginReply.rooms), with the addresses of its members.
-const NOT_KEPT = new Set([Notification.RoomEvent, Notification.PeerAddress, Notification.RelayClient]);
+// (LoginReply.rooms), with the addresses of its members. A room on the hosted relay is asked for again.
+const NOT_KEPT = new Set([Notification.RoomEvent, Notification.PeerAddress, Notification.RelayClient, Notification.HostedRoom]);
 
 const encoder = new TextEncoder();
 const canResume = (session) => ((session.features ?? 0) & ClientFeature.Resume) !== 0;

@@ -145,6 +145,7 @@ enum class CommandType : u16 {
     SetSignalingAddr = 1000,
     GetRelays = 1001,
     ReportJoin = 1002,
+    AskHostedRoom = 1003,
 };
 
 enum class NotificationType : u16 {
@@ -161,6 +162,7 @@ enum class NotificationType : u16 {
     // the relay we serve.
     PeerAddress = 1000,
     RelayClient = 1001,
+    HostedRoom = 1002,
 };
 
 enum class ErrorType : uint8_t {
@@ -233,6 +235,16 @@ struct LoginResult {
     std::vector<std::string> requestsReceived;
     std::vector<std::string> blocked;
     bool resumed = false; // the session goes on after a dropped connection
+};
+
+// A room for us and another player alone on a hosted relay.
+struct HostedRoom {
+    u64 account_id = 0; // the other player's
+    std::string relay;  // host name or address
+    u16 port = 0;
+    std::string room;
+    std::string secret;
+    bool is_host = false;
 };
 
 struct NotifyFriendQuery {
@@ -441,6 +453,7 @@ public:
     std::function<void(const std::vector<RelayInfo>&, const std::vector<u8>& key)> onRelays;
     // Somebody at this address (dotted IPv4, port in host order) is about to use our relay.
     std::function<void(const std::string& addr, u16 port)> onRelayClient;
+    std::function<void(const HostedRoom&)> onHostedRoom;
     // Async reply callback.
     //   cmd    —command this reply is for (matches the request's cmd)
     //   pkt_id —packet id echoed back from the original request header
@@ -469,6 +482,9 @@ public:
     // Asks for the relays other players serve, saying whether we serve one ourselves and which
     // of the relays listed before answered us. The answer comes through onRelays.
     u64 GetRelays(bool serving, const std::vector<std::pair<std::string, u16>>& reachable);
+    // Nothing leads to this player: asks for a room on the hosted relay, which comes to both through
+    // onHostedRoom. `last_room` is the one we were in before.
+    u64 AskHostedRoom(u64 account_id, const std::string& last_room);
     // How a join of another player's room went, for the server's statistics.
     u64 ReportJoin(const shadnet::ReportJoinRequest& report);
 

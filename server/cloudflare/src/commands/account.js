@@ -115,10 +115,10 @@ function loginReply(hub, account, extra) {
 
 // The client of a session whose connection dropped is back, from whatever address, also before the
 // old connection is known to be dead. Nobody else ever knew.
-function resume(hub, ws, peerAddr, account, { resumeToken, lastNotification }) {
+function resume(hub, ws, { peerAddr = "", place = null }, account, { resumeToken, lastNotification }) {
     const old = socketsOfUser(hub.connections, account.userId)[0];
     if (!old || !hub.connections.knows(account.userId, resumeToken)) return reply(ErrorType.LoginInvalidToken);
-    const session = { ...getSession(old), peerAddr, connected: unixSeconds() };
+    const session = { ...getSession(old), peerAddr, place, connected: unixSeconds() };
     if (!hub.connections.isAway(old)) {
         signOut(old);
         hub.closeSocket(old, 1000, "session resumed elsewhere");
@@ -149,7 +149,7 @@ export function login({ hub, ws, session, reader }) {
     if (account.banned) {
         return reply(ErrorType.LoginError);
     }
-    if (req.resumeToken !== "" && !session.authenticated) return resume(hub, ws, session.peerAddr ?? "", account, req);
+    if (req.resumeToken !== "" && !session.authenticated) return resume(hub, ws, session, account, req);
     const held = socketsOfUser(hub.connections, account.userId);
     if (held.some((other) => other === ws || !supersedes(req, session.peerAddr ?? "", getSession(other), hub.connections.isAway(other)))) {
         return reply(ErrorType.LoginAlreadyLoggedIn);
@@ -173,6 +173,7 @@ export function login({ hub, ws, session, reader }) {
         features: req.features,
         version: shortVersion(req.clientVersion),
     });
+    signedIn.place = session.place ?? null;
     setSession(ws, signedIn);
     // A new clients entry starts without the WebAPI presence of an earlier session.
     hub.presence.clear(account.userId);

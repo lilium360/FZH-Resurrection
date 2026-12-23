@@ -912,6 +912,24 @@ message GetRelaysReply {
     bytes relay_key = 2; // to one who serves: what the tickets for it are made with
 }
 
+// Command 1003, not in upstream shadNet. No way leads to this player, who is in a room with us: the
+// server is asked for a room of the two on a hosted relay. NoError says that it will see to it; the
+// answer for both is notification 1002, or none.
+message AskHostedRoomRequest {
+    uint64 account_id = 1;
+    string last_room = 2; // the last one we were in with them, which is of no use any more
+}
+
+// Notification 1002, not in upstream shadNet: a room for us and this player alone.
+message NotifyHostedRoom {
+    uint64 account_id = 1;
+    string relay = 2; // host name or address
+    uint32 port = 3;
+    string room = 4;
+    string secret = 5; // ours: the other's is another
+    bool is_host = 6;
+}
+
 // Command 1002, not in upstream shadNet. How a join of another player's room went, once it held
 // for 30 seconds or ended before. No name and no address: only what the statistics need. The
 // words are listed in np_matching2/join_tracker.h.
@@ -919,7 +937,7 @@ message ReportJoinRequest {
     string result = 1;       // ok, failed, left, unanswered, no_connection, refused
     string closed_by = 2;    // us, peer, nobody: who closed the game connection
     string cause = 3;        // what ended the stay in the room, empty when it held
-    string route = 4;        // direct, relay, or empty without a connection
+    string route = 4;        // direct, relay, hosted, or empty without a connection
     string nat = 5;          // same, varies, unknown: public ports the player's router gives
     uint32 room_ms = 6;      // from the request to the server's answer
     uint32 connected_ms = 7; // from the request to the host's first packet

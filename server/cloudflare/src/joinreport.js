@@ -13,7 +13,7 @@ export const MAX_REPORTS_PER_SESSION = 200;
 
 const RESULTS = ["ok", "failed", "left", "unanswered", "no_connection", "refused"];
 const CLOSED_BY = ["us", "peer", "nobody"];
-const ROUTES = ["", "direct", "relay"];
+const ROUTES = ["", "direct", "relay", "hosted"];
 const NATS = ["same", "varies", "unknown"];
 const CAUSE = /^[a-z0-9_]{0,24}$/;
 
@@ -76,7 +76,7 @@ export class JoinReports {
                 `SELECT at / ${DAY} AS day, ${RESULTS.map((r) => `SUM(result = '${r}') AS ${r}`).join(", ")},
                         SUM(result = 'failed' AND closed_by = 'peer') AS closed_by_host,
                         SUM(result = 'failed' AND closed_by = 'us') AS closed_by_guest,
-                        SUM(route = 'relay') AS relayed, SUM(nat = 'varies') AS nat_varies,
+                        SUM(route = 'relay') AS relayed, SUM(route = 'hosted') AS hosted, SUM(nat = 'varies') AS nat_varies,
                         AVG(CASE WHEN result = 'ok' THEN connected_ms END) AS connected_ms
                  FROM join_report WHERE at >= ? GROUP BY day`,
                 (today - n + 1) * DAY,
@@ -96,6 +96,7 @@ export class JoinReports {
                 noConnection: r?.no_connection ?? 0,
                 refused: r?.refused ?? 0,
                 relayed: r?.relayed ?? 0,
+                hosted: r?.hosted ?? 0,
                 natVaries: r?.nat_varies ?? 0,
                 averageConnectMs: r?.connected_ms == null ? null : Math.round(r.connected_ms),
             };

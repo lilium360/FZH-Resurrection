@@ -758,6 +758,13 @@ u64 ShadNetClient::GetRelays(bool serving,
     return SubmitRequest(CommandType::GetRelays, MakeProtoPayload(req));
 }
 
+u64 ShadNetClient::AskHostedRoom(u64 account_id, const std::string& last_room) {
+    shadnet::AskHostedRoomRequest req;
+    req.set_account_id(account_id);
+    req.set_last_room(last_room);
+    return SubmitRequest(CommandType::AskHostedRoom, MakeProtoPayload(req));
+}
+
 u64 ShadNetClient::ReportJoin(const shadnet::ReportJoinRequest& report) {
     return SubmitRequest(CommandType::ReportJoin, MakeProtoPayload(report));
 }
@@ -855,6 +862,10 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
                 LOG_WARNING(ShadNet, "The server refused our public UDP address");
             break;
         case CommandType::ReportJoin: // a server that does not know it answers Invalid
+            break;
+        case CommandType::AskHostedRoom:
+            if (payload.empty() || static_cast<ErrorType>(payload[0]) != ErrorType::NoError)
+                LOG_INFO(ShadNet, "The server has no hosted relay to offer");
             break;
         case CommandType::GetRelays: {
             shadnet::GetRelaysReply pb;
@@ -1174,6 +1185,21 @@ void ShadNetClient::HandleNotification(u16 cmd_raw, const std::vector<u8>& paylo
         }
         if (onRelayClient)
             onRelayClient(pb.addr(), static_cast<u16>(pb.port()));
+        break;
+    }
+    case NotificationType::HostedRoom: {
+        shadnet::NotifyHostedRoom pb;
+        if (!pb.ParseFromString(blob)) {
+            LOG_WARNING(ShadNet, "HostedRoom parse error");
+            break;
+        }
+        if (onHostedRoom)
+            onHostedRoom({.account_id = pb.account_id(),
+                          .relay = pb.relay(),
+                          .port = static_cast<u16>(pb.port()),
+                          .room = pb.room(),
+                          .secret = pb.secret(),
+                          .is_host = pb.is_host()});
         break;
     }
     case NotificationType::FriendQuery: {

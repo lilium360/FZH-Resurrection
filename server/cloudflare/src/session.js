@@ -19,8 +19,8 @@ export function setSession(ws, session) {
 }
 
 // `peerAddr` is the CF-Connecting-IP header captured when the socket was accepted.
-export function signedOutSession(peerAddr) {
-    return { authenticated: false, peerAddr };
+export function signedOutSession(peerAddr, place = null) {
+    return { authenticated: false, peerAddr, place };
 }
 
 // The title id and name a client reports at login are client-supplied and unbounded; one longer
@@ -60,7 +60,7 @@ export function signedInSession(account, appearOffline, peerAddr, matching, { ti
 }
 
 export function signOut(ws) {
-    ws.serializeAttachment(signedOutSession(getSession(ws).peerAddr ?? ""));
+    ws.serializeAttachment(signedOutSession(getSession(ws).peerAddr ?? "", getSession(ws).place));
 }
 
 // The functions below take the hub's Connections, whose list has the players that are away too.

@@ -76,6 +76,8 @@ export const Command = Object.freeze({
     GetRelays: 1001,
     // Not in shadNet: how a join went, for the statistics (see joinreport.js).
     ReportJoin: 1002,
+    // Not in shadNet: a room on the hosted relay for the caller and a player nothing leads to.
+    AskHostedRoom: 1003,
 });
 
 // LoginRequest.features bits.
@@ -95,6 +97,7 @@ export const Notification = Object.freeze({
     // that the player serves.
     PeerAddress: 1000,
     RelayClient: 1001,
+    HostedRoom: 1002,
 });
 
 export const ErrorType = Object.freeze({

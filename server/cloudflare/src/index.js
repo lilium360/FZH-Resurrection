@@ -14,6 +14,15 @@ const PLAYERS_PATH = "/status/v1/players";
 const PLAYERS_SECONDS = 30;
 let players = { at: 0, body: "" };
 
+// Roughly where the player is, as Cloudflare sees it: which hosted relay is near two players goes by it.
+const PLACE_HEADER = "X-Player-Place";
+function placed(request) {
+    const [lat, lon] = [request.cf?.latitude, request.cf?.longitude].map((v) => Math.round(Number.parseFloat(v)));
+    const headers = new Headers(request.headers);
+    headers.set(PLACE_HEADER, Number.isFinite(lat) && Number.isFinite(lon) ? `${lat},${lon}` : "");
+    return new Request(request, { headers });
+}
+
 async function playersOnline(request, env) {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET" } });
     if (Date.now() - players.at >= PLAYERS_SECONDS * 1000) {
@@ -32,7 +41,7 @@ export default {
         const hub = () => hubOf(env);
         if (url.pathname === "/shadnet") {
             if (request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
-                return hub().fetch(request);
+                return hub().fetch(placed(request));
             }
             return new Response("Not found", { status: 404 });
         }
@@ -61,7 +70,7 @@ export class Status extends WorkerEntrypoint {
         return hubOf(this.env).matchStats(days);
     }
 
-    // The operator's flags: { doubleXp, doubleCoins, privateRewards, minVersion }.
+    // The operator's flags: { doubleXp, doubleCoins, privateRewards, minVersion, hostedRelay }.
     async featureFlags() {
         return hubOf(this.env).featureFlags();
     }
@@ -75,7 +84,7 @@ export class Status extends WorkerEntrypoint {
 
     // Per UTC day, newest first, what the joining players' emulators reported: [{ day, held,
     // failed, closedByHost, closedByGuest, unanswered, left, noConnection, refused, relayed,
-    // natVaries, averageConnectMs }] for the last `days` days (1..90). Emulators before the one
+    // natVaries, averageConnectMs, hosted }] for the last `days` days (1..90). Emulators before the one
     // that reports are not in it.
     async joinReportStats(days = 7) {
         return hubOf(this.env).joinReportStats(days);

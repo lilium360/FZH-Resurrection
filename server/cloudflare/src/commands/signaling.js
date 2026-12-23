@@ -4,10 +4,10 @@ import { reply } from "../dispatcher.js";
 import { buildNotification } from "../framing.js";
 import { sendContact, sendContactToRoom } from "../matching/events.js";
 import { findByNpid } from "../matching/room.js";
-import { deliver } from "../notify.js";
+import { deliver, notifyUser } from "../notify.js";
 import { decodeProto, encodeProto, shadnet, u64 } from "../proto.js";
 import { ErrorType, Notification } from "../protocol.js";
-import { getSession, setSession, socketOfNpid } from "../session.js";
+import { getSession, setSession, socketOfNpid, socketsOfUser } from "../session.js";
 
 // shadNet learns each player's public UDP endpoint from a ping to its own UDP listener and keeps
 // it in udpExt[npid]. Workers have no UDP, so the client asks a public STUN server and reports
@@ -100,6 +100,33 @@ export function getRelays({ hub, ws, session, reader }) {
         }
     }
     return reply(ErrorType.NoError, encodeProto(shadnet.GetRelaysReply, { relays, relayKey: req.serving ? relayKey(secret, session.userId) : undefined }));
+}
+
+// Nothing leads from the caller to a player who is in a room with them: the hosted relay is the last
+// resort of the two (hostedrooms.js). Opening a room there takes a moment, so the answer comes later.
+export function askHostedRoom({ hub, session, reader }) {
+    const req = decodeProto(shadnet.AskHostedRoomRequest, reader);
+    if (!req) return reply(ErrorType.Malformed);
+    if (!hub.hostedRooms.available || !hub.flags.all().hostedRelay) return reply(ErrorType.NotFound);
+    const id = Number(req.accountId);
+    const together = () => {
+        const [other] = socketsOfUser(hub.connections, id);
+        const s = other && !hub.connections.isAway(other) && getSession(other);
+        const meets = s && id !== session.userId && hub.matching.list(s.matching.keyId).some((room) => findByNpid(room, s.npid) && findByNpid(room, session.npid));
+        return meets && reachesByLinks(s) && reachesByLinks(session) ? { ws: other, session: s } : null;
+    };
+    const other = together();
+    if (!other) return reply(ErrorType.NotFound);
+    const opened = hub.hostedRooms.open(session.userId, id, req.lastRoom, [session.place, other.session.place]).then((room) => {
+        if (!room || !together()) return;
+        const [host, client] = [Math.min(session.userId, id), Math.max(session.userId, id)];
+        for (const [me, peer, secret] of [[host, client, room.secrets[0]], [client, host, room.secrets[1]]]) {
+            const told = encodeProto(shadnet.NotifyHostedRoom, { accountId: u64(peer), relay: room.relay, port: room.port, room: room.name, secret, isHost: me === host });
+            notifyUser(hub, me, Notification.HostedRoom, told);
+        }
+    });
+    hub.ctx.waitUntil(opened);
+    return reply(ErrorType.NoError);
 }
 
 // udpExt[npid]: the endpoint `npid` reported, if it is signed in and reported one.
