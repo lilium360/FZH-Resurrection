@@ -33,12 +33,12 @@ Checks:
 ```
 npm run typecheck
 npm run check:i18n     # keys used in src/ and src-tauri/src/ exist in copy/en.json and copy/it.json
-npm test               # translator, bundle parity
+npm test               # translator, bundle parity, telling servers apart
 cd src-tauri && cargo test --lib
 ```
 
 `cargo test --test live_pkg` and `cargo test --test live_shadnet` are ignored by default: they need
-real PKG files or a throwaway shadNet server (see the header of each file).
+real PKG files or a throwaway server (see the header of each file).
 
 ### Release build
 

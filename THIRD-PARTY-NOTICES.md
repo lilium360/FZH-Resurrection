@@ -11,6 +11,15 @@ Firewall Zero Hour or any other game.
 | shadPS4 | https://github.com/shadps4-emu/shadPS4 | GPL-2.0-or-later |
 | Farpoint PC VR fork of shadPS4, the base of this tree | https://github.com/evertec82/Farpoint | GPL-2.0-or-later |
 
+Written for this project after the protocol of others' programs, none of whose code is in this repository:
+
+| What | After | Licence of the original |
+|---|---|---|
+| `emulator/src/core/net/lite_net.*`, the client's side of LiteNetLib's protocol | https://github.com/RevenantX/LiteNetLib | MIT |
+| `emulator/src/core/net/p2p_room.*` and `server/cloudflare/src/hostedrooms.js`, rooms on PurrNet's hosted relay | https://github.com/PurrNet/PurrRelay | MIT |
+
+`tools/bench/purrlay/` builds PurrRelay from a checkout of its sources that is not part of this repository.
+
 The libraries under `emulator/externals/` keep their own licences: see `emulator/LICENSES/` and the
 licence file of each component. The launcher installer copies these texts into `licences/emulator/`.
 

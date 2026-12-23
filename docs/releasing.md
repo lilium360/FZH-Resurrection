@@ -23,9 +23,41 @@ npm run tauri signer generate -- -w %USERPROFILE%\.tauri\fzh-resurrection.key
   builds and runs, but updates are off: About shows no update controls and each start logs
   "Updates are off: this build has no update key."
 
+## The community server
+
+`server/cloudflare` on Cloudflare's free plan. A release whose launcher needs something new of the server goes out in
+this order, each step when the one before it works:
+
+1. The notice to those who host a server of their own, when theirs has to be updated too, with enough time to do it.
+2. The server, from `main`. It goes on answering the launchers released before it.
+3. The launcher (Building a release and Publishing, below).
+4. The minimum version, only when everybody has to update and the release can be downloaded: the operator flag
+   `minVersion` ([self-hosting.md](self-hosting.md#operator-flags)). From then on an older launcher cannot sign in.
+
+```
+cd server\cloudflare
+npm ci
+npm test
+npx wrangler login           # once
+npx wrangler deploy
+```
+
+This and every change of a secret start the server again. Launchers from 0.9.0 on get their players' places back by
+themselves; with older ones a player who is joining a lobby at that moment fails to. The first `deploy` on an account
+makes the Worker and its database: that is all a server of your own on Cloudflare takes, and its address is
+`ws://<the Worker's host>`.
+
+Secrets, none of them ever in a file of the repo, each set with `npx wrangler secret put <name>`:
+
+| Name | What it is for |
+|---|---|
+| `HOSTED_RELAY_KEY` | The public key (`pk_pub_...`) of the PurrNet project: the hosted relay for two players that nothing else brings together ([self-hosting.md](self-hosting.md#when-players-cannot-reach-each-other)). |
+| `SHADER_LIST_KEY` | The shared shader list (next section). |
+| `IMPORT_KEY` | The operator's key, at least 32 characters: opens everything under `/admin/v1/` (flags, accounts, import, shaders). Those paths answer `404` while it is not set: `npx wrangler secret delete IMPORT_KEY` closes them again. |
+
 ## Shared shader list key (once)
 
-The Cloudflare server signs the shared shader list, and the launcher prepares a list only when its
+The server signs the shared shader list, and the launcher prepares a list only when its
 signature matches the public key built into it (docs/launcher-contract.md, "Shared shader list").
 Until that key is set, launchers fetch no shared list and keep the one they ship.
 
@@ -36,9 +68,6 @@ node tools\shader-list-key.mjs
 
 It prints two lines and writes nothing to disk:
 
-- `HOSTED_RELAY_KEY=pk_pub_...`: the public key of the PurrNet project, a Worker secret as well
-  ([self-hosting.md](self-hosting.md), Hosted relay). Without it two players behind strict NATs still need
-  another player's relay.
 - `SHADER_LIST_KEY=<secret>`: give the part after `=` to the Worker as a secret, never in a file of
   the repo: `npx wrangler secret put SHADER_LIST_KEY` and paste it. Keep a copy with the owner
   (password manager plus an offline backup). Whoever has it can sign lists every launcher with the

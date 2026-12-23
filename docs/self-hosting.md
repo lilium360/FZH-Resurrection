@@ -69,8 +69,9 @@ Open the TCP port inbound: in the provider's network firewall, or on your router
 from outside with a browser: `http://<your address>:31313/status` answers `{"ok":true,...}`.
 
 Players turn on "Use a private server" in the launcher's Advanced screen and enter the address: `play.example.org`,
-or `play.example.org:40001` when the port is not 31313. A server on a Cloudflare account of your own, or behind
-a proxy on port 80, is `ws://play.example.org`.
+or `play.example.org:40001` when the port is not 31313. A server on a Cloudflare account of your own
+([releasing.md](releasing.md#the-community-server) has the commands), or behind a proxy on port 80, is
+`ws://play.example.org`.
 
 Behind a reverse proxy the server sees the proxy's address instead of the players'. Name the header that holds
 theirs in `PROXY_HEADER`, and the proxy must pass WebSocket connections on `/shadnet` through. The header counts
@@ -179,10 +180,10 @@ workerd's authors may change how it keeps data in a later version. The version u
 
 ## Operator flags
 
-The server keeps a few settings that its operator changes while it runs, with the operator's key as
-bearer (`operator-key.txt`; on Cloudflare the secret `IMPORT_KEY`): `GET /admin/v1/flags` answers all of them, `PUT /admin/v1/flags` with a JSON
-object of the ones to change answers all of them again, and the change applies from the next
-request on.
+The server keeps a few settings that its operator changes while it runs, with the operator's key as bearer
+(`operator-key.txt`; on Cloudflare the secret `IMPORT_KEY`): `GET /admin/v1/flags` answers all of them,
+`PUT /admin/v1/flags` with a JSON object of the ones to change answers all of them again, and the change applies
+from the next request on.
 
 | Flag | Value | What it does |
 | --- | --- | --- |

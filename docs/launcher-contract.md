@@ -170,6 +170,7 @@ Windows Firewall: the emulator binds UDP 3658 (and other UDP ports) on 0.0.0.0. 
 | Command | Args | Result | What the Rust side does |
 |---|---|---|---|
 | `get_app_info` | - | `AppInfo {launcherVersion, emulatorCommit, defaultServer, updates, hosting}` | Launcher version from the package; the commit of the bundled shadPS4 fork from `commit.txt` (full hash; About shows 7 characters); `defaultServer` (Build and installer); `updates` and `hosting` (Status). |
+| `get_hardware` | - | `Hardware {ramMb, gpuName, vramMb}` | Installed memory and the graphics card with the most memory of its own, for the memory estimate of the Graphics screen; null for what is not known. |
 | `get_launcher_state` | - | `LauncherState {setupCompleted}` | Read from `<data>\launcher.json`. The setup assistant opens at start-up when `false`. |
 | `set_setup_completed` | `done: bool` | - | Persist in `<data>\launcher.json`. Called when the assistant is finished or skipped. |
 | `check_for_update` | - | `UpdateInfo {available, current, latest, notes}` | Updates (below). `notes`: the release notes, one item per non-empty line, leading `-`/`*` removed. |
@@ -442,7 +443,7 @@ Not covered by the rule: two accounts (one person with two accounts, or two peop
 
 ### Account (shadNet)
 
-The shadNet protocol is documented in shadNet's `documentation/protocol.md` (upstream https://github.com/shadps4-emu/shadNet).
+The shadNet protocol is documented in shadNet's `documentation/protocol.md` (upstream https://github.com/shadps4-emu/shadNet). What this project's server adds to it (resuming a session, how players reach each other, the hosted relay, the minimum version) is marked "Not in shadNet" in `server/cloudflare/src/protocol.js`, with its messages in `emulator/src/shadnet/shadnet.proto`; only the emulator uses it, except for the minimum version.
 
 Server address: the single setting `privateServer` or the build-time default (Settings, above).
 
