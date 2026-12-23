@@ -29,14 +29,15 @@ powershell -ExecutionPolicy Bypass -File emulator\test-net.ps1 [-Filter "P2PTran
 
 ## A local server
 
-On the same PC, with shadNet built from `server/shadnet/` (or a Linux machine with `server/bare/`):
+On the same PC, in `server/cloudflare` after `npm ci` ([self-hosting.md](self-hosting.md) has the rest):
 
 ```
-python server/backend/backend.py --data run/backend-data.json --log run/backend-requests.log
-python server/relay/relay.py --host 127.0.0.1
-python server/shadnet/apply_entitlements.py <shadNet folder>/db/shadnet.db
-FZH_REGISTRATION_KEY=<key> python server/account/create_account.py 127.0.0.1 31313 Player1 player1@example.invalid
+set ADDRESS=127.0.0.1
+node selfhost/serve.mjs
 ```
+
+Its tests: `npm test`, which runs those of the code in Cloudflare's test runtime and then those of the server as
+a whole (`selfhost/test/`).
 
 The launcher uses `127.0.0.1` when built without `FZH_DEFAULT_SERVER`, or as a private server.
 
@@ -105,7 +106,7 @@ the guest.
 ## The invitation bench
 
 `node tools/bench/bench.mjs --cycles 20` measures how often an invitation join holds. It starts
-the server of `server/cloudflare` locally (`wrangler dev`), a simulated internet, a host instance that
+the server of `server/cloudflare` locally (`selfhost/serve.mjs`), a simulated internet, a host instance that
 opens a private lobby and, once per cycle, a guest instance that accepts the host's invitation;
 after `--watch` seconds the guest's log is read and the guest is stopped. Both instances must have
 been set up once with `tools\run.ps1 -Instance <n>` (3 and 4 unless `--host` / `--guest` say

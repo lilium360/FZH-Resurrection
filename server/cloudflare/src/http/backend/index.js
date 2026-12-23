@@ -1,12 +1,12 @@
 import { pyDumps, pyResponse } from "../pyjson.js";
 import { pyParseQs } from "../query.js";
-import { account, status } from "./account.js";
+import { account, fail } from "./account.js";
 import { AVATAR_PATH, getAvatar, plainPng, storeAvatar } from "./avatar.js";
 import { parse, statelessParse } from "./parse.js";
 import { clockTime, shownHeaders, shownPath, shownReply, shownRequestBody } from "./requestlog.js";
 
 // backend.py's Handler.route as it runs on a public address: only the game's API (/parse/, the
-// login service, avatars), /account/v1/ and /status/v1/ are served.
+// login service, avatars), /account/v1/ are served.
 
 const MAX_BODY = 1 << 20;
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
@@ -96,7 +96,7 @@ async function route(hub, ctx) {
     if (avatar && ctx.method === "GET") return getAvatar(hub, avatar[1]);
     if (avatar && ctx.method === "PUT") return storeAvatar(hub, ctx.request, avatar[1], ctx.body);
     if (path.startsWith("/account/")) return account(hub, ctx);
-    if (path.startsWith("/status/")) return status(hub, ctx);
+    if (path.startsWith("/status/")) return fail(404, "not_found", "No such endpoint.");
     const resource = parseResource(path);
     if (resource === null) return stateless(ctx.method, ctx.url, ctx.request.headers.get("Host") ?? "");
     return parse(hub, ctx, resource, pyParseQs(ctx.url.search), parseBody(ctx.body));
@@ -146,8 +146,9 @@ export async function handleBackend(hub, request, url) {
     return response;
 }
 
-// In the Worker: the answer of a stateless route, logged to the Worker's log, or null.
-export async function statelessBackend(request, url) {
+// In the Worker: the answer of a stateless route, or null. `print`: to the Worker's log as well, which
+// Cloudflare keeps for a few days; a console would keep it for good.
+export async function statelessBackend(request, url, print) {
     if (!METHODS.has(request.method)) return null;
     let answer;
     try {
@@ -157,6 +158,6 @@ export async function statelessBackend(request, url) {
     }
     if (answer === null) return null;
     const { response, line } = await respond(request, url, async () => answer);
-    console.log(line);
+    if (print) console.log(line);
     return response;
 }

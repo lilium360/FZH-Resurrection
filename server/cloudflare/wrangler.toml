@@ -15,5 +15,3 @@ new_sqlite_classes = ["Hub"]
 
 [vars]
 GAME_LOGIN = "grant"
-# No dedicated relays: the players serve the relay themselves (command 1001).
-RELAY_LIST = ""

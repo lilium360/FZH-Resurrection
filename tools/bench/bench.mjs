@@ -119,21 +119,28 @@ function killTree(pid) {
     if (pid) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
 }
 
+// The project's public key, kept out of git; only --hosted purrnet opens rooms there.
+function purrnetKey() {
+    const file = path.join(repo, "server", "cloudflare", ".dev.vars");
+    const key = fs.existsSync(file) && /^HOSTED_RELAY_KEY=(\S+)/m.exec(fs.readFileSync(file, "utf8"))?.[1];
+    if (!key) throw new Error(`--hosted purrnet needs a line HOSTED_RELAY_KEY=... in ${file}`);
+    return key;
+}
+
 async function startServer(o) {
     const vars = {
         GAME_LOGIN: "open",
         REGISTER_PER_DAY: 1000,
         REGISTER_COOLDOWN: 0,
         REGISTER_GLOBAL_PER_HOUR: 1000,
-        // The project's key in .dev.vars is for --hosted purrnet alone: no other run opens rooms there.
-        ...(o.hosted === "purrnet" ? {} : { HOSTED_RELAY_URL: o.hostedUrl ?? "http://127.0.0.1:9/", HOSTED_RELAY_KEY: o.hostedUrl ? "bench" : "" }),
+        ...(o.hosted === "purrnet" ? { HOSTED_RELAY_KEY: purrnetKey() } : o.hostedUrl ? { HOSTED_RELAY_URL: o.hostedUrl, HOSTED_RELAY_KEY: "bench" } : {}),
         REQUEST_LOG_ENTRIES: 0,
         TEST_NOTIFY_DELAY_MS: o["notify-delay"],
     };
-    const args = ["wrangler", "dev", "--port", String(SERVER_PORT), "--ip", "127.0.0.1", "--persist-to", `"${path.join(o.out, "server-state")}"`];
-    for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
+    Object.assign(vars, { ADDRESS: "127.0.0.1", PORT: SERVER_PORT, DATA_DIR: path.join(o.out, "server-state") });
     const log = fs.openSync(path.join(o.out, "server.log"), "a");
-    const child = spawn("npx", args, { cwd: path.resolve(o.server ?? path.join(repo, "server", "cloudflare")), shell: true, stdio: ["ignore", log, log] });
+    const env = { ...process.env, ...Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, String(v)])) };
+    const child = spawn(process.execPath, ["selfhost/serve.mjs"], { cwd: path.resolve(o.server ?? path.join(repo, "server", "cloudflare")), env, stdio: ["ignore", log, log] });
     for (let i = 0; i < 120; i++) {
         await sleep(500);
         try {

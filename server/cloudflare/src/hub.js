@@ -23,7 +23,6 @@ import { TusStore } from "./tus.js";
 import { worldsConfig } from "./worlds.js";
 import { backendConfig } from "./http/backend/config.js";
 import { Limiter } from "./http/backend/limiter.js";
-import { staticRelaySource } from "./http/backend/relays.js";
 import { RequestLog } from "./http/backend/requestlog.js";
 import { BackendStore } from "./http/backend/store.js";
 import { handleHttp } from "./http/index.js";
@@ -67,7 +66,6 @@ export class Hub extends DurableObject {
         this.joinReports = new JoinReports(ctx.storage);
         this.flags = new FlagStore(ctx.storage);
         this.requestLog = new RequestLog(ctx.storage, this.backendConfig.requestLogEntries);
-        this.relaySource = staticRelaySource(this.backendConfig.relayList);
         this.hostedRooms = new HostedRooms(ctx.storage, { url: env.HOSTED_RELAY_URL, key: env.HOSTED_RELAY_KEY });
         this.shaders = new ShaderStore(ctx.storage, env.SHADER_LIST_KEY ?? "");
         // TrophiesEnabled is on in the shadnet.cfg we run.
@@ -193,8 +191,15 @@ export class Hub extends DurableObject {
         }
     }
 
-    webSocketClose(ws) {
+    webSocketClose(ws, code, reason) {
         this.endSession(ws, "close");
+        // The goodbye is answered, or the connection stays half open for as long as the client leaves it.
+        try {
+            // 1005 and 1006 stand for no code at all and cannot be sent.
+            ws.close(code === 1005 || code === 1006 ? CLOSE_NORMAL : code, reason);
+        } catch {
+            // It is gone already.
+        }
     }
 
     webSocketError(ws) {

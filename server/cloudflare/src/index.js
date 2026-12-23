@@ -46,7 +46,7 @@ export default {
             return new Response("Not found", { status: 404 });
         }
         if (url.pathname === PLAYERS_PATH) return playersOnline(request, env);
-        return (await answerWithoutHub(request, url)) ?? hub().fetch(request);
+        return (await answerWithoutHub(request, url, env)) ?? hub().fetch(request);
     },
 };
 

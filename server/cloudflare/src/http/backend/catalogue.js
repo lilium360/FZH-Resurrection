@@ -1,4 +1,4 @@
-import data from "../../../../backend/catalogue.json";
+import data from "./catalogue.json";
 
 // load_catalogue: the products by lower-case id, the reply of getProductCatalog, the receipts of
 // the free products, the missions and the PSN entitlements of the paid content.

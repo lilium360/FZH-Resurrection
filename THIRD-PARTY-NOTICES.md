@@ -18,8 +18,9 @@ licence file of each component. The launcher installer copies these texts into `
 
 | Component | Source | Licence |
 |---|---|---|
-| shadNet, built unmodified from commit `b38cf175` by `server/shadnet/` | https://github.com/shadps4-emu/shadNet | GPL-2.0-or-later |
-| Qt 6, downloaded by the build recipes, not part of this repository | https://www.qt.io | the licences of the Qt modules used (LGPL-3.0 / GPL) |
+| shadNet, whose protocol, tables and behaviour `server/cloudflare/` ports to JavaScript, from commit `b38cf175` | https://github.com/shadps4-emu/shadNet | GPL-2.0-or-later |
+| `protobufjs`, `long`, downloaded by npm, not part of this repository | https://github.com/protobufjs/protobuf.js | BSD-3-Clause, Apache-2.0 |
+| `workerd`, `esbuild`, downloaded by npm, not part of this repository | https://github.com/cloudflare/workerd, https://github.com/evanw/esbuild | Apache-2.0, MIT |
 
 ## Launcher (`launcher/`)
 

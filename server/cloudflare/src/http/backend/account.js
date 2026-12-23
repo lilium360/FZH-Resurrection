@@ -3,7 +3,7 @@ import { ErrorType } from "../../protocol.js";
 import { getSession, socketsOfUser } from "../../session.js";
 import { normalizedName } from "./config.js";
 
-// backend.py's account API for the launcher (/account/v1/) and the relay status (/status/v1/).
+// backend.py's account API for the launcher (/account/v1/).
 
 export const API_LIMIT = [30, 600];
 export const STATUS_LIMIT = [60, 600];
@@ -153,17 +153,4 @@ function pyUnquote(text) {
         }
     }
     return decoder.decode(new Uint8Array(bytes));
-}
-
-export function status(hub, ctx) {
-    const reply = hub.relaySource.reply();
-    if (reply === null || ctx.url.pathname !== "/status/v1/relays") return fail(404, "not_found", "No such endpoint.");
-    const wait = hub.limiter.take(`status|${ctx.ip}`, ...STATUS_LIMIT);
-    if (wait) return tooMany(ctx, wait);
-    if (ctx.method !== "GET") {
-        ctx.headers.push(["Allow", "GET"]);
-        return fail(405, "method_not_allowed", "Use GET.");
-    }
-    ctx.headers.push(["Cache-Control", "max-age=30"]);
-    return { status: 200, payload: reply };
 }

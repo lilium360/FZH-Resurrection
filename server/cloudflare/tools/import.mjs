@@ -1,10 +1,12 @@
-// Sends the data of a former server to a deployed one (POST /admin/v1/import, src/http/import.js):
+// Sends the data of a server from before launcher 0.9 (POST /admin/v1/import, src/http/import.js):
 // shadNet's database and what backend.py kept in files. Rows already there are left alone.
 //
-//   set IMPORT_KEY=<the secret set with `wrangler secret put IMPORT_KEY`>
-//   node tools/import.mjs --url https://<worker host> [--db shadnet.db] [--backend <folder>] [--dry-run]
-//                         [--replace <table>]
+//   node tools/import.mjs --url http://127.0.0.1:31313 --key-file <data>/operator-key.txt
+//                         [--db shadnet.db] [--backend <folder>] [--dry-run] [--replace <table>]
 //
+// --url       the server the data goes to: one's own, or https://<worker host> on Cloudflare
+// --key-file  the file selfhost/serve.mjs made at its first start. On Cloudflare set IMPORT_KEY in the
+//             environment to the secret set with `wrangler secret put IMPORT_KEY` instead
 // --db       shadNet's database (db/shadnet.db; a -wal file next to it is read too)
 // --backend  the folder with backend-auth.json, backend-data.json and avatars/
 // --dry-run  only counts what would be sent
@@ -12,7 +14,8 @@
 //
 // Columns the new server does not have are left out. Play grants, game sessions, authorization
 // codes and game statistics are not carried over.
-// Remove the secret afterwards (`wrangler secret delete IMPORT_KEY`): the endpoint then no longer exists.
+// On Cloudflare remove the secret afterwards (`wrangler secret delete IMPORT_KEY`): the endpoint then no
+// longer exists.
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -105,9 +108,9 @@ if (process.argv.includes("--dry-run")) {
     for (const [name, rows] of Object.entries(tables)) console.log(`${name}: ${rows.length}`);
     process.exit(0);
 }
-const key = process.env.IMPORT_KEY ?? "";
+const key = option("key-file") ? readFileSync(option("key-file"), "utf8").trim() : (process.env.IMPORT_KEY ?? "");
 if (!url || key.length < 32) {
-    console.error("Give --url and set IMPORT_KEY (at least 32 characters).");
+    console.error("Give --url, and --key-file or IMPORT_KEY in the environment (at least 32 characters).");
     process.exit(2);
 }
 

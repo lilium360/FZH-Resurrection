@@ -6,10 +6,13 @@
   "scripts": {
     "proto": "pbjs -t static-module -w es6 --no-create --no-verify --no-convert --no-delimited --no-typeurl --no-service --no-beautify --no-comments -o src/proto/shadnet.js ../../emulator/src/shadnet/shadnet.proto",
     "dev": "wrangler dev",
-    "test": "vitest run"
+    "start": "node selfhost/serve.mjs",
+    "test": "vitest run && node --no-warnings --test \"selfhost/test/*.test.mjs\""
   },
   "dependencies": {
-    "protobufjs": "^8.8.1"
+    "esbuild": "0.28.2",
+    "protobufjs": "^8.8.1",
+    "workerd": "1.20261129.1"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.2",

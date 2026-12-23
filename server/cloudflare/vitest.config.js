@@ -10,6 +10,7 @@ export default defineConfig({
         }),
     ],
     test: {
+        include: ["test/**/*.test.js"], // selfhost/test runs on Node itself
         testTimeout: 30000,
         provide: { hashFixture: hashFixture() },
     },
