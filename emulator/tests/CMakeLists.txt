@@ -379,6 +379,7 @@ add_executable(shadps4_net_test
     ${CMAKE_SOURCE_DIR}/src/core/net/lite_net.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_room.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_links.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_order.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_relay.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_seal.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_transport.cpp

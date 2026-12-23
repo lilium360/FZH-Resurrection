@@ -573,12 +573,15 @@ void Transport::ReportTraffic(Clock::time_point now) {
                               Milliseconds(t.rtt_total / t.rtt_samples), Milliseconds(t.rtt_max),
                               t.rtt_samples);
         }
+        const auto id = PlayerAt(it->first);
+        const InOrder::Counts line = id ? links_.TakeLine(*id) : InOrder::Counts{};
         LOG_INFO(Lib_Net,
                  "{} P2P peer {} ({}): sent {} packets / {} bytes, received {} / {}, {}, {}, "
-                 "{} datagrams dropped unread, {} stream retransmissions, over {} ms",
+                 "{} datagrams dropped unread, {} stream retransmissions, over {} ms; on the way "
+                 "{} lost, {} put back in order, {} too late for it",
                  time, it->first.Text(), RouteName(it->first), t.sent_packets, t.sent_bytes,
                  t.received_packets, t.received_bytes, gap, rtt, t.dropped, t.retransmissions,
-                 Milliseconds(now - traffic_since_));
+                 Milliseconds(now - traffic_since_), line.missing, line.put_right, line.late);
         t = PeerTraffic{.last_received = t.last_received};
         ++it;
     }

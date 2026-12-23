@@ -71,6 +71,7 @@ constexpr auto RelayDeadAfter = seconds(5);
 
 constexpr size_t SealedHeader = 1 + 4 + 8 + 4;
 constexpr size_t DataHeader = 1 + 4 + 4;
+constexpr size_t DataNumber = 2; // sealed, before the title's bytes
 
 long long Ms(Clock::duration d) {
     return std::chrono::duration_cast<milliseconds>(d).count();
@@ -300,10 +301,14 @@ void Links::SendData(Link& link, std::span<const u8> data) {
     const u32 counter = link.counter++;
     ++link.data_sent;
     std::vector<u8> packet{static_cast<u8>(PacketKind::Data)};
-    packet.reserve(DataHeader + data.size() + Sealer::TagSize);
+    packet.reserve(DataHeader + DataNumber + data.size() + Sealer::TagSize);
     Put32(packet, static_cast<u32>(link.session));
     Put32(packet, counter);
-    if (!link.seal.Seal(link.session, counter, data, packet)) {
+    std::vector<u8> body;
+    body.reserve(DataNumber + data.size());
+    Put16(body, link.next_number++);
+    body.insert(body.end(), data.begin(), data.end());
+    if (!link.seal.Seal(link.session, counter, body, packet)) {
         return;
     }
     SendOn(*link.active, link.contact.id, packet);
@@ -515,6 +520,7 @@ void Links::Prove(Link& link, u64 session) {
     link.heard.reset();
     link.peer_session = session;
     link.window.Reset();
+    link.in_order = {};
     sessions_[static_cast<u32>(session)] = link.contact.id;
 }
 
@@ -535,7 +541,7 @@ bool Links::OnData(std::span<const u8> packet, PlayerId relay, const Endpoint& f
     std::vector<u8> plain;
     if (!link->unseal.Open(*link->peer_session, counter, packet.first(DataHeader),
                            packet.subspan(DataHeader), plain) ||
-        !link->window.Accept(counter)) {
+        plain.size() < DataNumber || !link->window.Accept(counter)) {
         return false;
     }
     link->last_used = now;
@@ -544,8 +550,23 @@ bool Links::OnData(std::span<const u8> packet, PlayerId relay, const Endpoint& f
         link->room_used = now;
     }
     Learn(*link, relay, from); // their router may have changed the port
-    config_.deliver(plain, link->contact.id);
+    const u16 number = Get16(plain.data());
+    plain.erase(plain.begin(), plain.begin() + DataNumber);
+    std::vector<InOrder::Packet> ready;
+    link->in_order.Take(number, std::move(plain), now, ready);
+    Deliver(link->contact.id, std::move(ready));
     return true;
+}
+
+void Links::Deliver(PlayerId from, std::vector<InOrder::Packet> packets) {
+    for (const auto& packet : packets) {
+        config_.deliver(packet, from);
+    }
+}
+
+InOrder::Counts Links::TakeLine(PlayerId id) {
+    Link* const link = Find(id);
+    return link ? link->in_order.TakeCounts() : InOrder::Counts{};
 }
 
 // ---- which way ---------------------------------------------------------------------------------
@@ -712,6 +733,12 @@ Clock::time_point Links::Tick(Clock::time_point now) {
     Clock::time_point next = now + seconds(1);
     TickRelays(now, next);
     for (auto& [id, link] : links_) {
+        std::vector<InOrder::Packet> ready;
+        link.in_order.Expire(now, ready);
+        Deliver(id, std::move(ready));
+        if (const auto due = link.in_order.Due()) {
+            next = std::min(next, *due);
+        }
         if (!Wanted(link, now)) {
             // Asked afresh when it is wanted again: a router forgets us in the meantime.
             if (link.active) {

@@ -18,6 +18,8 @@
 #include <gtest/gtest.h>
 
 #include "core/net/p2p_links.h"
+#include "core/net/p2p_order.h"
+#include "core/net/p2p_wire.h"
 #include "fake_room_relay.h"
 #include "simulated_internet.h"
 
@@ -574,6 +576,114 @@ TEST(Links, ABadLineChangesNothingButWhatIsLost) {
         EXPECT_GT(got, static_cast<size_t>(60'000 / 16 * 0.85));
         EXPECT_LT(p.routes, 6) << "it goes back and forth between ways";
     }
+}
+
+// Bursts of large packets, as the lobby's list is sent: numbered in `packet[0..4]`.
+void Burst(World& w, Player& from, PlayerId to, int packets, u32& number) {
+    for (int i = 0; i < packets; ++i) {
+        std::vector<u8> packet(1000, 0x11);
+        std::memcpy(packet.data(), &number, 4);
+        ++number;
+        from.links->Send(to, packet, true, w.now);
+    }
+}
+std::vector<u32> Numbers(const Player& p) {
+    std::vector<u32> numbers;
+    for (const auto& g : p.got) {
+        numbers.push_back(Get32(g.packet.data()));
+    }
+    return numbers;
+}
+
+TEST(Links, PacketsThatOvertakeEachOtherArriveInTheOrderTheyLeft) {
+    World w;
+    w.net.link.jitter = 8ms;
+    w.net.AddHome("192.168.1", "203.0.113.1", Router::PortRestricted);
+    w.net.AddHome("192.168.2", "203.0.113.2", Router::PortRestricted);
+    Player& a = w.Add(1, "192.168.1.2", "203.0.113.1");
+    Player& b = w.Add(2, "192.168.2.2", "203.0.113.2");
+    w.Run(1s);
+    w.Meet(1, 2);
+    w.Run(3s);
+    u32 number = 0;
+    Burst(w, a, 2, 1, number); // there is no order before the first one
+    w.Run(100ms);
+    for (int i = 0; i < 40; ++i) {
+        Burst(w, a, 2, 6, number);
+        w.Run(20ms);
+    }
+    w.Run(1s);
+    const auto got = Numbers(b);
+    ASSERT_EQ(got.size(), number);
+    EXPECT_TRUE(std::ranges::is_sorted(got));
+    const auto line = b.links->TakeLine(1);
+    EXPECT_GT(line.put_right, 20u);
+    EXPECT_EQ(line.late, 0u);
+    EXPECT_EQ(line.missing, 0u);
+}
+
+TEST(Links, TheOrderStartsAnewWithAPlayerWhoStartedAgain) {
+    World w;
+    w.net.link.jitter = 8ms;
+    w.net.AddHome("192.168.1", "203.0.113.1", Router::Open);
+    w.net.AddHome("192.168.2", "203.0.113.2", Router::Open);
+    w.Add(1, "192.168.1.2", "203.0.113.1");
+    Player& b = w.Add(2, "192.168.2.2", "203.0.113.2");
+    w.Run(1s);
+    w.Meet(1, 2);
+    w.Run(3s);
+    u32 number = 0;
+    Burst(w, w.Of(1), 2, 100, number); // fewer than a count that starts again would be known by
+    w.Run(1s);
+    w.Start(w.Of(1));
+    w.together.clear();
+    w.Meet(1, 2);
+    w.Run(3s);
+    b.got.clear();
+    Burst(w, w.Of(1), 2, 1, number);
+    w.Run(100ms);
+    for (int i = 0; i < 8; ++i) {
+        Burst(w, w.Of(1), 2, 6, number);
+        w.Run(20ms);
+    }
+    w.Run(1s);
+    const auto got = Numbers(b);
+    EXPECT_EQ(got.size(), 49u);
+    EXPECT_TRUE(std::ranges::is_sorted(got));
+}
+
+TEST(Links, ALostPacketHoldsTheOthersUpForAMomentOnly) {
+    World w;
+    w.net.link.jitter = 0ms;
+    w.net.AddHome("192.168.1", "203.0.113.1", Router::PortRestricted);
+    w.net.AddHome("192.168.2", "203.0.113.2", Router::PortRestricted);
+    Player& a = w.Add(1, "192.168.1.2", "203.0.113.1");
+    Player& b = w.Add(2, "192.168.2.2", "203.0.113.2");
+    w.Run(1s);
+    w.Meet(1, 2);
+    w.Run(3s);
+    std::map<u32, Clock::time_point> sent;
+    u32 number = 0;
+    sent[number] = w.now;
+    Burst(w, a, 2, 1, number);
+    w.Run(100ms);
+    w.net.link.loss = 0.1;
+    for (int i = 0; i < 500; ++i) {
+        sent[number] = w.now;
+        Burst(w, a, 2, 1, number);
+        w.Run(4ms);
+    }
+    w.net.link.loss = 0;
+    sent[number] = w.now;
+    Burst(w, a, 2, 1, number);
+    w.Run(1s);
+    const auto got = Numbers(b);
+    EXPECT_TRUE(std::ranges::is_sorted(got));
+    ASSERT_GT(got.size(), 400u);
+    for (const auto& g : b.got) {
+        EXPECT_LE(Ms(g.at - sent[Get32(g.packet.data())]), Ms(w.net.link.delay + InOrder::Patience) + 1);
+    }
+    EXPECT_EQ(b.links->TakeLine(1).missing, number - got.size());
 }
 
 TEST(Links, SixMinutesOfNothingAndTheWayIsStillThere) {
@@ -1203,6 +1313,92 @@ TEST(Links, EightPlayersOfEveryKindAllMeet) {
             }
         }
     }
+}
+
+// The first byte of what a player's InOrder hands over.
+struct Reader {
+    InOrder order;
+    Clock::time_point now{std::chrono::hours(1)};
+    std::vector<int> got;
+
+    void Keep(std::vector<InOrder::Packet> out) {
+        for (const auto& packet : out) {
+            got.push_back(packet[0]);
+        }
+    }
+    void Take(u16 number, int what) {
+        std::vector<InOrder::Packet> out;
+        order.Take(number, {static_cast<u8>(what)}, now, out);
+        Keep(std::move(out));
+    }
+    void Wait(Clock::duration time) {
+        now += time;
+        std::vector<InOrder::Packet> out;
+        order.Expire(now, out);
+        Keep(std::move(out));
+    }
+};
+
+TEST(InOrder, HandsOverAtOnceWhatIsInOrder) {
+    Reader r;
+    for (int i = 0; i < 5; ++i) {
+        r.Take(static_cast<u16>(65533 + i), i); // the numbers run round
+        EXPECT_EQ(r.got.size(), static_cast<size_t>(i + 1));
+        EXPECT_FALSE(r.order.Due());
+    }
+}
+
+TEST(InOrder, WaitsForOneThatWasOvertaken) {
+    Reader r;
+    r.Take(65534, 0);
+    r.Take(1, 3);
+    r.Take(65535, 1);
+    EXPECT_EQ(r.got, (std::vector{0, 1}));
+    r.Take(0, 2);
+    EXPECT_EQ(r.got, (std::vector{0, 1, 2, 3}));
+    const auto counts = r.order.TakeCounts();
+    EXPECT_EQ(counts.put_right, 1u);
+    EXPECT_EQ(counts.missing, 0u);
+}
+
+TEST(InOrder, TakesOneThatDoesNotComeForLost) {
+    Reader r;
+    r.Take(10, 0);
+    r.Take(13, 3); // 11 and 12 are missing
+    r.Wait(4ms);
+    r.Take(12, 2);
+    EXPECT_EQ(r.got, (std::vector{0}));
+    ASSERT_TRUE(r.order.Due());
+    EXPECT_EQ(Ms(*r.order.Due() - r.now), 6);
+    r.Wait(5ms);
+    EXPECT_EQ(r.got, (std::vector{0}));
+    r.Wait(1ms); // 13 has waited long enough, and 12 goes before it
+    EXPECT_EQ(r.got, (std::vector{0, 2, 3}));
+    EXPECT_FALSE(r.order.Due());
+    r.Take(14, 4);
+    r.Take(11, 1); // too late, but not thrown away here
+    EXPECT_EQ(r.got, (std::vector{0, 2, 3, 4, 1}));
+    const auto counts = r.order.TakeCounts();
+    EXPECT_EQ(counts.late, 1u);
+    EXPECT_EQ(counts.missing, 0u); // it did come
+}
+
+TEST(InOrder, CountsWhatALineThatWasDeadForLongLost) {
+    Reader r;
+    r.Take(10, 0);
+    r.Take(311, 1);
+    EXPECT_EQ(r.got, (std::vector{0, 1}));
+    EXPECT_EQ(r.order.TakeCounts().missing, 300u);
+}
+
+TEST(InOrder, StartsAgainAfterALineThatWasDeadForLong) {
+    Reader r;
+    r.Take(10, 0);
+    r.Take(12, 1);
+    r.Take(40000, 2);
+    r.Take(40001, 3);
+    EXPECT_EQ(r.got, (std::vector{0, 1, 2, 3}));
+    EXPECT_FALSE(r.order.Due());
 }
 
 TEST(Links, AddressesAreReadAndWritten) {

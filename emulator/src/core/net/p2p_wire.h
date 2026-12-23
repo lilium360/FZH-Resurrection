@@ -17,6 +17,9 @@ void PutNumber(std::vector<u8>& out, T value) {
         out.push_back(static_cast<u8>(value >> (8 * i)));
     }
 }
+inline void Put16(std::vector<u8>& out, u16 value) {
+    PutNumber(out, value);
+}
 inline void Put32(std::vector<u8>& out, u32 value) {
     PutNumber(out, value);
 }
@@ -24,6 +27,9 @@ inline void Put64(std::vector<u8>& out, u64 value) {
     PutNumber(out, value);
 }
 
+inline u16 Get16(const u8* bytes) {
+    return static_cast<u16>(bytes[0] | (bytes[1] << 8));
+}
 inline u32 Get32(const u8* bytes) {
     return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (static_cast<u32>(bytes[3]) << 24);
 }

@@ -873,6 +873,8 @@ set(NET_CORE  src/core/net/guest_net.cpp
               src/core/net/p2p_room.h
               src/core/net/p2p_links.cpp
               src/core/net/p2p_links.h
+              src/core/net/p2p_order.cpp
+              src/core/net/p2p_order.h
               src/core/net/p2p_relay.cpp
               src/core/net/p2p_relay.h
               src/core/net/p2p_seal.cpp

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "core/net/p2p_endpoint.h"
+#include "core/net/p2p_order.h"
 #include "core/net/p2p_relay.h"
 #include "core/net/p2p_room.h"
 #include "core/net/p2p_seal.h"
@@ -117,6 +118,8 @@ public:
         std::optional<Clock::time_point> searching_since;
     };
     std::optional<State> GetState(PlayerId id, Clock::time_point now) const;
+    // How the player's packets arrived, since the last call.
+    InOrder::Counts TakeLine(PlayerId id);
 
     // Tests: nothing leaves or arrives directly, only through relays.
     void SetRelayOnly(bool on) {
@@ -170,6 +173,8 @@ private:
         // Those before it: nothing of theirs is taken any more, whoever kept it.
         std::deque<u64> old_sessions;
         ReplayWindow window;
+        u16 next_number = 0; // of the title's next packet, for the other side's InOrder
+        InOrder in_order;
         std::vector<std::unique_ptr<Path>> paths;
         Path* active = nullptr;
         Path* second = nullptr; // sent to as well while `active` is in doubt
@@ -239,6 +244,7 @@ private:
     void SendProbe(Link& link, Path& path, Clock::time_point now);
     void SendData(Link& link, std::span<const u8> packet);
     void Flush(Link& link, Clock::time_point now);
+    void Deliver(PlayerId from, std::vector<InOrder::Packet> packets);
 
     static Clock::duration Patience(const Path& path, Clock::duration base);
     static bool Answers(const Path& path, Clock::duration base, Clock::time_point now);
