@@ -138,6 +138,7 @@ Packet Parse(std::span<const u8> datagram) {
     reader.Below(MaxPacketId);
     while (reader.Ok() && !reader.AtEnd()) {
         if (reader.Bit()) {
+            packet.acks = true;
             reader.Below(MaxPacketId);
             if (reader.Bit()) {
                 reader.Bits(8);
@@ -157,6 +158,7 @@ Packet Parse(std::span<const u8> datagram) {
         reader.Bits(2);
         const bool partial = reader.Bit();
         if (reliable) {
+            ++packet.reliable;
             reader.Below(MaxSequence);
         }
         const bool first = partial ? reader.Bit() : true;
@@ -232,6 +234,12 @@ void Connection::Note(bool sent, std::span<const u8> datagram, Clock::time_point
     if (d.packet.valid && !d.packet.handshake && !established_) {
         established_ = now;
     }
+    if (sent) {
+        unconfirmed_ += d.packet.reliable;
+    } else if (d.packet.acks) {
+        unconfirmed_ = 0;
+        last_confirmed_ = now;
+    }
     if (d.packet.message == LoginMessage) {
         d.shown = std::min(d.shown, LoginBytesShown);
     }
@@ -255,6 +263,12 @@ void Connection::Note(bool sent, std::span<const u8> datagram, Clock::time_point
 bool Connection::Reopens(std::span<const u8> datagram, Clock::time_point now) const {
     return established_ && now - *established_ > SettledAfter && !datagram.empty() &&
            (datagram[0] & 1) != 0 && Parse(datagram).handshake;
+}
+
+Clock::duration Connection::Hold(Clock::time_point now) const {
+    const bool holds = outgoing_ && closed_by_ == ClosedBy::Nobody && unconfirmed_ >= HoldAfter &&
+                       last_confirmed_ && now - *last_confirmed_ >= SilentFor;
+    return holds ? Clock::duration{HoldTime} : Clock::duration::zero();
 }
 
 Clock::time_point Connection::LastUsed() const {

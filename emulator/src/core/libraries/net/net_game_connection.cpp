@@ -39,6 +39,7 @@ using Key = std::tuple<OrbisNetId, u32, u16, u16>;
 struct Entry {
     Core::Net::Unreal::Connection connection;
     bool reported = false;
+    bool held = false;
     std::optional<Clock::time_point> socket_closed;
 };
 
@@ -113,16 +114,17 @@ bool IsGameSocket(OrbisNetId s) {
 
 } // namespace
 
-void NoteDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
-                  const OrbisNetSockaddr* addr, u32 len) {
+std::chrono::milliseconds NoteDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
+                                       const OrbisNetSockaddr* addr, u32 len) {
+    using std::chrono::milliseconds;
     if (data == nullptr || bytes <= 0 || addr == nullptr ||
         addr->sa_family != ORBIS_NET_AF_INET || len < sizeof(OrbisNetSockaddrIn)) {
-        return;
+        return milliseconds::zero();
     }
     OrbisNetSockaddrIn in;
     std::memcpy(&in, addr, sizeof(in));
     if (in.sin_vport == 0 || (sceNetNtohs(in.sin_vport) != GameVport && !IsGameSocket(s))) {
-        return;
+        return milliseconds::zero();
     }
     const auto now = Clock::now();
     const Key key{s, in.sin_addr, in.sin_port, in.sin_vport};
@@ -141,13 +143,24 @@ void NoteDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
     Entry& entry = g_connections[key];
     entry.connection.Note(sent, datagram, now);
     if (entry.connection.ClosedAt() != now) {
-        return;
+        if (!sent) {
+            return milliseconds::zero();
+        }
+        const auto hold = entry.connection.Hold(now);
+        if (const bool holds = hold > Clock::duration::zero();
+            std::exchange(entry.held, holds) != holds) {
+            LOG_INFO(Lib_Net, "P2P game connection with {} (socket {}): {}", PeerName(key), s,
+                     holds ? "the host is silent, the game is slowed down so as not to give up"
+                           : "the host is back, the game runs at full speed again");
+        }
+        return std::chrono::duration_cast<milliseconds>(hold);
     }
     if (entry.reported) {
         LOG_INFO(Lib_Net, "P2P game connection with {} (socket {}): closed by {} afterwards",
                  PeerName(key), s, Core::Net::Unreal::Name(entry.connection.Closed()));
     }
     Report(key, entry, "close packet seen", now);
+    return milliseconds::zero();
 }
 
 void SocketClosed(OrbisNetId s) {

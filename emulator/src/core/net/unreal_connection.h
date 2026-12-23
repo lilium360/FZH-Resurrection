@@ -34,6 +34,8 @@ struct Packet {
     bool valid = false;
     bool handshake = false;
     bool closes = false;
+    bool acks = false; // it confirms something
+    u32 reliable = 0;  // bunches that the other side has to confirm
     std::optional<u8> message; // the first control message in it
     std::string failure;       // what a Failure message says
 };
@@ -72,6 +74,11 @@ public:
         return last_received_;
     }
     Clock::time_point LastUsed() const;
+    // How long to hold the title's thread after the datagram just sent. The engine gives up on a
+    // connection once 256 reliable bunches of a channel wait to be confirmed, and a player's title
+    // sends the host one a frame: at 120 frames per second a line that is dead for two seconds ends
+    // the match. Slowed down when half of them are gone, it lasts for fourteen.
+    Clock::duration Hold(Clock::time_point now) const;
     const std::string& Failure() const {
         return failure_;
     }
@@ -83,6 +90,9 @@ private:
     static constexpr auto SettledAfter = std::chrono::seconds{2};
     static constexpr size_t Remembered = 32;
     static constexpr size_t BytesShown = 48;
+    static constexpr u32 HoldAfter = 128;
+    static constexpr auto SilentFor = std::chrono::seconds{1};
+    static constexpr auto HoldTime = std::chrono::milliseconds{100};
 
     struct Datagram {
         Clock::time_point at;
@@ -99,6 +109,8 @@ private:
     std::optional<Clock::time_point> first_received_;
     std::optional<Clock::time_point> last_received_;
     std::optional<Clock::time_point> last_sent_;
+    std::optional<Clock::time_point> last_confirmed_;
+    u32 unconfirmed_ = 0; // reliable bunches sent since then
     std::optional<Clock::time_point> established_; // the first packet after the handshake
     std::optional<Clock::time_point> closed_at_;
     ClosedBy closed_by_ = ClosedBy::Nobody;

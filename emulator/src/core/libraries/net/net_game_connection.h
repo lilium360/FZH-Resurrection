@@ -16,8 +16,9 @@
 
 namespace Libraries::Net::GameConnection {
 
-void NoteDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
-                  const OrbisNetSockaddr* addr, u32 len);
+// Returns how long the title's thread has to wait before it goes on: see Connection::Hold.
+std::chrono::milliseconds NoteDatagram(OrbisNetId s, bool sent, const void* data, s64 bytes,
+                                       const OrbisNetSockaddr* addr, u32 len);
 // The title closed socket `s`.
 void SocketClosed(OrbisNetId s);
 // The player at this address left the room or is unreachable. Network order.

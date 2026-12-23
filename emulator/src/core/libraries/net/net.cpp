@@ -7,6 +7,7 @@
 #include <bit>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -2315,7 +2316,10 @@ s32 PS4_SYSV_ABI sceNetSendto(OrbisNetId s, const void* buf, u64 len, s32 flags,
         CountTraffic(s, true, r);
         NoteP2PPeer(s, true, addr, addrlen);
         TraceP2PDatagram(s, true, buf, r, addr, addrlen);
-        GameConnection::NoteDatagram(s, true, buf, r, addr, addrlen);
+        if (const auto hold = GameConnection::NoteDatagram(s, true, buf, r, addr, addrlen);
+            hold.count() > 0) {
+            std::this_thread::sleep_for(hold);
+        }
     }
     LOG_TRACE(Lib_Net, "s = {}, len = {}, flags = {:#x}, to = {} -> {}", s, len, flags,
               addr != nullptr ? FormatSockaddr(addr, addrlen) : "connected peer",

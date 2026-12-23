@@ -18,6 +18,13 @@ const std::vector<u8> kChallenge{0xd4, 0x15, 0x04, 0x00, 0xb0, 0x6e, 0xe0, 0xc0,
 const std::vector<u8> kHello{0x0e, 0x04, 0x13, 0x00, 0x00, 0x82, 0x81, 0x02, 0x00, 0x01,
                              0xec, 0x1f, 0x8e, 0x28, 0x00, 0x00, 0x00, 0x00, 0x03};
 const std::vector<u8> kAcks{0x12, 0x84, 0xea, 0x0a, 0x80, 0xeb, 0x0a, 0x80, 0x01};
+// What a player's title sends the host every frame in a lobby.
+const std::vector<u8> kFrame{0x8c, 0x13, 0x1c, 0x00, 0xd0, 0x9a, 0xd6, 0x81, 0xb3, 0x02,
+                             0xc8, 0x42, 0x81, 0x0a, 0x80, 0x64, 0xa8, 0xdf, 0x02, 0x00,
+                             0x51, 0x00, 0x24, 0x43, 0xfd, 0x16, 0x00, 0x88, 0x02, 0x20,
+                             0x96, 0x42, 0x35, 0x6c, 0x33, 0x87, 0x83, 0x07};
+// What the host sends when it has nothing to say and nothing to confirm.
+const std::vector<u8> kNothing{0xe4, 0x98, 0x01};
 const std::vector<u8> kClose{0x24, 0x04, 0x25, 0x00, 0x00, 0x05, 0x03, 0x00, 0x06};
 
 class BitWriter {
@@ -79,6 +86,15 @@ TEST(UnrealConnection, ReadsAcksHandshakesAndClose) {
     const auto acks = Parse(kAcks);
     EXPECT_TRUE(acks.valid);
     EXPECT_FALSE(acks.message || acks.closes);
+    EXPECT_TRUE(acks.acks);
+    EXPECT_EQ(acks.reliable, 0u);
+
+    const auto frame = Parse(kFrame);
+    EXPECT_TRUE(frame.valid);
+    EXPECT_EQ(frame.reliable, 1u);
+    const auto nothing = Parse(kNothing);
+    EXPECT_TRUE(nothing.valid);
+    EXPECT_FALSE(nothing.acks);
 
     EXPECT_TRUE(Parse(std::vector<u8>{0x01, 0, 0, 0, 0x01}).handshake);
 
@@ -140,6 +156,46 @@ TEST(UnrealConnection, TellsAPlayerWhoCameBack) {
     EXPECT_FALSE(c.Reopens(handshake, start + 11s)) << "a handshake packet that arrived late";
     EXPECT_FALSE(c.Reopens(kHello, start + 60s));
     EXPECT_TRUE(c.Reopens(handshake, start + 60s));
+}
+
+// The engine gives up with 256 reliable bunches unconfirmed.
+TEST(UnrealConnection, HoldsTheTitleBackWhileTheHostIsSilent) {
+    for (const auto frame : {8333us, 11111us, 16667us}) {
+        Connection c;
+        auto now = Clock::now();
+        c.Note(true, kHello, now);
+        // All is well for a while: whatever is sent, nobody waits.
+        for (int i = 0; i < 1000; ++i) {
+            c.Note(true, kFrame, now);
+            c.Note(false, kAcks, now);
+            ASSERT_EQ(c.Hold(now), Clock::duration::zero());
+            now += frame;
+        }
+        // The host speaks and confirms nothing: what we send gets lost.
+        const auto silent = now;
+        int sent = 0;
+        for (; sent < 240; ++sent) {
+            c.Note(true, kFrame, now);
+            c.Note(false, kNothing, now);
+            now += frame + c.Hold(now);
+        }
+        EXPECT_GT(now - silent, 12s);
+        EXPECT_LT(now - silent, 16s);
+        c.Note(false, kAcks, now);
+        EXPECT_EQ(c.Hold(now), Clock::duration::zero()) << "the host is back";
+    }
+}
+
+TEST(UnrealConnection, NeverHoldsTheHostBack) {
+    Connection c;
+    auto now = Clock::now();
+    c.Note(false, kHello, now);
+    c.Note(false, kAcks, now);
+    for (int i = 0; i < 1000; ++i) {
+        now += 10ms;
+        c.Note(true, kFrame, now);
+        ASSERT_EQ(c.Hold(now), Clock::duration::zero());
+    }
 }
 
 TEST(UnrealConnection, RemembersOnlyTheLastDatagrams) {
