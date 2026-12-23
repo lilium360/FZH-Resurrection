@@ -105,24 +105,40 @@ the guest.
 ## The invitation bench
 
 `node tools/bench/bench.mjs --cycles 20` measures how often an invitation join holds. It starts
-the server of `server/cloudflare` locally (`wrangler dev`), a STUN responder, a host instance that
+the server of `server/cloudflare` locally (`wrangler dev`), a simulated internet, a host instance that
 opens a private lobby and, once per cycle, a guest instance that accepts the host's invitation;
 after `--watch` seconds the guest's log is read and the guest is stopped. Both instances must have
 been set up once with `tools\run.ps1 -Instance <n>` (3 and 4 unless `--host` / `--guest` say
 otherwise); their `config.json`, `users.json` and `host_overrides.json` are pointed at the local
 server and at two accounts made for the run, and put back at the end.
 
-The internet between the two is simulated, since on one PC everything arrives at once:
+On one PC everything arrives at once and there is no router in between, so all that the emulators
+send each other goes through `shadps4_net_lab` (`emulator/tests/network/net_lab.cpp`, built by
+`test-net.ps1`), with `SHADPS4_P2P_TEST_NET`. Every player has a home behind a router; only loopback
+addresses are used.
 
-- `--delay`, `--jitter` (ms) and `--loss` (%) hold back or drop every packet an emulator sends to
-  a peer (`SHADPS4_P2P_TEST_DELAY_MS`, `SHADPS4_P2P_TEST_JITTER_MS`, `SHADPS4_P2P_TEST_LOSS`);
+- `--delay`, `--jitter` (ms, one way) and `--loss` (%) are the distance between two homes;
+  `--guest-loss` is what leaves the guest's on top;
+- `--host-router` and `--guest-router` say who the routers let in: `open` anybody, `full-cone` anybody
+  once a port was used, `restricted` the addresses written to, `port-restricted` those and their ports
+  (most homes, and what both have unless said otherwise), `symmetric` the same with another public
+  port for each destination. A symmetric router and a port-restricted or symmetric one never meet
+  without a relay;
+- `--v6` gives both homes IPv6 as well;
+- `--relays 2` puts two more players online who serve a relay, every other one behind a router that
+  has to be asked to let somebody in; `--relay` is one of them and two symmetric routers;
+- `--players 4` has four players without a game enter the lobby 12 seconds after the invitation, behind
+  routers of every kind. They are signed in like anybody and use the emulator's own network code. The
+  `others` column says how each reaches the host and the guest: `d` directly, `r` through a relay, `-`
+  not at all;
 - `--notify-delay` (ms) holds back the server's notifications to the other players
   (`TEST_NOTIFY_DELAY_MS`, a variable of the Worker meant for local runs only).
 
 `<out>\results.txt` has one row per cycle: the result (`ok`, `failed: <the game's message>`, `game
 connection closed`, `joined, no character`: a connection that holds, but the lobby gave the guest
-neither a panel, nor hands, nor a voice; ...), how many times the game opened its connection, and
-the times from the accept to the room and to the first game packet. The rest of the row is what each
+neither a panel, nor hands, nor a voice; ...), how many times the game opened its connection, the times
+from the accept to the room and to the first game packet, the `ways` the guest used to reach the host,
+in order, and the longest `silence` between the two after the trouble. The rest of the row is what each
 side's log says of the game's P2P port: datagrams dropped, the fullest the receive queue got, the
 longest a datagram waited to be read, packets sent in the busiest 10 seconds (the game sends in step
 with its frames), and the memory, handles and age in cycles of the host. `<out>\cycle-NN\` keeps the
@@ -130,15 +146,14 @@ guest's log and the host's lines of that cycle; every line starts with the time 
 first 64 datagrams of each P2P socket are listed (`socket N datagram K of the first 64`), so the two
 can be read side by side. A cycle takes about two minutes, most of it the guest starting.
 
-More of the network can go wrong on request:
+Things go wrong on request, 25 seconds after the invitation unless said otherwise:
 
-- `--guest-loss 100` loses every packet of the guest: no connection can be made;
-- `--relay` drops what the two send each other directly and lists a relay served by a third, fake
-  player, as between two players behind routers that cannot be reached;
-- `--cut-host 20` cuts the host off the server for 20 seconds, 25 seconds after the invitation;
-  `--cut-guest 5` does it to the guest;
-- `--restart-server` stops the local server at that moment and starts it again with its data, as when
-  a new version is published;
+- `--break way`: nothing passes between the two homes any more; `--break router`: the guest's router
+  starts again and gives out other ports; `--break relay`: the relay in use goes off the net;
+  `--break line --break-for 5`: the guest's line is dead for 5 seconds;
+- `--cut-host 20` cuts the host off the server for 20 seconds; `--cut-guest 5` does it to the guest;
+- `--restart-server` stops the local server and starts it again with its data, as when a new version is
+  published;
 - `--ghost` lets a fake player nobody can reach enter the lobby 15 seconds after the invitation;
 - `--mute-stun 12` keeps the host's public address from the server until 12 seconds after the
   invitation (with `--restart-host-every 1`);
@@ -148,7 +163,7 @@ More of the network can go wrong on request:
   from what grows with the run.
 
 `--scenario match` plays a match instead: the two meet in a public TRAINING lobby, and what goes wrong
-(`--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
+(`--break`, `--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
 title. It needs a `--data` folder whose mod pak starts a match with two players after a short
 countdown, with junctions (`mklink /J`) named `run3`, `run4` and `game\CUSA11182` to the launcher's
 own folders; remove those with `rmdir` before deleting the folder, or what they point to goes with it:
@@ -182,12 +197,42 @@ emulator signs in anew, starts the game's matching contexts on the server again 
 the game believed to be in. The bench's `resumed ms` column has how long each interruption lasted, the
 guest's first, then the host's.
 
+## How players reach each other
+
+The title and everything above the transport know a player by an address made of the account's number,
+`100.64.x.y:3658`, the same on every PC. What really leads there is found and kept by
+`emulator/src/core/net/p2p_links.h`: the server gives each pair a key and each other's addresses
+(`server/cloudflare/src/contacts.js`), all of them are tried at once together with the relays that other
+players serve, and the best one that answers is used. It is asked all along; when it stops answering,
+the next best takes its place. Everything is sealed with the pair's key, so a relay can neither read nor
+change what it carries. The log says which way is in use:
+
+```
+P2P player 2: direct, 203.0.113.2:3661 (59 ms), found after 505 ms
+P2P player 2: now relay of player 4, 203.0.113.50:3658 (122 ms) (the other stopped answering)
+P2P player 2: no way answers any more
+```
+
+The router is asked to forward the P2P port while the game runs (`net_upnp.cpp`: PCP, NAT-PMP, then UPnP).
+A provider that shares one public address among several homes leaves each of them only some of the
+ports, and its router refuses 3658: the port a STUN server sees and those next to it are asked for then.
+The forwarding has an end, is renewed before it, and is taken back when the game is closed. The bench
+never asks the real router. On a real network the log says:
+
+```
+UPNP: the router forwards UDP port 23043 to 3661
+UPNP: removed UDP port mapping 23043
+```
+
+`tests/network/test_p2p_links.cpp` tries this over the simulated internet in a time of its own: every
+pair of routers, ways that die, routers that change ports, eight players at once, in a few seconds.
+
 ## Reading how a game connection ended
 
 Each game connection (Unreal's, P2P port 7777) writes to the log when it ends, on both PCs:
 
 ```
-P2P game connection with 1.2.3.4:3658 vport 7777 (socket 16) ended, close packet seen: closed by the
+P2P game connection with 100.64.0.2:3658 vport 7777 (socket 16) ended, close packet seen: closed by the
 peer's game 2310 ms after it opened, 0 ms ago; opened by us ...; last control message sent Join (9), ...
   before it, -2400 ms: joined room 2
   before it, -30 ms: room 2: destroyed, member 0 '', cause 5

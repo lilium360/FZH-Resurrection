@@ -63,6 +63,10 @@ assigned numbers in `config.env`; players then enter the server as
 
 ## Hosting only a relay
 
+> The relays of this section, and the one on UDP 31316, are used by emulators up to launcher 0.8.0. Newer
+> ones reach each other through relays that the players themselves serve, which a Cloudflare server
+> lists; with a server of this guide they connect directly or not at all.
+
 Players who cannot reach each other directly talk through a relay, so a relay far from them adds
 lag. Volunteers in other regions can run just a relay: one small Python process (`python3`
 3.9+, standard library only, a few MB of memory), one inbound UDP port, nothing stored on disk.
