@@ -498,6 +498,12 @@ export const relaysBox = (): string =>
     ? ""
     : `<div class="b-rows b-pad" style="margin-top:12px"><h6>${th("relays.title")}</h6><p class="b-note">${th("relays.intro")}</p><div data-relays-body>${relaysBody()}</div></div>`;
 
+/** Whether this player should be the one who opens the match for the others. */
+function hostingVerdict(type: 1 | 2 | 3): string {
+  const [tone, key] = type === 3 ? ["warn", "relayed"] : ["ok", "good"];
+  return `<div class="b-verdict ${tone}"><i class="dot ${tone}"></i><div><b>${th(`nat.hosting.${key}.title`)}</b><span>${th(`nat.hosting.${key}.note`)}</span></div></div>`;
+}
+
 /** The player's NAT type; for type 3, how to open it. */
 export function natBox(): string {
   const type = NAT.data?.type;
@@ -507,7 +513,8 @@ export function natBox(): string {
       : type === 0
         ? `<p class="b-note">${th("nat.unknown")} <button class="b-link" data-nat>${th("nat.retry")}</button></p>`
         : `<div class="b-cache"><i class="dot ${type === 3 ? "bad" : "ok"}"></i>${th(`nat.type${type}`)}</div><p class="b-note">${th(`nat.note${type}`)}</p>` +
-          (type === 3 ? `<p class="b-note">${th("nat.open")}</p>` : "");
+          (type === 3 ? `<p class="b-note">${th("nat.open")}</p>` : "") +
+          hostingVerdict(type);
   return `<div class="b-rows b-pad" style="margin-top:12px"><h6>${th("nat.title")}</h6>${body}</div>`;
 }
 

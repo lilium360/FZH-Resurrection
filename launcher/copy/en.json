@@ -456,8 +456,18 @@
     "type3": "Type 3",
     "note1": "This computer is connected directly to the internet. You can play with everyone.",
     "note2": "You are behind a router that other players can reach. You can play with everyone.",
-    "note3": "Your router gives every connection a different port, so other players cannot reach you directly. You connect through another player acting as a relay, and a match may fail to start when none is available.",
-    "open": "To get Type 2: turn on UPnP in the router settings, or forward UDP port 3658 to this computer. If your provider shares one public address among several customers (CG-NAT), ask it for a public IP address."
+    "note3": "Your router gives every connection a different port, so other players cannot reach you directly. They connect through a connection relay, with a little more delay.",
+    "open": "To get Type 2: turn on UPnP in the router settings, or forward UDP port 3658 to this computer. If your provider shares one public address among several customers (CG-NAT), ask it for a public IP address.",
+    "hosting": {
+      "good": {
+        "title": "Good for hosting",
+        "note": "Other players reach you directly, so you can open the match they join."
+      },
+      "relayed": {
+        "title": "Hosting via relay",
+        "note": "You can open a match, but most players who join go through a connection relay with more delay. If someone in your group has Type 1 or Type 2, let them host."
+      }
+    }
   },
 
   "memory": {
