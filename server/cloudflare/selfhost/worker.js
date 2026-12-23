@@ -13,10 +13,19 @@ export function addressOf(peer) {
 
 const listed = (list) => (list ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
 
+let told = false;
+
 export function playersAddress(request, env) {
     const peer = addressOf(request.cf?.clientIp ?? "");
     const proxies = listed(env.TRUSTED_PROXIES);
-    if (!env.PROXY_HEADER || !(proxies.length ? proxies : ["127.0.0.1", "::1"]).includes(peer)) return peer;
+    if (!env.PROXY_HEADER) return peer;
+    if (!(proxies.length ? proxies : ["127.0.0.1", "::1"]).includes(peer)) {
+        if (!told && request.headers.has(env.PROXY_HEADER)) {
+            told = true;
+            console.warn(`${env.PROXY_HEADER} from ${peer} does not count: that address is not in TRUSTED_PROXIES`);
+        }
+        return peer;
+    }
     // The last entry is the one the proxy added itself.
     return listed(request.headers.get(env.PROXY_HEADER)).at(-1) ?? peer;
 }

@@ -98,6 +98,13 @@ async function send(url, key, name, rows, replace = false) {
     return reply.tables[name];
 }
 
+// Old accounts whose number or name another account has on the new server, made before the data came.
+function taken(rows, there) {
+    const names = new Map(there.map(([id, name]) => [id, name.toLowerCase()]));
+    const ids = new Map(there.map(([id, name]) => [name.toLowerCase(), id]));
+    return rows.filter(({ user_id: id, username }) => (names.get(id) ?? username.toLowerCase()) !== username.toLowerCase() || (ids.get(username.toLowerCase()) ?? id) !== id);
+}
+
 const url = option("url");
 const tables = { ...(option("db") ? shadnetTables(option("db")) : {}), ...(option("backend") ? backendTables(option("backend")) : {}) };
 if (!Object.keys(tables).length) {
@@ -122,7 +129,7 @@ const addedPlayers = new Set();
 try {
     const known = await fetch(new URL("/admin/v1/import", url), { headers: { Authorization: `Bearer ${key}` } });
     if (known.status !== 200) throw new Error(`HTTP ${known.status}: is IMPORT_KEY the one set on the server?`);
-    const columns = (await known.json()).tables;
+    const { tables: columns, accounts = [] } = await known.json();
     for (const [name, rows] of Object.entries(tables)) {
         const keep = new Set(columns[name] ?? []);
         tables[name] = rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => keep.has(k))));
@@ -134,6 +141,12 @@ try {
         for (let at = 0; at < rows.length; at += BATCH) await send(url, key, replace, rows.slice(at, at + BATCH), true);
         console.log(`${replace}: ${rows.length} written`);
         process.exit(0);
+    }
+    const strangers = taken(tables.account ?? [], accounts).map((a) => a.username);
+    if (strangers.length) {
+        throw new Error(
+            `Nothing sent. Accounts made on the new server before now have the number or the name of ${strangers.length} old ones (${strangers.slice(0, 10).join(", ")}${strangers.length > 10 ? ", ..." : ""}), and would get what is theirs. Delete the new server's data, start it, and send again before anybody registers.`,
+        );
     }
     for (const [name, rows] of Object.entries(tables)) {
         let added = 0;

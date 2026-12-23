@@ -23,6 +23,8 @@ docker compose ps          # "healthy" after half a minute
 docker compose logs -f
 ```
 
+Docker Compose 2.24 or later (`docker compose version`), as root or with `sudo`.
+
 It starts again by itself after a crash or a reboot. The data is in the Docker volume `fzh_data`.
 
 - Settings: copy `server.env.example` to `server.env`, change what you need, run `docker compose up -d` again.
@@ -36,7 +38,7 @@ one and share its limits. Use the set-up below there.
 
 ## Without Docker, on Linux or Windows
 
-Needs [Node.js](https://nodejs.org) 22 or later, and on Linux glibc 2.35 or later (Debian 12, Ubuntu 22.04).
+Needs [Node.js](https://nodejs.org) 22.13 or later, and on Linux glibc 2.35 or later (Debian 12, Ubuntu 22.04).
 
 ```
 cd server/cloudflare
@@ -59,6 +61,8 @@ sudo systemctl enable --now fzh-server
 journalctl -u fzh-server -f
 ```
 
+The data is then readable by `fzh` alone: run the commands of this guide that touch it with `sudo`.
+
 ## Network
 
 Open the TCP port inbound: in the provider's network firewall, or on your router towards the machine. Check
@@ -69,26 +73,37 @@ or `play.example.org:40001` when the port is not 31313. A server on a Cloudflare
 a proxy on port 80, is `ws://play.example.org`.
 
 Behind a reverse proxy the server sees the proxy's address instead of the players'. Name the header that holds
-theirs in `PROXY_HEADER`, and the proxy must pass WebSocket connections on `/shadnet` through. There is no
-HTTPS: launcher and game speak plain HTTP and WebSocket.
+theirs in `PROXY_HEADER`, and the proxy must pass WebSocket connections on `/shadnet` through. The header counts
+only from a proxy on 127.0.0.1 or ::1, or on an address in `TRUSTED_PROXIES`. With Docker the proxy's address is
+the one of the network's gateway, which this command tells:
+
+```
+docker network inspect fzh_default --format '{{(index .IPAM.Config 0).Gateway}}'
+```
+
+When the log says that the header "does not count", all players still look like one. There is no HTTPS: launcher
+and game speak plain HTTP and WebSocket.
+
+With Docker the server is reached over IPv4 only: give its name an A record and no AAAA record.
 
 ## Moving from an older server
 
 Accounts, passwords, friends, progress, purchases and avatars move; players keep their recovery codes. Play
 grants and open sessions do not.
 
-1. Stop the old server, so that nothing changes meanwhile (`stop.sh` in `server/docker` or `server/bare`), and
-   keep a copy of its data folder: `/srv/fzh` with Docker, `$FZH_ROOT/data` without.
+1. Stop the old server, so that nothing changes meanwhile: `docker compose -p fzh down` with Docker,
+   `kill $(cat $FZH_ROOT/run/*.pid)` without. Keep a copy of its data folder: `/srv/fzh` with Docker,
+   `$FZH_ROOT/data` without.
 2. Start the new one as above. On port 31313 players keep the address they have; so they do if the new port is
    the old server's first one, for an address with five ports. The ports and relays after it no longer count.
-3. Send it the old data.
+3. Send it the old data at once, before anybody registers.
 
    With Docker:
 
    ```
-   docker compose cp /srv/fzh/shadnet/db server:/tmp/old-db
-   docker compose cp /srv/fzh/backend server:/tmp/old-backend
-   docker compose exec -u root server node tools/import.mjs --url http://127.0.0.1:31313 \
+   sudo docker compose cp /srv/fzh/shadnet/db server:/tmp/old-db
+   sudo docker compose cp /srv/fzh/backend server:/tmp/old-backend
+   sudo docker compose exec -u root server node tools/import.mjs --url http://127.0.0.1:31313 \
      --key-file /data/operator-key.txt --db /tmp/old-db/shadnet.db --backend /tmp/old-backend
    ```
 
@@ -99,7 +114,9 @@ grants and open sessions do not.
      --db <old data>/shadnet/db/shadnet.db --backend <old data>/backend
    ```
 
-   It says how many rows it added. Sending them again adds nothing twice, and `--dry-run` only counts.
+   It says how many rows it added. Sending them again adds nothing twice, and `--dry-run` only counts. When
+   somebody has registered on the new server first and took an old account's number or name, it sends nothing
+   and says so: delete the new server's data (`docker compose down -v`, or the `data` folder) and start it again.
 4. Close the ports the old server used (UDP 31314 and 31316, TCP 31315 and 1338) and tell your players to
    update their launcher.
 
@@ -112,6 +129,7 @@ grants and open sessions do not.
   game sign in for that account, and only from that player's address, for `SESSION_HOURS`.
 - Limits count per address. Players behind one public address (a household, a provider that shares addresses)
   share those for registering: three accounts a day unless `REGISTER_PER_DAY` says otherwise.
+- With `REGISTRATION=closed` nobody registers, and who has an account plays on.
 - Every account owns the paid content the game files can load, as PSN entitlements.
 
 ## When players cannot reach each other
@@ -140,10 +158,20 @@ docker compose exec server rm /data/backup.sqlite
 node selfhost/backup.mjs backup.sqlite                                     # without
 ```
 
-One file with everything, made while the server runs. It holds password hashes and tokens: keep it private. To
-go back to it, stop the server and put it in place of the file with the long name in
-`<data>/objects/shadnet-Hub/`, under that name, after deleting that one and those next to it that start the same
-(`-wal`, `-shm`).
+One file with everything, made while the server runs. It holds password hashes and tokens: keep it private.
+
+To go back to it, on this machine or on another where the new server has started once:
+
+```
+docker compose stop                                                        # with Docker
+docker compose cp backup.sqlite server:/data/backup.sqlite
+docker compose run --rm -u root server node selfhost/restore.mjs /data/backup.sqlite
+docker compose up -d
+
+node selfhost/restore.mjs backup.sqlite                                    # without, the server stopped
+```
+
+What was there before is kept in the data folder as `before-<time>`, until you delete it.
 
 workerd's authors may change how it keeps data in a later version. The version used here is fixed in
 `package-lock.json`: make a backup before you change it.

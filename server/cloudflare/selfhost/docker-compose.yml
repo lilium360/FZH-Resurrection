@@ -16,8 +16,9 @@ services:
       ADDRESS: "*"
       PORT: "31313"
     ports:
-      # The first number is the one players use; the second stays as it is.
-      - "${PUBLIC_PORT:-31313}:31313"
+      # PUBLIC_PORT is the one players use. IPv4 only: a player who comes over IPv6 would be seen with Docker's
+      # own address.
+      - "0.0.0.0:${PUBLIC_PORT:-31313}:31313"
     volumes:
       - data:/data
     logging:

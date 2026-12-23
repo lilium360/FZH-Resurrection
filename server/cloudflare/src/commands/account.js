@@ -42,8 +42,10 @@ function checkUser(db, npid, password) {
     return constantTimeEqual(hashPassword(password, account.salt), account.hash) ? account : null;
 }
 
+// Players register over HTTP (http/backend/account.js), where the limits are: this command is open
+// only to who has the key, and to nobody while none is set.
 function isRegistrationAllowed(secretKey, key) {
-    return secretKey === "" || (key !== "" && key === secretKey);
+    return secretKey !== "" && key === secretKey;
 }
 
 export function create({ hub, reader }) {

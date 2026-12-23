@@ -8,7 +8,8 @@
 // A value { "base64": "..." } is a blob and { "int": "..." } an integer too large for a JSON number.
 // The reply counts, per table, the rows added and skipped.
 // GET answers with the columns of each table that can be imported, so the sender can leave out
-// those a former server had and this one has not.
+// those a former server had and this one has not, and with the accounts there are ([user_id, username]),
+// so it can tell those that would get what belongs to another.
 
 const TABLES = new Set([
     "account",
@@ -56,7 +57,10 @@ export async function importData(hub, request) {
     if (!sameText(request.headers.get("Authorization") ?? "", `Bearer ${key}`)) return json(401, { error: "unauthorized" });
     const sql = hub.ctx.storage.sql;
     const columnsOf = (table) => sql.exec(`SELECT name FROM pragma_table_info('${table}')`).toArray().map((c) => c.name);
-    if (request.method === "GET") return json(200, { tables: Object.fromEntries([...TABLES].map((t) => [t, columnsOf(t)])) });
+    if (request.method === "GET") {
+        const accounts = sql.exec("SELECT user_id, username FROM account").toArray().map((a) => [a.user_id, a.username]);
+        return json(200, { tables: Object.fromEntries([...TABLES].map((t) => [t, columnsOf(t)])), accounts });
+    }
     let tables = null;
     let verb = "INSERT OR IGNORE";
     try {

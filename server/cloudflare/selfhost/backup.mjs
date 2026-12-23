@@ -2,8 +2,7 @@
 //
 //   node selfhost/backup.mjs <new file> [settings file]
 //
-// To go back to it: stop the server, delete everything in <data>/objects/shadnet-Hub that starts with
-// the long name, put the copy there under that name, start the server.
+// restore.mjs goes back to it.
 
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -18,6 +17,7 @@ if (!target || existsSync(target)) {
 const folder = join(loadSettings(file).DATA_DIR, "objects", "shadnet-Hub");
 const [data] = readdirSync(folder).filter((name) => /^[0-9a-f]{64}\.sqlite$/.test(name));
 if (!data) throw new Error(`no data in ${folder}`);
+process.umask(0o077); // password hashes are in it
 const db = new DatabaseSync(join(folder, data));
 db.exec("PRAGMA busy_timeout = 10000");
 db.prepare("VACUUM INTO ?").run(resolve(target));

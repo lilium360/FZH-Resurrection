@@ -29,11 +29,13 @@ export class Limiter {
         return row ? JSON.parse(row.hits) : [];
     }
 
-    // Seconds until one more event under key fits `limit` events per `window`; 0 = now.
+    // Seconds until one more event under key fits `limit` events per `window`; 0 = now. A limit of 0
+    // lets nothing through.
     retryAfter(key, limit, window) {
         const now = this.clock();
         const q = this.hits(key).filter((t) => t > now - window);
-        return q.length < limit ? 0 : Math.trunc(q[0] + window - now) + 1;
+        if (q.length < limit) return 0;
+        return q.length ? Math.trunc(q[0] + window - now) + 1 : window;
     }
 
     record(...keys) {

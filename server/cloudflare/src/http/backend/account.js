@@ -6,7 +6,6 @@ import { normalizedName } from "./config.js";
 // backend.py's account API for the launcher (/account/v1/).
 
 export const API_LIMIT = [30, 600];
-export const STATUS_LIMIT = [60, 600];
 const ACCOUNT_MAX_BODY = 4096;
 const NAME_PATH = /^\/account\/v1\/names\/([^/]*)$/;
 const ONLINE_ID = /^[A-Za-z0-9_-]{3,16}$/;

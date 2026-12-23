@@ -86,5 +86,6 @@ for (const signal of ["SIGINT", "SIGTERM"])
         say("stopping");
         if (child.exitCode !== null || child.signalCode !== null) process.exit(0);
         child.kill();
+        setTimeout(() => child.kill("SIGKILL"), 5000); // it waits for the players still connected
     });
 start();

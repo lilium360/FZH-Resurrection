@@ -27,7 +27,7 @@ async function withSecretKey(key, fn) {
         await fn();
     } finally {
         await runInDurableObject(stub, (hub) => {
-            hub.config.registrationSecretKey = "";
+            hub.config.registrationSecretKey = "test-key";
         });
     }
 }
@@ -99,7 +99,15 @@ describe("Create", () => {
         );
     });
 
-    it("needs the registration key when one is set", async () => {
+    it("is closed to everybody while no key is set", async () => {
+        await withSecretKey("", async () => {
+            for (const secretKey of ["", "test-key"]) {
+                expect(await createError({ npid: uniqueName(), password: "pw", email: `${uniqueName()}@example.com`, secretKey })).toBe(ErrorType.Unauthorized);
+            }
+        });
+    });
+
+    it("needs the registration key", async () => {
         await withSecretKey("s3cret", async () => {
             const base = () => ({ npid: uniqueName(), password: "pw", email: `${uniqueName()}@example.com` });
             expect(await createError(base())).toBe(ErrorType.Unauthorized);
