@@ -9,6 +9,10 @@ import { DEFAULT_BOARD, SortMode, UpdateMode, configuredBoard, scoreboardsConfig
 // The one visible difference: shadNet's cache drops a row pushed past rank_limit and does not
 // bring it back when a better row later leaves the board (only a restart does); here it is back
 // at once, as shadNet would show it after its next restart.
+//
+// An account with leaderboard_hidden set is on no board, as if it had no score: those below move up
+// and it is told what a player past rank_limit is told. Its scores are still stored, and it sees them
+// itself (hiddenEntry), without a rank.
 
 export const ScoreError = Object.freeze({ NotBest: "NotBest", DateConflict: "DateConflict" });
 export const CacheError = Object.freeze({ NotFound: "NotFound", Invalid: "Invalid", HasData: "HasData" });
@@ -16,12 +20,26 @@ export const CacheError = Object.freeze({ NotFound: "NotFound", Invalid: "Invali
 const boardKey = (comId, boardId) => `${boardId}\u0001${comId}`;
 const entryKey = (userId, pcId) => `${userId}:${pcId}`;
 
+const ENTRY_COLUMNS = `s.user_id, s.character_id, CAST(s.score AS TEXT) AS score, s.comment, s.game_info, s.data_id,
+                        CAST(s.timestamp AS TEXT) AS timestamp, a.username`;
+const entryOf = (r) => ({
+    userId: r.user_id,
+    pcId: r.character_id,
+    score: BigInt(r.score),
+    comment: r.comment ?? "",
+    gameInfo: fromBlob(r.game_info),
+    dataId: r.data_id,
+    timestamp: BigInt(r.timestamp),
+    npid: r.username ?? "",
+});
+
 export class ScoreStore {
     constructor(storage, config = scoreboardsConfig) {
         this.storage = storage;
         this.sql = storage.sql;
         this.config = config;
         this.boards = new Map();
+        this.hidden = "";
         this.ensured = new Set();
     }
 
@@ -81,9 +99,17 @@ export class ScoreStore {
         return { ...DEFAULT_BOARD };
     }
 
+    // The flag is set in the database itself too (Cloudflare's Data Studio), so nothing announces it.
+    noticeHiddenAccounts() {
+        const hidden = this.sql.exec("SELECT user_id FROM account WHERE leaderboard_hidden<>0 ORDER BY user_id").toArray().map((r) => r.user_id).join();
+        if (hidden !== this.hidden) this.boards.clear();
+        this.hidden = hidden;
+    }
+
     // The ranked board, best first, or null when the board does not exist. Entries carry
     // { userId, pcId, score, comment, gameInfo, dataId, timestamp, npid, rank, sharedRank }.
     ranked(comId, boardId) {
+        this.noticeHiddenAccounts();
         const key = boardKey(comId, boardId);
         const cached = this.boards.get(key);
         if (cached) return cached;
@@ -92,26 +118,16 @@ export class ScoreStore {
         const direction = cfg.sortMode === SortMode.Descending ? "DESC" : "ASC";
         const rows = this.sql
             .exec(
-                `SELECT s.user_id, s.character_id, CAST(s.score AS TEXT) AS score, s.comment, s.game_info, s.data_id,
-                        CAST(s.timestamp AS TEXT) AS timestamp, a.username
+                `SELECT ${ENTRY_COLUMNS}
                  FROM score s LEFT JOIN account a ON a.user_id=s.user_id
-                 WHERE s.communication_id=? AND s.board_id=?
+                 WHERE s.communication_id=? AND s.board_id=? AND COALESCE(a.leaderboard_hidden, 0)=0
                  ORDER BY s.score ${direction}, s.timestamp ASC, s.user_id ASC, s.character_id ASC LIMIT ?`,
                 comId,
                 boardId,
                 cfg.rankLimit,
             )
             .toArray();
-        const entries = rows.map((r) => ({
-            userId: r.user_id,
-            pcId: r.character_id,
-            score: BigInt(r.score),
-            comment: r.comment ?? "",
-            gameInfo: fromBlob(r.game_info),
-            dataId: r.data_id,
-            timestamp: BigInt(r.timestamp),
-            npid: r.username ?? "",
-        }));
+        const entries = rows.map(entryOf);
         const index = new Map();
         entries.forEach((e, i) => {
             e.rank = i + 1;
@@ -134,6 +150,20 @@ export class ScoreStore {
     find(board, userId, pcId) {
         const i = board?.index.get(entryKey(userId, pcId));
         return i === undefined ? null : board.entries[i];
+    }
+
+    hiddenEntry(comId, boardId, userId, pcId) {
+        const row = this.sql
+            .exec(
+                `SELECT ${ENTRY_COLUMNS} FROM score s JOIN account a ON a.user_id=s.user_id
+                 WHERE s.communication_id=? AND s.board_id=? AND s.user_id=? AND s.character_id=? AND a.leaderboard_hidden<>0`,
+                comId,
+                boardId,
+                userId,
+                pcId,
+            )
+            .toArray()[0];
+        return row ? { ...entryOf(row), rank: 0, sharedRank: 0 } : null;
     }
 
     // ScoreDb::RecordScore. Returns a ScoreError value, or null when the row was written.
@@ -224,6 +254,14 @@ export class ScoreStore {
         if (!e || e.dataId === null) return null;
         const rows = this.sql.exec("SELECT data FROM score_data WHERE data_id=? ORDER BY part", e.dataId).toArray();
         return rows.length ? joinParts(rows) : null;
+    }
+
+    deleteScores(userId) {
+        this.storage.transactionSync(() => {
+            this.sql.exec("DELETE FROM score_data WHERE data_id IN (SELECT data_id FROM score WHERE user_id=?)", userId);
+            this.sql.exec("DELETE FROM score WHERE user_id=?", userId);
+        });
+        this.boards.clear();
     }
 
     // ScoreCache::RemoveUser, after the account's rows are gone.

@@ -317,6 +317,14 @@ const LOCAL_TABLES = [
         expires_at  INTEGER NOT NULL)`,
 ];
 
+// Columns shadNet's tables do not have.
+const LOCAL_COLUMNS = [
+    // Not 0: the account is on no leaderboard (scores.js). The operator sets it on accounts whose
+    // experience and coins were given to them.
+    ["account", "leaderboard_hidden", "INTEGER NOT NULL DEFAULT 0"],
+];
+const LOCAL_INDEXES = ["CREATE INDEX IF NOT EXISTS account_leaderboard_hidden ON account(user_id) WHERE leaderboard_hidden<>0"];
+
 export const FriendFlag = Object.freeze({ Friend: 1, Blocked: 2 });
 
 export const DbError = Object.freeze({
@@ -393,6 +401,13 @@ export class Database {
         for (const s of LOCAL_TABLES) {
             this.sql.exec(s);
         }
+        for (const [table, column, type] of LOCAL_COLUMNS) {
+            const known = this.sql.exec("SELECT 1 FROM pragma_table_info(?) WHERE name=?", table, column).toArray().length > 0;
+            if (!known) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+        }
+        for (const s of LOCAL_INDEXES) {
+            this.sql.exec(s);
+        }
         this.knownTitleNames = new Set();
     }
 
@@ -404,6 +419,14 @@ export class Database {
         }
         this.sql.exec("INSERT OR IGNORE INTO title_name(communication_id, title_name) VALUES(?, ?)", comId, titleName);
         this.knownTitleNames.add(comId);
+    }
+
+    leaderboardHidden(userId) {
+        return this.sql.exec("SELECT 1 FROM account WHERE user_id=? AND leaderboard_hidden<>0", userId).toArray().length > 0;
+    }
+
+    setLeaderboardHidden(userId, hidden) {
+        this.sql.exec("UPDATE account SET leaderboard_hidden=? WHERE user_id=?", hidden ? 1 : 0, userId);
     }
 
     getToken(userId) {

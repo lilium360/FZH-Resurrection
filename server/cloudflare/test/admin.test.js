@@ -52,6 +52,33 @@ describe("account administration", () => {
         expect((await admin("PUT", "Nobody_here", { suffix: "/player", body: { Rank: 2 } })).status).toBe(404);
     });
 
+    it("keeps an account off the leaderboards, and lets it back on without its old scores", async () => {
+        const name = `Lb_${uniqueName("a")}`;
+        expect((await register(name)).status).toBe(201);
+        const userId = await userIdOf(name);
+        const put = (body, who = name.toLowerCase()) => admin("PUT", who, { suffix: "/leaderboard", body });
+        const scores = async () => (await sql("SELECT COUNT(*) AS n FROM score WHERE user_id=?", userId))[0].n;
+        await sql("INSERT INTO score(communication_id, board_id, user_id, character_id, score, timestamp) VALUES('ADMINLB00_00', 0, ?, 0, 10000000, 1)", userId);
+
+        expect((await admin("GET", name)).json.leaderboardHidden).toBe(false);
+        const hidden = await put({ hidden: true });
+        expect([hidden.status, hidden.json]).toEqual([200, { onlineId: name, leaderboardHidden: true }]);
+        expect((await admin("GET", name)).json.leaderboardHidden).toBe(true);
+        expect(await scores()).toBe(1);
+
+        expect((await put({ hidden: false })).json).toEqual({ onlineId: name, leaderboardHidden: false });
+        expect(await scores()).toBe(0);
+
+        // The statements of docs/self-hosting.md, and the one that finds who was given 10,000,000 experience.
+        await admin("PUT", name, { suffix: "/player", body: { Rank: 50, XP: 10_000_000, Coins: 10_000_000 } });
+        await sql("UPDATE account SET leaderboard_hidden=1 WHERE user_id IN (SELECT CAST(unique_net_id AS INTEGER) FROM backend_player WHERE json_extract(data,'$.XP')>=10000000)");
+        expect((await admin("GET", name)).json.leaderboardHidden).toBe(true);
+        await sql("UPDATE account SET leaderboard_hidden=0 WHERE username=? COLLATE NOCASE", name.toUpperCase());
+        expect((await admin("GET", name)).json.leaderboardHidden).toBe(false);
+        for (const body of [{}, { hidden: 1 }, []]) expect((await put(body)).status).toBe(400);
+        expect((await put({ hidden: true }, "Nobody_here")).status).toBe(404);
+    });
+
     it("sets the player before the first login, and the game finds it", async () => {
         const name = `Pl_${uniqueName("a")}`;
         expect((await register(name)).status).toBe(201);
@@ -74,7 +101,7 @@ describe("account administration", () => {
         expect([again.json.objectId, again.json.Rank, again.json.Coins]).toEqual([put.json.objectId, 7, 1]);
 
         const shown = await admin("GET", name.toUpperCase());
-        expect(shown.json).toEqual({ onlineId: name, userId, backendAccount: true, player: again.json, purchases: 1 });
+        expect(shown.json).toEqual({ onlineId: name, userId, backendAccount: true, player: again.json, purchases: 1, leaderboardHidden: false });
         expect(shown.text).not.toMatch(/hash|salt|token|email/i);
     });
 
@@ -118,13 +145,13 @@ describe("account administration", () => {
 
         expect((await register(name)).status).toBe(201);
         const shown = await admin("GET", name);
-        expect(shown.json).toEqual({ onlineId: name, userId: await userIdOf(name), backendAccount: true, player: null, purchases: 0 });
+        expect(shown.json).toEqual({ onlineId: name, userId: await userIdOf(name), backendAccount: true, player: null, purchases: 0, leaderboardHidden: false });
     });
 
     it("deletes whichever side exists", async () => {
         const onlyBackend = `Ob_${uniqueName("d")}`;
         await inHub((hub) => hub.backend.addAccount(onlyBackend));
-        expect((await admin("GET", onlyBackend)).json).toEqual({ onlineId: onlyBackend, userId: null, backendAccount: true, player: null, purchases: 0 });
+        expect((await admin("GET", onlyBackend)).json).toEqual({ onlineId: onlyBackend, userId: null, backendAccount: true, player: null, purchases: 0, leaderboardHidden: false });
         expect((await admin("DELETE", onlyBackend)).json).toEqual({ onlineId: onlyBackend, account: false, backendAccount: true, player: false, purchases: 0 });
 
         const onlyShadnet = `Os_${uniqueName("e")}`;

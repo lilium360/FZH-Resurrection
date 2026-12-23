@@ -282,6 +282,65 @@ describe("score lookups", () => {
     });
 });
 
+describe("an account kept off the leaderboards", () => {
+    const hide = (c, hidden) => sql("UPDATE account SET leaderboard_hidden=? WHERE user_id=?", hidden, c.userId);
+
+    it("leaves every board as soon as the flag is set in the database, and those below move up", async () => {
+        const comId = newComId();
+        const [given, a, b] = [await player(), await player(), await player()];
+        await recordOk(given, comId, { score: 10_000_000 });
+        await recordOk(a, comId, { score: 500 });
+        expect(await recordOk(b, comId, { score: 400 })).toBe(3);
+        await recordOk(given, comId, { boardId: 2, score: 9 });
+        expect(ranks(await range(a, comId))[0]).toEqual([given.npid, 10_000_000, 1, 1]);
+
+        await hide(given, 1);
+        const seen = await range(a, comId);
+        expect(ranks(seen)).toEqual([
+            [a.npid, 500, 1, 1],
+            [b.npid, 400, 2, 2],
+        ]);
+        expect(seen.totalRecord).toBe(2);
+        expect((await range(a, comId, { boardId: 2 })).rankArray).toEqual([]);
+        expect(await recordOk(b, comId, { score: 450 })).toBe(2);
+
+        await hide(given, 0);
+        expect(ranks(await range(a, comId)).map((r) => r[0])).toEqual([given.npid, a.npid, b.npid]);
+        closeAll(given, a, b);
+    });
+
+    it("is told what a player who is not on the board is told, and its scores are stored", async () => {
+        const comId = newComId();
+        const [given, a] = [await player(), await player()];
+        await recordOk(a, comId, { score: 5 });
+        await hide(given, 1);
+        expect(await recordOk(given, comId, { score: 70 })).toBe(101);
+        expect((await record(given, comId, { score: 60 })).error).toBe(ErrorType.ScoreNotBest);
+        // Its own numbers it still sees, without a rank; anybody else sees nothing.
+        const asked = { boardId: 1, ids: [{ accountId: given.userId, pcId: 0 }] };
+        const byId = async (c) => (await okCom(c, Command.GetScoreAccountId, comId, shadnet.GetScoreAccountIdRequest, asked, shadnet.GetScoreResponse)).rankArray;
+        expect((await byId(given)).map((r) => [r.npId, num(r.score), r.rank, r.sharedRank])).toEqual([[given.npid, 70, 0, 0]]);
+        expect((await byId(a)).map((r) => [r.npId, num(r.score), r.rank])).toEqual([["", 0, 0]]);
+        await hide(given, 0);
+        expect(ranks(await range(a, comId))[0]).toEqual([given.npid, 70, 1, 1]);
+        closeAll(given, a);
+    });
+
+    it("does not take one of the board's places", async () => {
+        const comId = await board({ rankLimit: 2 });
+        const [given, a, b] = [await player(), await player(), await player()];
+        await hide(given, 1);
+        await recordOk(given, comId, { score: 100 });
+        await recordOk(a, comId, { score: 20 });
+        await recordOk(b, comId, { score: 10 });
+        expect(ranks(await range(a, comId)).map((r) => [r[0], r[2]])).toEqual([
+            [a.npid, 1],
+            [b.npid, 2],
+        ]);
+        closeAll(given, a, b);
+    });
+});
+
 describe("score data", () => {
     it("attaches data once to the caller's current score and serves it by npid and account id", async () => {
         const comId = newComId();

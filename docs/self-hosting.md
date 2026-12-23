@@ -199,6 +199,31 @@ count). The game posts such results only with the launcher's mod pak, which turn
 `bEnableStatsInAllModes`. Fractions are rounded down, and `doubleCoins` doubles what the rate
 leaves.
 
+## Accounts off the leaderboard
+
+An account that was given its experience and coins can be kept off the game's leaderboard, so that it shows real
+play only. With the operator's key as bearer: `PUT /admin/v1/accounts/<Online ID>/leaderboard` with
+`{"hidden": true}`. Those below move up, nobody else sees the account there, and it goes on seeing its own numbers
+with rank 0. A game that is running reads the leaderboard again only after a restart.
+
+`{"hidden": false}` lets it back on and drops the scores it had, since a board keeps the best score ever sent: set
+the profile right first (`PUT /admin/v1/accounts/<Online ID>/player`). The game sends its own scores again at the
+next lobby. `GET /admin/v1/accounts/<Online ID>` tells whether an account is hidden.
+
+The flag is the column `leaderboard_hidden` of the table `account`. On Cloudflare it can be set in the dashboard
+too (Durable Objects, `Hub`, Data Studio), and applies at once:
+
+```sql
+UPDATE account SET leaderboard_hidden=1 WHERE username='<Online ID>' COLLATE NOCASE;
+```
+
+To let an account back on from there, remove its scores as well:
+
+```sql
+DELETE FROM score WHERE user_id=(SELECT user_id FROM account WHERE username='<Online ID>' COLLATE NOCASE);
+UPDATE account SET leaderboard_hidden=0 WHERE username='<Online ID>' COLLATE NOCASE;
+```
+
 ## Shared shader list
 
 The shared shader list (docs/launcher-contract.md, "Shared shader list") is on while `SHADER_LIST_KEY` is set
