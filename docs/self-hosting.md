@@ -241,7 +241,7 @@ It is off until the Worker has a project's **public** key, the one that starts w
 PurrNet's, for instance your own.
 
 Rooms are opened only for players of one game room whose emulators found no other way, and left soon after
-there is a better one. In an hour there are at most 300, 24 for a player and 8 for the same two. What goes
+there is a better one. In an hour there are at most 600, 60 for a player and 20 for the same two. What goes
 through is encrypted between the two players. With the operator flag `hostedRelay` off no more are opened;
 those in use go on until their players part.
 

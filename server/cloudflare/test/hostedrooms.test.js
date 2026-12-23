@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Command, ErrorType, Notification } from "../src/protocol.js";
-import { distance, HostedRooms, LIMITS, regionsFor } from "../src/hostedrooms.js";
+import { distance, HostedRooms, LIMITS, PAIR_BURST, regionsFor } from "../src/hostedrooms.js";
 import { getSession, setSession, socketOfNpid } from "../src/session.js";
 import { shadnet } from "./client.js";
 import { call, closeAll, expectNotification, expectQuiet, settle, userIdOf } from "./helpers.js";
@@ -211,12 +211,32 @@ describe("a room on the hosted relay", () => {
                 }
                 return count;
             });
-        // One pair, however often it asks: three at once, the others only after a while.
-        expect(await given(Array.from({ length: 50 }, () => [1, 2]))).toBe(3);
+        // One pair, however often it asks: a few at once, the others only after a while.
+        expect(await given(Array.from({ length: 50 }, () => [1, 2]))).toBe(PAIR_BURST.rooms);
         // One player with everybody.
-        expect(await given(Array.from({ length: 50 }, (_, i) => [1, 2 + i]))).toBe(LIMITS.player);
+        expect(await given(Array.from({ length: LIMITS.player + 20 }, (_, i) => [1, 2 + i]))).toBe(LIMITS.player);
         // All of them together.
         expect(await given(Array.from({ length: LIMITS.all + 20 }, (_, i) => [2 * i + 10, 2 * i + 11]))).toBe(LIMITS.all);
+    });
+
+    it("is there for two friends who play a whole evening", async () => {
+        await inHub((hub) => {
+            hub.ctx.storage.sql.exec("DELETE FROM hosted_room");
+            const rooms = new HostedRooms(hub.ctx.storage, { url: "", key: "k" });
+            const start = 1_800_000_000;
+            let given = 0;
+            // A lobby every four minutes for five hours; now and then the game has to be started again.
+            for (let at = start; at < start + 5 * 3600; at += 240) {
+                for (const again of [0, 40]) {
+                    if (again && at % 960 !== 0) continue;
+                    expect(rooms.mayOpen(1, 2, at + again), `after ${at + again - start} s`).toBe(true);
+                    hub.ctx.storage.sql.exec("INSERT INTO hosted_room(at, low, high) VALUES(?, 1, 2)", at + again);
+                    given++;
+                }
+            }
+            expect(given).toBeGreaterThan(80);
+            hub.ctx.storage.sql.exec("DELETE FROM hosted_room");
+        });
     });
 
     it("counts only the rooms that there were", async () => {

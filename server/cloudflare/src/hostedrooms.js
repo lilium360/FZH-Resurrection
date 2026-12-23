@@ -15,10 +15,10 @@ export const HOSTED_RELAY_URL = "https://purrtransport.purrservers.com/";
 const LIST_SECONDS = 600;
 const REUSE_SECONDS = 20; // the other of the two asks a moment later, and gets the same room
 const HOUR = 3600;
-export const LIMITS = Object.freeze({ all: 300, player: 24, pair: 8 }); // rooms in an hour
-// A pair that needs one after another has a problem that rooms do not solve: at least so long between the
-// last one and the third, the fourth...
-const PAIR_GAPS = [0, 0, 0, 30, 120, 300, 600, 900];
+// Rooms in an hour. Two friends need one for every lobby they enter, and may start the game again in between.
+export const LIMITS = Object.freeze({ all: 600, player: 60, pair: 20 });
+// One after another is a problem that rooms do not solve.
+export const PAIR_BURST = Object.freeze({ rooms: 4, seconds: 120 });
 const PAUSE_SECONDS = 600; // after the relay refused because the project is over its limits
 const FAILED_SECONDS = 15; // after it did not answer as it should
 const ANSWER_MS = 5000;
@@ -75,11 +75,11 @@ export class HostedRooms {
     }
     // Whether the limits leave a room for the two.
     mayOpen(low, high, now) {
-        const count = (where, ...values) => this.sql.exec(`SELECT COUNT(*) AS n, MAX(at) AS last FROM hosted_room WHERE at > ? ${where}`, now - HOUR, ...values).one();
-        const pair = count("AND low = ? AND high = ?", low, high);
-        if (pair.n >= LIMITS.pair || (pair.n > 0 && now - pair.last < PAIR_GAPS[pair.n])) return false;
-        for (const id of [low, high]) if (count("AND (low = ? OR high = ?)", id, id).n >= LIMITS.player) return false;
-        return count("").n < LIMITS.all;
+        const count = (seconds, where, ...values) => this.sql.exec(`SELECT COUNT(*) AS n FROM hosted_room WHERE at > ? ${where}`, now - seconds, ...values).one().n;
+        const pair = (seconds) => count(seconds, "AND low = ? AND high = ?", low, high);
+        if (pair(HOUR) >= LIMITS.pair || pair(PAIR_BURST.seconds) >= PAIR_BURST.rooms) return false;
+        for (const id of [low, high]) if (count(HOUR, "AND (low = ? OR high = ?)", id, id) >= LIMITS.player) return false;
+        return count(HOUR, "") < LIMITS.all;
     }
 
     // The room of the two, { relay, port, name, secrets: [host's, client's] }, or null. `last`: the room

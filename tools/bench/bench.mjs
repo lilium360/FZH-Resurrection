@@ -119,7 +119,8 @@ async function startServer(o) {
         REGISTER_PER_DAY: 1000,
         REGISTER_COOLDOWN: 0,
         REGISTER_GLOBAL_PER_HOUR: 1000,
-        ...(o.hostedUrl ? { HOSTED_RELAY_URL: o.hostedUrl, HOSTED_RELAY_KEY: "bench" } : {}),
+        // The project's key in .dev.vars is for --hosted purrnet alone: no other run opens rooms there.
+        ...(o.hosted === "purrnet" ? {} : { HOSTED_RELAY_URL: o.hostedUrl ?? "http://127.0.0.1:9/", HOSTED_RELAY_KEY: o.hostedUrl ? "bench" : "" }),
         REQUEST_LOG_ENTRIES: 0,
         TEST_NOTIFY_DELAY_MS: o["notify-delay"],
     };
