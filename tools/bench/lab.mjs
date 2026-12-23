@@ -134,8 +134,9 @@ export class LabPlayer {
         this.timer = setInterval(() => this.relays().catch(() => {}), 5000);
     }
     async join(roomId) {
+        if (this.inRoom === roomId) return; // they stay from one cycle to the next
         await this.bot.request(Command.ContextStart, shadnet.ContextStartRequest, { ctxId: 1 });
-        this.inRoom = true;
+        this.inRoom = roomId;
         const { error, body } = await this.bot.request(Command.JoinRoom, shadnet.JoinRoomRequest, { roomId });
         if (error !== 0) throw new Error(`${this.npid} could not join room ${roomId}: error ${error}`);
         for (const contact of shadnet.JoinRoomReply.decode(body).details.contacts) {

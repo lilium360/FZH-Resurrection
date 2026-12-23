@@ -138,8 +138,9 @@ addresses are used.
 connection closed`, `joined, no character`: a connection that holds, but the lobby gave the guest
 neither a panel, nor hands, nor a voice; ...), how many times the game opened its connection, the times
 from the accept to the room and to the first game packet, the `ways` the guest used to reach the host,
-in order, and the longest `silence` between the two after the trouble. The rest of the row is what each
-side's log says of the game's P2P port: datagrams dropped, the fullest the receive queue got, the
+in order, and the longest `silence` after the trouble, as the guest and as the host heard it. A game that
+loads a level stops for about four seconds and is silent too: only a silence on both sides is the
+network's. The rest of the row is what each side's log says of the game's P2P port: datagrams dropped, the fullest the receive queue got, the
 longest a datagram waited to be read, packets sent in the busiest 10 seconds (the game sends in step
 with its frames), and the memory, handles and age in cycles of the host. `<out>\cycle-NN\` keeps the
 guest's log and the host's lines of that cycle; every line starts with the time of day, and the
@@ -161,6 +162,9 @@ Things go wrong on request, 25 seconds after the invitation unless said otherwis
   from its menu, instead of being stopped (which is what a crash looks like to the host);
 - `--restart-host-every 40` starts the host afresh now and then, to tell what grows with its age
   from what grows with the run.
+
+`--real-net` leaves the simulated internet out: the two games use the PC's own addresses, its router and a
+public STUN server, as at a player's home. They are in the same home then and find each other there.
 
 `--scenario match` plays a match instead: the two meet in a public TRAINING lobby, and what goes wrong
 (`--break`, `--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
@@ -211,6 +215,16 @@ change what it carries. The log says which way is in use:
 P2P player 2: direct, 203.0.113.2:3661 (59 ms), found after 505 ms
 P2P player 2: now relay of player 4, 203.0.113.50:3658 (122 ms) (the other stopped answering)
 P2P player 2: no way answers any more
+```
+
+When no way is left the game has little time: the engine closes a connection once 256 of its reliable
+bunches wait to be confirmed, and a guest's game sends one a frame, so at 120 frames per second a dead
+line ended the match after two seconds. `Connection::Hold` (`core/net/unreal_connection.h`) slows the
+guest's game down once half of them are gone, which gives the line about fourteen seconds to come back:
+
+```
+P2P game connection with 100.64.0.1:3658 vport 7777 (socket 16): the host is silent, the game is slowed down so as not to give up
+P2P game connection with 100.64.0.1:3658 vport 7777 (socket 16): the host is back, the game runs at full speed again
 ```
 
 The router is asked to forward the P2P port while the game runs (`net_upnp.cpp`: PCP, NAT-PMP, then UPnP).

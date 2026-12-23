@@ -19,6 +19,8 @@
 // --players <n>            so many players without a game enter the lobby 12 s after the invitation,
 //                          behind routers of every kind, and stay
 // --v6                     both homes have IPv6 too
+// --real-net               no simulated internet: the two games use this PC's addresses, its router and
+//                          a public STUN server, as a player's does. Nothing can be broken then
 // --break <what>           25 s after the invitation: way (nothing passes between the two homes any
 //                          more), router (the guest's starts again and changes ports), relay (the one
 //                          in use goes off the net) or line (the guest's is dead for --break-for
@@ -77,7 +79,7 @@ const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, break: "", "break-for": 5 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, "real-net": false, break: "", "break-for": 5 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
@@ -89,6 +91,7 @@ function options() {
     if (o.relay) Object.assign(o, { "host-router": "symmetric", "guest-router": "symmetric", relays: Math.max(1, o.relays) });
     if (![o["host-router"], o["guest-router"]].every((r) => ROUTERS.includes(r))) throw new Error(`a router is one of ${ROUTERS.join(", ")}`);
     if (!["", "way", "router", "relay", "line"].includes(o.break)) throw new Error("--break is way, router, relay or line");
+    if (o["real-net"] && (o.break || o.relays || o.players)) throw new Error("--real-net goes without --break, --relays and --players");
     if (o.stay && o.scenario === "squad") throw new Error("--stay goes with --scenario single");
     if (!["single", "squad", "match"].includes(o.scenario)) throw new Error("--scenario is single, squad or match");
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
@@ -509,7 +512,7 @@ async function main() {
         o.network = {};
         for (const [n, h] of Object.entries(homes)) {
             lab.addHome(h);
-            o.network[n] = lab.environment(h, 3657 + Number(n));
+            o.network[n] = o["real-net"] ? {} : lab.environment(h, 3657 + Number(n));
         }
         if (o["guest-loss"] > 0) lab.tell("loss", homes[o.guest].address, o["guest-loss"]);
         server = await startServer(o);
@@ -535,7 +538,7 @@ async function main() {
         }
         prepareInstance(o, o.host, hostAccount, PROXY_PORT);
         prepareInstance(o, o.guest, guestAccount, GUEST_PROXY_PORT);
-        console.log(`local server ${SERVER}, accounts ${hostAccount.npid} and ${guestAccount.npid}, scenario ${o.scenario}, routers ${o["host-router"]} and ${o["guest-router"]}, ${o.relays} relays, link ${o.delay}+${o.jitter} ms ${o.loss}% loss, notifications ${o["notify-delay"]} ms late`);
+        console.log(`local server ${SERVER}, accounts ${hostAccount.npid} and ${guestAccount.npid}, scenario ${o.scenario}, ${o["real-net"] ? "this PC's network" : `routers ${o["host-router"]} and ${o["guest-router"]}, ${o.relays} relays, link ${o.delay}+${o.jitter} ms ${o.loss}% loss`}, notifications ${o["notify-delay"]} ms late`);
 
         // The host's whole input is the live script: LOGIN, TRAINING > PRIVATE, then one INVITE
         // press per cycle, appended when the guest is in its menu.
@@ -614,7 +617,7 @@ async function main() {
                 const logs = pair.map((p) => readLog(p.log));
                 ["guest.txt", "host.txt"].forEach((name, i) => fs.writeFileSync(path.join(dir, name), logs[i], "latin1"));
                 const [seen, back] = [ways(logs[0], hostAccount.id, since), ways(logs[1], guestAccount.id, since)];
-                rows.push({ ...matchOutcome(logs, since), guest: link(logs[0]), host: link(logs[1]), ways: seen.ways, silence: Math.max(seen.silence ?? 0, back.silence ?? 0) });
+                rows.push({ ...matchOutcome(logs, since), guest: link(logs[0]), host: link(logs[1]), ways: seen.ways, silence: `${seen.silence ?? "?"}/${back.silence ?? "?"}` });
                 for (const act of undo.splice(0)) act();
                 console.log(`cycle ${cycle}: ${rows.at(-1).result}, trouble at ${since}`);
             }
@@ -707,7 +710,7 @@ async function main() {
             Object.assign(row, { guest: link(guestLog), host: link(hostLog), hostProcess, hostAge: cycle - hostSince + 1 });
             const [seen, back] = [ways(guestLog, hostAccount.id, since), ways(hostLog, guestAccount.id, since)];
             row.ways = seen.ways;
-            row.silence = Math.max(seen.silence ?? 0, back.silence ?? 0);
+            row.silence = `${seen.silence ?? "?"}/${back.silence ?? "?"}`;
             if (crowd.length > 0) {
                 const [h, g] = [hostAccount.id, guestAccount.id];
                 row.others = reached.map((p) => [h, g].map((id) => p.others[id]?.way?.[0] ?? "-").join("")).join(" ");
