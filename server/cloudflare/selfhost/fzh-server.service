@@ -1,0 +1,17 @@
+# For a Linux machine without Docker: see docs/self-hosting.md. Change User, WorkingDirectory and the
+# path of node when yours are others, then copy it to /etc/systemd/system/.
+[Unit]
+Description=FZH Resurrection server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=fzh
+WorkingDirectory=/opt/fzh/server/cloudflare
+ExecStart=/usr/bin/node selfhost/serve.mjs
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

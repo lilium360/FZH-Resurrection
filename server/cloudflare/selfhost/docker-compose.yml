@@ -1,0 +1,28 @@
+# Settings go in server.env next to this file (server.env.example explains them). Data stays in the
+# volume when the container is made again.
+name: fzh
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: selfhost/Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 15s
+    env_file:
+      - path: server.env
+        required: false
+    environment:
+      DATA_DIR: /data
+      ADDRESS: "*"
+      PORT: "31313"
+    ports:
+      # The first number is the one players use; the second stays as it is.
+      - "${PUBLIC_PORT:-31313}:31313"
+    volumes:
+      - data:/data
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+volumes:
+  data:
