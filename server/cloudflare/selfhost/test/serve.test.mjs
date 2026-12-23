@@ -3,14 +3,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, before, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { Command, ErrorType, HEADER_SIZE, PacketType } from "../../src/protocol.js";
-import { HERE, loadSettings, parseSettings } from "../settings.mjs";
+import { DATA_FILE, HERE, loadSettings, parseSettings } from "../settings.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "fzh-server-"));
 let server;
@@ -118,19 +118,21 @@ test("a backup is made while the server runs, and holds the accounts", () => {
 
 test("going back to a backup keeps what was there", () => {
     const data = join(folder, "other");
-    const objects = join(data, "objects", "shadnet-Hub");
+    const place = join(data, DATA_FILE);
     const env = join(folder, "other.env");
     writeFileSync(env, `ADDRESS=127.0.0.1\nPORT=1\nDATA_DIR=${data}\n`);
-    assert.match(tool("restore.mjs", join(folder, "copy.sqlite"), env).stderr, /start the server once/);
-    mkdirSync(objects, { recursive: true });
-    const name = `${"ab".repeat(32)}.sqlite`;
-    for (const file of [name, `${name}-wal`, "metadata.sqlite"]) writeFileSync(join(objects, file), `old ${file}`);
-    const back = tool("restore.mjs", join(folder, "copy.sqlite"), env);
-    assert.match(back.stdout, /^2 accounts brought back/, back.stderr);
-    assert.deepEqual(readdirSync(objects).sort(), [name, "metadata.sqlite"]);
-    assert.deepEqual(readFileSync(join(objects, name)), readFileSync(join(folder, "copy.sqlite")));
-    const [aside] = readdirSync(data).filter((f) => f.startsWith("before-"));
-    assert.equal(readFileSync(join(data, aside, `${name}-wal`), "utf8"), `old ${name}-wal`);
+    const back = () => {
+        const run = tool("restore.mjs", join(folder, "copy.sqlite"), env);
+        assert.match(run.stdout, /2 accounts brought back/, run.stderr);
+        assert.deepEqual(readFileSync(place), readFileSync(join(folder, "copy.sqlite")));
+        return readdirSync(data).filter((name) => name.startsWith("before-"));
+    };
+    assert.deepEqual(back(), [], "a new machine has nothing to keep");
+    writeFileSync(place, "old");
+    writeFileSync(`${place}-wal`, "old and newer");
+    const [aside] = back();
+    assert.equal(existsSync(`${place}-wal`), false);
+    assert.equal(readFileSync(join(data, aside, `${basename(place)}-wal`), "utf8"), "old and newer");
 });
 
 test("nobody makes an account past the limits", async () => {

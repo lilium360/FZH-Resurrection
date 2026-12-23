@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 
+// Where the accounts and everything else are, under DATA_DIR. workerd makes the name from uniqueKey (serve.mjs)
+// and the name of the one object (src/index.js): it is the same on every machine.
+export const DATA_FILE = join("objects", "shadnet-Hub", "e514752c87c353dff422ed5a0ebf8172436fc68e1ae7884da683248a167275d7.sqlite");
+
 // What the server itself reads (src/), as it is named there.
 export const SERVER_SETTINGS = ["GAME_LOGIN", "SESSION_HOURS", "REGISTRATION", "REGISTER_PER_DAY", "REGISTER_COOLDOWN", "REGISTER_GLOBAL_PER_HOUR", "RESERVED_NAMES", "REQUEST_LOG_ENTRIES", "PRINT_REQUESTS", "HOSTED_RELAY_KEY", "HOSTED_RELAY_URL", "SHADER_LIST_KEY", "PROXY_HEADER", "TRUSTED_PROXIES", "IMPORT_KEY", "TEST_NOTIFY_DELAY_MS"];
 const OWN = { DATA_DIR: "data", ADDRESS: "*", PORT: "31313" };

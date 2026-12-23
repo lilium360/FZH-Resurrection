@@ -160,7 +160,7 @@ node selfhost/backup.mjs backup.sqlite                                     # wit
 
 One file with everything, made while the server runs. It holds password hashes and tokens: keep it private.
 
-To go back to it, on this machine or on another where the new server has started once:
+To go back to it, on this machine or on another where the server is installed:
 
 ```
 docker compose stop                                                        # with Docker
@@ -171,7 +171,8 @@ docker compose up -d
 node selfhost/restore.mjs backup.sqlite                                    # without, the server stopped
 ```
 
-What was there before is kept in the data folder as `before-<time>`, until you delete it.
+What was there before is kept in the data folder as `before-<time>`, until you delete it. Node.js may warn that
+SQLite is an experimental feature: that is expected.
 
 workerd's authors may change how it keeps data in a later version. The version used here is fixed in
 `package-lock.json`: make a backup before you change it.

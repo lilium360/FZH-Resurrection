@@ -5,9 +5,9 @@
 // What was there is kept in <data>/before-<time>.
 
 import { chmodSync, chownSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { loadSettings } from "./settings.mjs";
+import { DATA_FILE, loadSettings } from "./settings.mjs";
 
 function stop(why) {
     console.error(why);
@@ -26,15 +26,22 @@ const db = new DatabaseSync(copy, { readOnly: true });
 const { n } = db.prepare("SELECT COUNT(*) AS n FROM account").get();
 db.close();
 
-const folder = join(settings.DATA_DIR, "objects", "shadnet-Hub");
-const files = existsSync(folder) ? readdirSync(folder) : [];
-const data = files.find((name) => /^[0-9a-f]{64}\.sqlite$/.test(name));
-if (!data) stop(`No data in ${folder}: start the server once, stop it, and try again.`);
-const aside = join(settings.DATA_DIR, `before-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}`);
-const { uid, gid } = statSync(folder); // root may run this for the server's own user
-mkdirSync(aside, { mode: 0o700 });
-for (const name of files) if (name.startsWith(data)) renameSync(join(folder, name), join(aside, name));
-copyFileSync(copy, join(folder, data));
-chmodSync(join(folder, data), 0o600);
-if (process.platform !== "win32") for (const path of [aside, join(folder, data)]) chownSync(path, uid, gid);
-console.log(`${n} accounts brought back; what was there is in ${aside}`);
+const data = join(settings.DATA_DIR, DATA_FILE);
+const folder = dirname(data);
+mkdirSync(folder, { recursive: true, mode: 0o700 });
+const made = [folder, data];
+const old = readdirSync(folder).filter((name) => name.startsWith(basename(data)));
+if (old.length) {
+    const aside = join(settings.DATA_DIR, `before-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}`);
+    mkdirSync(aside, { mode: 0o700 });
+    made.push(aside);
+    for (const name of old) renameSync(join(folder, name), join(aside, name));
+    console.log(`What was there is in ${aside}`);
+}
+copyFileSync(copy, data);
+chmodSync(data, 0o600);
+if (process.platform !== "win32") {
+    const { uid, gid } = statSync(settings.DATA_DIR); // root may run this for the server's own user
+    for (const path of made) chownSync(path, uid, gid);
+}
+console.log(`${n} accounts brought back`);
