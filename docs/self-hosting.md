@@ -230,6 +230,21 @@ sudo tar czf fzh-backup.tar.gz -C /srv fzh
 Restore by extracting into the same place before running `install.sh`. The backup contains the
 key and shadNet's password hashes: keep it private.
 
+## Hosted relay
+
+Two players behind strict NATs (Type 3) meet only through a relay. Other players serve one while they are
+online; when nobody does, a Cloudflare server can open a room for the two on PurrNet's hosted relay
+([PurrRelay](https://github.com/PurrNet/PurrRelay)), which is free for registered projects under fair use.
+It is off until the Worker has a project's **public** key, the one that starts with `pk_pub_`:
+`npx wrangler secret put HOSTED_RELAY_KEY`, or a line `HOSTED_RELAY_KEY=...` in `server/cloudflare/.dev.vars` for
+`wrangler dev`. The project's private key is not used. `HOSTED_RELAY_URL` names another PurrBalancer than
+PurrNet's, for instance your own.
+
+Rooms are opened only for players of one game room whose emulators found no other way, and left soon after
+there is a better one. In an hour there are at most 300, 24 for a player and 8 for the same two. What goes
+through is encrypted between the two players. With the operator flag `hostedRelay` off no more are opened;
+those in use go on until their players part.
+
 ## Shared shader list
 
 The shared shader list (docs/launcher-contract.md, "Shared shader list") exists only on the
@@ -260,6 +275,7 @@ request on.
 | `doubleXp` | `true` or `false` (`false`) | Every player owns the game's double-XP entitlement `FWXP01`; the game doubles XP and shows it. |
 | `doubleCoins` | `true` or `false` (`false`) | The server doubles the Coins players gain; the game shows the normal amount. |
 | `privateRewards` | `0` to `1` (`1`) | Share of the XP and Coins of a private match that players keep: `0.5` halves them, `0` takes them away. Matches in a public session, as solo training is, keep all of it. |
+| `hostedRelay` | `true` or `false` (`true`) | Whether rooms are opened on the hosted relay, on a server that has a key for it. |
 | `minVersion` | `"x.y.z"` or `""` (`""`) | The oldest launcher that may sign in, and so the oldest game: a launcher starts the game with its own version. Anyone below it is told to update; a launcher that is connected is told at once, a match in progress goes on. Launchers up to 0.8.0 send no version and are below any minimum. Raise it only when the version it asks for can be downloaded. |
 
 `privateRewards` applies to the results a host posts while it belongs to a private match session

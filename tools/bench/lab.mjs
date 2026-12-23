@@ -80,6 +80,9 @@ export class LabPlayer {
             this.report();
         } else if (what === "reached") {
             this.reached = rest[0] === "-" ? [] : rest[0].split(",");
+        } else if (what === "wanted") {
+            const [other, last] = rest;
+            this.bot.request(Command.AskHostedRoom, shadnet.AskHostedRoomRequest, { accountId: Number(other), lastRoom: last === "-" ? "" : last }).catch(() => {});
         } else if (what === "state") {
             const [other, up, way, heard, silence] = rest;
             this.others.set(Number(other), { up: up === "up", way, heard: Number(heard), silence: Number(silence) });
@@ -112,6 +115,9 @@ export class LabPlayer {
             const { contact } = shadnet.NotifyPeerAddress.decode(body);
             const id = this.meet(contact);
             if (id && this.inRoom) this.lab.tell("open", this.id, id, contact.npid);
+        } else if (type === Notification.HostedRoom) {
+            const r = shadnet.NotifyHostedRoom.decode(body);
+            this.lab.tell("room", this.id, Number(r.accountId), `${r.relay}:${r.port}`, r.room, r.secret, r.isHost ? 1 : 0);
         } else if (type === Notification.RelayClient) {
             const { addr, port } = shadnet.NotifyRelayClient.decode(body);
             this.lab.tell("punch", this.id, `${addr}:${port}`);

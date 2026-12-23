@@ -127,6 +127,11 @@ addresses are used.
 - `--v6` gives both homes IPv6 as well;
 - `--relays 2` puts two more players online who serve a relay, every other one behind a router that
   has to be asked to let somebody in; `--relay` is one of them and two symmetric routers;
+- `--hosted <folder>` adds the hosted relay, which the server opens a room on for two players that nothing
+  else brings together: with two symmetric routers and no `--relays` it is the only way. It is PurrNet's own,
+  running on this PC. Build it once from a checkout of https://github.com/PurrNet/PurrRelay with
+  `node tools/bench/purrlay/build.mjs <checkout> <folder>`, which needs the .NET 10 desktop runtime and Visual
+  Studio's C# compiler, no SDK. The `ways` and `others` columns call it `hosted` and `h`;
 - `--players 4` has four players without a game enter the lobby 12 seconds after the invitation, behind
   routers of every kind. They are signed in like anybody and use the emulator's own network code. The
   `others` column says how each reaches the host and the guest: `d` directly, `r` through a relay, `-`
@@ -151,6 +156,7 @@ Things go wrong on request, 25 seconds after the invitation unless said otherwis
 
 - `--break way`: nothing passes between the two homes any more; `--break router`: the guest's router
   starts again and gives out other ports; `--break relay`: the relay in use goes off the net;
+  `--break hosted`: the hosted one starts again and has forgotten everything;
   `--break line --break-for 5`: the guest's line is dead for 5 seconds;
 - `--cut-host 20` cuts the host off the server for 20 seconds; `--cut-guest 5` does it to the guest;
 - `--restart-server` stops the local server and starts it again with its data, as when a new version is
@@ -217,10 +223,23 @@ P2P player 2: now relay of player 4, 203.0.113.50:3658 (122 ms) (the other stopp
 P2P player 2: no way answers any more
 ```
 
+When nothing answers for a moment, the server opens a room for the two on a hosted relay, PurrNet's
+(`server/cloudflare/src/hostedrooms.js`, `core/net/p2p_room.h` and, for its protocol, `core/net/lite_net.h`).
+It is the last way in every sense: used while no other answers, left 20 seconds after another does.
+`tests/network/fake_room_relay.h` stands in for it in the unit tests; the bench runs the real one:
+
+```
+Nothing leads to player 2: the server is asked for the hosted relay
+P2P player 2: a room on the hosted relay at 198.51.100.20:8793
+P2P player 2: hosted relay, 198.51.100.20:8793 (118 ms), found after 3420 ms
+P2P player 2: leaving the room on the hosted relay, there is a better way
+```
+
 When no way is left the game has little time: the engine closes a connection once 256 of its reliable
 bunches wait to be confirmed, and a guest's game sends one a frame, so at 120 frames per second a dead
 line ended the match after two seconds. `Connection::Hold` (`core/net/unreal_connection.h`) slows the
-guest's game down once half of them are gone, which gives the line about fourteen seconds to come back:
+guest's game down once half of them are gone, until the line is back and what was lost has been sent again
+and confirmed. That lasts for as long as the engine waits for a silent host, about fifteen seconds:
 
 ```
 P2P game connection with 100.64.0.1:3658 vport 7777 (socket 16): the host is silent, the game is slowed down so as not to give up

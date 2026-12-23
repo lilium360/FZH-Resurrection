@@ -19,11 +19,15 @@
 // --players <n>            so many players without a game enter the lobby 12 s after the invitation,
 //                          behind routers of every kind, and stay
 // --v6                     both homes have IPv6 too
+// --hosted <folder>        the hosted relay is there: PurrRelay, built there by purrlay/build.mjs. Two
+//                          players behind symmetric routers without --relays have no other way. "purrnet"
+//                          is the real service: it goes with --real-net, needs the project's public key in
+//                          server/cloudflare/.dev.vars (HOSTED_RELAY_KEY) and leaves no other way open
 // --real-net               no simulated internet: the two games use this PC's addresses, its router and
 //                          a public STUN server, as a player's does. Nothing can be broken then
 // --break <what>           25 s after the invitation: way (nothing passes between the two homes any
 //                          more), router (the guest's starts again and changes ports), relay (the one
-//                          in use goes off the net) or line (the guest's is dead for --break-for
+//                          in use goes off the net), hosted (the hosted one starts again) or line (the guest's is dead for --break-for
 //                          seconds, 5 unless said otherwise)
 // --cut-host <s>           25 s after the invitation the host loses the server for s seconds
 // --cut-guest <s>          the same for the guest
@@ -62,6 +66,7 @@ import { shadnet } from "../../server/cloudflare/src/proto.js";
 import { Command, HEADER_SIZE, PacketType } from "../../server/cloudflare/src/protocol.js";
 import { Lab, LabPlayer, ROUTERS, home } from "./lab.mjs";
 import { startProxy } from "./network.mjs";
+import { HOSTED_ADDRESS, PurrLay, UDP_PORT } from "./purrlay/run.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER_PORT = 8787;
@@ -79,7 +84,7 @@ const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, "real-net": false, break: "", "break-for": 5 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
@@ -90,8 +95,9 @@ function options() {
     o["guest-loss"] = o["guest-loss"] === null ? 0 : Number(o["guest-loss"]);
     if (o.relay) Object.assign(o, { "host-router": "symmetric", "guest-router": "symmetric", relays: Math.max(1, o.relays) });
     if (![o["host-router"], o["guest-router"]].every((r) => ROUTERS.includes(r))) throw new Error(`a router is one of ${ROUTERS.join(", ")}`);
-    if (!["", "way", "router", "relay", "line"].includes(o.break)) throw new Error("--break is way, router, relay or line");
+    if (!["", "way", "router", "relay", "hosted", "line"].includes(o.break)) throw new Error("--break is way, router, relay, hosted or line");
     if (o["real-net"] && (o.break || o.relays || o.players)) throw new Error("--real-net goes without --break, --relays and --players");
+    if ((o.hosted === "purrnet") !== (o["real-net"] && o.hosted !== "")) throw new Error("--hosted purrnet goes with --real-net, and --real-net with no other --hosted");
     if (o.stay && o.scenario === "squad") throw new Error("--stay goes with --scenario single");
     if (!["single", "squad", "match"].includes(o.scenario)) throw new Error("--scenario is single, squad or match");
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
@@ -113,6 +119,7 @@ async function startServer(o) {
         REGISTER_PER_DAY: 1000,
         REGISTER_COOLDOWN: 0,
         REGISTER_GLOBAL_PER_HOUR: 1000,
+        ...(o.hostedUrl ? { HOSTED_RELAY_URL: o.hostedUrl, HOSTED_RELAY_KEY: "bench" } : {}),
         REQUEST_LOG_ENTRIES: 0,
         TEST_NOTIFY_DELAY_MS: o["notify-delay"],
     };
@@ -433,7 +440,7 @@ export function link(log) {
 // The ways a side used to the other, in order, and the longest it heard nothing of it after `since`
 // (the log's reports cover 10 seconds each).
 export function ways(log, otherId, since = "") {
-    const found = [...log.matchAll(new RegExp(`P2P player ${otherId}: (?:now )?(direct|relay)[^\n]*?(?:, found after (\\d+) ms|$)`, "gm"))];
+    const found = [...log.matchAll(new RegExp(`P2P player ${otherId}: (?:now )?(direct|relay|hosted)[^\n]*?(?:, found after (\\d+) ms|$)`, "gm"))];
     const gaps = log
         .split(/\r?\n/)
         .filter((l) => l.slice(0, 12) >= since && l.includes(`P2P peer 100.${64 + ((otherId >> 16) & 63)}.${(otherId >> 8) & 255}.${otherId & 255}:`))
@@ -513,8 +520,16 @@ async function main() {
         for (const [n, h] of Object.entries(homes)) {
             lab.addHome(h);
             o.network[n] = o["real-net"] ? {} : lab.environment(h, 3657 + Number(n));
+            if (o.hosted === "purrnet") Object.assign(o.network[n], { SHADPS4_P2P_RELAY_ONLY: "1", SHADPS4_P2P_SERVE_RELAY: "0" });
         }
         if (o["guest-loss"] > 0) lab.tell("loss", homes[o.guest].address, o["guest-loss"]);
+        let purr;
+        if (o.hosted && o.hosted !== "purrnet") {
+            purr = await PurrLay.start(o.hosted, path.join(o.out, "hosted.log"));
+            services.push(purr);
+            lab.tell("outside", HOSTED_ADDRESS, UDP_PORT);
+            o.hostedUrl = purr.url;
+        }
         server = await startServer(o);
         const [hostAccount, guestAccount, thirdAccount, ...others] = await makeAccounts(o.relays + o.players);
         const proxy = await startProxy(PROXY_PORT, SERVER_PORT);
@@ -586,6 +601,10 @@ async function main() {
                     lab.tell("unplug", relay.home.address, 1);
                     undo.push(() => lab.tell("unplug", relay.home.address, 0));
                 }
+            } else if (o.break === "hosted") {
+                purr.stopRelay();
+                await sleep(1500);
+                await purr.startRelay();
             } else if (o.break === "line") {
                 lab.tell("unplug", guestHome, 1);
                 setTimeout(() => lab.tell("unplug", guestHome, 0), o["break-for"] * 1000);

@@ -36,6 +36,9 @@ node tools\shader-list-key.mjs
 
 It prints two lines and writes nothing to disk:
 
+- `HOSTED_RELAY_KEY=pk_pub_...`: the public key of the PurrNet project, a Worker secret as well
+  ([self-hosting.md](self-hosting.md), Hosted relay). Without it two players behind strict NATs still need
+  another player's relay.
 - `SHADER_LIST_KEY=<secret>`: give the part after `=` to the Worker as a secret, never in a file of
   the repo: `npx wrangler secret put SHADER_LIST_KEY` and paste it. Keep a copy with the owner
   (password manager plus an offline backup). Whoever has it can sign lists every launcher with the
