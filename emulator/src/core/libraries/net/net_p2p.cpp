@@ -64,7 +64,7 @@ struct P2PState {
     u32 advertised_addr = 0;    // network order
     std::chrono::steady_clock::time_point retry_after{};
     std::pair<u16, Error> last_failure{0, Error::Ok};
-    u32 observed_addr = 0; // network order, from the server's STUN echo
+    u32 observed_addr = 0; // network order, from the public STUN server
     u16 observed_port = 0;
     // What the transport is told again when it starts anew.
     P2P::PlayerId self = 0;
@@ -100,7 +100,6 @@ void TellTransport(const P2PState& state) {
         return;
     }
     state.transport->SetSelf(state.self);
-    state.transport->SetServer(state.server);
     state.transport->SetRelayOnlyForTesting(IsSet("SHADPS4_P2P_RELAY_ONLY"));
     for (const auto& [id, contact] : state.contacts) {
         state.transport->SetContact(contact);
@@ -603,23 +602,6 @@ void SetP2PContact(u64 account_id, std::span<const u8> key,
     SetContact(std::move(contact));
 }
 
-void SetP2PContact(u64 account_id, u32 addr, u16 port) {
-    P2P::PlayerId self = 0;
-    {
-        auto& state = P2PStateInstance();
-        std::scoped_lock lock{state.mutex};
-        self = state.self;
-    }
-    // Anybody can make this key: it keeps nothing secret, it only lets the two of them talk.
-    P2P::Contact contact{.id = Player(account_id)};
-    const auto ids = std::minmax(self, contact.id);
-    const std::array<u32, 2> message{ids.first, ids.second};
-    contact.key = P2P::HmacSha256({}, {reinterpret_cast<const u8*>(message.data()), 8});
-    if (addr != 0 && port != 0) {
-        contact.candidates.push_back(MakeEndpoint(addr, port));
-    }
-    SetContact(std::move(contact));
-}
 
 bool HasP2PContact(u64 account_id) {
     auto& state = P2PStateInstance();
@@ -709,16 +691,6 @@ void LeaveP2PRooms() {
     }
 }
 
-void SetP2PServer(u32 addr, u16 port) {
-    auto& state = P2PStateInstance();
-    std::scoped_lock lock{state.mutex};
-    state.server =
-        addr != 0 && port != 0 ? std::optional{MakeEndpoint(addr, port)} : std::nullopt;
-    if (state.transport) {
-        state.transport->SetServer(state.server);
-    }
-}
-
 void SetP2PObservedAddress(u32 addr, u16 port) {
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};
@@ -763,14 +735,10 @@ bool TakeP2PTrouble() {
 }
 
 void SetP2PRelays(const std::vector<P2PRelay>& relays) {
-    const char* env = std::getenv("SHADPS4_P2P_RELAY");
-    const bool off = env != nullptr && (std::string_view{env} == "off" || env[0] == '0');
     std::vector<P2P::RelayOffer> list;
     for (const P2PRelay& relay : relays) {
-        if (!off) {
-            list.push_back({Player(relay.account_id), MakeEndpoint(relay.addr, relay.port),
-                            relay.expires, relay.ticket});
-        }
+        list.push_back({Player(relay.account_id), MakeEndpoint(relay.addr, relay.port),
+                        relay.expires, relay.ticket});
     }
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};

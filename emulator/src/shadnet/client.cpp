@@ -70,7 +70,7 @@ ShadNetClient::~ShadNetClient() {
 void ShadNetClient::Start(const std::string& host, u16 port, const std::string& npid,
                           const std::string& password, const std::string& token) {
     m_host = host;
-    m_websocket = StripWebSocketScheme(m_host);
+    StripWebSocketScheme(m_host);
     m_port = port;
     m_npid = npid;
     m_password = password;
@@ -161,9 +161,6 @@ const std::string& ShadNetClient::GetNpid() const {
 }
 u32 ShadNetClient::GetAddrLocal() const {
     return m_addr_local.load();
-}
-u32 ShadNetClient::GetAddrServer() const {
-    return m_addr_server.load();
 }
 bool ShadNetClient::IsMatching2Enabled() const {
     return m_matching2_enabled.load();
@@ -378,17 +375,12 @@ void ShadNetClient::WriterThread() {
         const auto ready = [&] {
             return m_terminate.load() || (!m_send_paused && m_outbox.HasUnsent());
         };
-        if (!m_websocket) {
-            m_cv_send_queue.wait(lock, ready);
-        } else {
-            m_cv_send_queue.wait_until(
-                lock, last_ping + std::chrono::milliseconds(PingIntervalMs()), ready);
-        }
+        m_cv_send_queue.wait_until(lock, last_ping + std::chrono::milliseconds(PingIntervalMs()),
+                                   ready);
         if (m_terminate) {
             break;
         }
-        const bool ping = m_websocket && Clock::now() - last_ping >=
-                                             std::chrono::milliseconds(PingIntervalMs());
+        const bool ping = Clock::now() - last_ping >= std::chrono::milliseconds(PingIntervalMs());
         if (ping) {
             last_ping = Clock::now();
         }
@@ -505,26 +497,17 @@ bool ShadNetClient::DoConnect(u32 timeout_ms) {
     if (::getsockname(m_sock, reinterpret_cast<struct sockaddr*>(&local), &alen) == 0)
         m_addr_local.store(local.sin_addr.s_addr);
 
-    struct sockaddr_in peer{};
-    socklen_t plen = sizeof(peer);
-    if (::getpeername(m_sock, reinterpret_cast<struct sockaddr*>(&peer), &plen) == 0)
-        m_addr_server.store(peer.sin_addr.s_addr);
-
-    LOG_INFO(ShadNet, "TCP connected to {}:{}{}", m_host, m_port,
-             m_websocket ? " (WebSocket)" : "");
+    LOG_INFO(ShadNet, "Connected to {}:{}", m_host, m_port);
 
     // Apply receive timeout for the ServerInfo handshake.
     // Cleared after success so ReaderThread's RecvN blocks indefinitely as intended.
     SetRecvTimeout(timeout_ms);
 
-    m_ws.reset();
-    if (m_websocket) {
-        m_ws = std::make_unique<WebSocketStream>(m_sock);
-        if (!m_ws->Handshake(m_host, m_port, SHAD_WS_PATH)) {
-            DoDisconnect();
-            m_state = ShadNetState::FailureServerInfo;
-            return false;
-        }
+    m_ws = std::make_unique<WebSocketStream>(m_sock);
+    if (!m_ws->Handshake(m_host, m_port, SHAD_WS_PATH)) {
+        DoDisconnect();
+        m_state = ShadNetState::FailureServerInfo;
+        return false;
     }
 
     // ServerInfo handshake
@@ -563,11 +546,9 @@ bool ShadNetClient::DoConnect(u32 timeout_ms) {
     }
     LOG_INFO(ShadNet, "ServerInfo OK (protocol v{})", SHAD_PROTOCOL_VERSION);
 
-    // Clear the receive timeout ReaderThread handles the socket from here. A WebSocket server
-    // answers our pings, so there the timeout stays and tells us the server is gone.
-    SetRecvTimeout(!m_ws          ? 0
-                   : m_can_resume ? SHAD_KEEP_ALIVE_TIMEOUT_MS
-                                  : SHAD_WS_RECV_TIMEOUT_MS);
+    // ReaderThread handles the socket from here. The server answers our pings: longer than this
+    // without a word, and it is gone.
+    SetRecvTimeout(m_can_resume ? SHAD_KEEP_ALIVE_TIMEOUT_MS : SHAD_WS_RECV_TIMEOUT_MS);
 
     m_connected_since = std::chrono::steady_clock::now();
     m_connected = true;
@@ -610,33 +591,15 @@ void ShadNetClient::DoDisconnect() {
 }
 
 bool ShadNetClient::RecvN(u8* buf, u32 n) {
-    if (m_ws)
-        return !m_terminate && m_ws->Recv(buf, n);
-    u32 received = 0;
-    while (received < n) {
-        if (m_terminate)
-            return false;
-        const int r = static_cast<int>(::recv(m_sock, reinterpret_cast<char*>(buf + received),
-                                              static_cast<int>(n - received), 0));
-        if (r == 0) {
-            m_tcp_recv_error = "the server closed the connection";
-            return false;
-        }
-        if (r < 0) {
-            m_tcp_recv_error = LastSocketError();
-            return false;
-        }
-        received += static_cast<u32>(r);
-    }
-    return true;
+    return m_ws && !m_terminate && m_ws->Recv(buf, n);
 }
 
 std::string ShadNetClient::RecvError() const {
-    return m_ws ? m_ws->RecvError() : m_tcp_recv_error;
+    return m_ws ? m_ws->RecvError() : std::string{};
 }
 
 std::string ShadNetClient::SendError() const {
-    return m_ws ? m_ws->SendError() : LastSocketError();
+    return m_ws ? m_ws->SendError() : std::string{};
 }
 
 std::string ShadNetClient::DropContext() const {
@@ -646,21 +609,7 @@ std::string ShadNetClient::DropContext() const {
 }
 
 bool ShadNetClient::SendAll(const std::vector<u8>& data) {
-    if (m_ws)
-        return m_ws->SendBinary(data.data(), data.size());
-    std::lock_guard lock(m_mutex_send_direct);
-    int sent = 0;
-    const int total = static_cast<int>(data.size());
-    while (sent < total) {
-        const int r = static_cast<int>(
-            ::send(m_sock, reinterpret_cast<const char*>(data.data() + sent), total - sent, 0));
-        if (r < 0) {
-            LOG_ERROR(ShadNet, "send() failed: {}", LastSocketError());
-            return false;
-        }
-        sent += r;
-    }
-    return true;
+    return m_ws && m_ws->SendBinary(data.data(), data.size());
 }
 
 std::vector<u8> ShadNetClient::BuildPacket(CommandType cmd, u64 id,
@@ -1038,7 +987,7 @@ void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
             const std::string blob = ExtractBlob(payload, 1);
             if (!blob.empty() && pb.ParseFromString(blob)) {
                 res = MakeLoginResult(pb);
-                if (m_websocket && !pb.resume_token().empty()) {
+                if (!pb.resume_token().empty()) {
                     m_resume_token = pb.resume_token();
                     m_resume_time = std::chrono::seconds{pb.resume_seconds()};
                     m_can_resume = true;

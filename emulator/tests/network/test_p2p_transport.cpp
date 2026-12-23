@@ -186,20 +186,17 @@ TEST_F(P2PTransport, APlayerIsTheSameAddressWhateverTheWay) {
 TEST_F(P2PTransport, StrangersAreNotHeard) {
     const auto player = MakeTransport({.only_players = true});
     const auto stranger = MakeTransport();
-    const auto server = MakeTransport();
-    player->SetServer(AddressOf(server));
     const auto in = player->CreateDatagram();
     ASSERT_EQ(in->Bind(7777), Error::Ok);
     const auto out = stranger->CreateDatagram();
     const Endpoint to = AddressOf(player);
     const std::vector<u8> datagram(10, 1);
     out->SendTo(datagram, &to, 7777);
-    server->SendSignaling(datagram, to);
+    stranger->SendSignaling(datagram, to);
+    std::this_thread::sleep_for(100ms);
     std::vector<u8> got;
     Endpoint from;
-    ASSERT_TRUE(WaitUntil([&] { return player->RecvSignaling(0, &got, &from); }));
-    EXPECT_EQ(from, AddressOf(server));
-    std::this_thread::sleep_for(50ms);
+    EXPECT_FALSE(player->RecvSignaling(0, &got, &from));
     EXPECT_EQ(ReadAll(*in), 0u);
 }
 

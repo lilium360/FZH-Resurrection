@@ -51,12 +51,10 @@ std::string Base64(const u8* data, size_t n) {
 
 } // namespace
 
-bool StripWebSocketScheme(std::string& host) {
-    if (!host.starts_with(Scheme)) {
-        return false;
+void StripWebSocketScheme(std::string& host) {
+    if (host.starts_with(Scheme)) {
+        host.erase(0, Scheme.size());
     }
-    host.erase(0, Scheme.size());
-    return true;
 }
 
 std::string LastSocketError() {

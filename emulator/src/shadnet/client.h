@@ -56,8 +56,8 @@ static constexpr u32 LoginFeatureRoomLifecycleEvents = 1;
 static constexpr u32 LoginFeatureResume = 2;
 static constexpr u32 LoginFeatureLinks = 4;
 static constexpr u32 SHAD_MAX_PACKET_SIZE = 0x800000; // 8 MiB
-// WebSocket servers: a ping this often keeps the connection open through proxies, and a server
-// silent for the receive timeout is taken for gone.
+// A ping this often keeps the connection open through proxies, and a server silent for the receive
+// timeout is taken for gone.
 static constexpr u32 SHAD_WS_PING_INTERVAL_MS = 30000;
 static constexpr u32 SHAD_WS_RECV_TIMEOUT_MS = 90000;
 // The same for a server that keeps the session of a dropped connection: noticing soon is worth it.
@@ -412,11 +412,6 @@ public:
         return m_server_protocol_version.load();
     }
     u32 GetAddrLocal() const;
-    u32 GetAddrServer() const;
-    // True when the server is reached over WebSocket; such a server has no UDP listener.
-    bool IsWebSocket() const {
-        return m_websocket;
-    }
     bool IsMatching2Enabled() const;
     // True on the thread that reads replies. Code running there must not wait for a reply.
     static bool OnReaderThread();
@@ -532,9 +527,7 @@ private:
 
     std::mutex m_mutex_sock; // for replacing and closing it
     ShadSocketHandle m_sock = SHAD_INVALID_SOCK;
-    bool m_websocket = false;
     std::unique_ptr<WebSocketStream> m_ws;
-    std::string m_tcp_recv_error;
     std::chrono::steady_clock::time_point m_connected_since{};
     std::string m_host;
     u16 m_port = 31313;
@@ -565,7 +558,6 @@ private:
     std::thread m_thread_reader;
     std::thread m_thread_writer;
 
-    std::mutex m_mutex_send_direct;
     std::mutex m_mutex_send_queue;
     std::condition_variable m_cv_send_queue;
     Outbox m_outbox;            // this and the next two: under m_mutex_send_queue
@@ -577,7 +569,6 @@ private:
     mutable std::mutex m_mutex_bearer;
     std::string m_bearer_token;
     std::atomic<u32> m_addr_local{0};
-    std::atomic<u32> m_addr_server{0};
     std::atomic<u32> m_server_protocol_version{0};
     std::atomic<bool> m_matching2_enabled{false};
     std::atomic<bool> m_trophies_enabled{false};

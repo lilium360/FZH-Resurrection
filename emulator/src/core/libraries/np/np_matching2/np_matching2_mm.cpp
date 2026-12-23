@@ -54,11 +54,7 @@ struct PendingRequest {
 struct MmClientState {
     std::shared_ptr<ShadNet::ShadNetClient> client;
     std::mutex mutex;
-    u32 server_addr = 0;
-    u16 server_udp_port = 0;
     bool matching2_enabled = false;
-    // The server tells the players of each other with a key and every address (PlayerContact).
-    bool tells_contacts = false;
     std::map<std::string, u64, std::less<>> account_ids; // of the players met, by online id
 
     std::mutex pending_mutex;
@@ -785,8 +781,7 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
             mc.flag_attr = n.member_flag_attr;
             mc.group_id = static_cast<OrbisNpMatching2RoomGroupId>(n.member_group_id);
             mc.join_date = n.member_join_date;
-            const auto address = MeetMember(n.member_account_id, n.member_npid, n.member_addr,
-                                            static_cast<u16>(n.member_port));
+            const auto address = MeetMember(n.member_account_id, n.member_npid);
             mc.addr = address.addr;
             mc.port = address.port;
             SetNpId(mc.np_id, n.member_npid);
@@ -1295,39 +1290,14 @@ void NoteSignedOut() {
     WithJoins([](JoinTracker& joins, auto now) { joins.Left(0, "signed_out", now); });
 }
 
-void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
-                        std::string_view server_host, u16 tcp_port) {
+void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client) {
     StopPublicAddrThread();
-    const bool websocket = client && client->IsWebSocket();
-    u32 server_addr = 0;
-    u16 server_udp_port = 0;
     bool matching2_enabled = false;
     {
         std::lock_guard lock(g_mm.mutex);
         g_mm.client = client;
         g_mm.matching2_enabled = client ? client->IsMatching2Enabled() : false;
         matching2_enabled = g_mm.matching2_enabled;
-        g_mm.server_addr = client ? client->GetAddrServer() : 0;
-        if (g_mm.server_addr == 0) {
-            g_mm.server_addr = IpStringToAddr(server_host);
-        }
-        // The server's UDP port is its TCP port + 1 unless SHADPS4_SHADNET_UDP_PORT names it:
-        // some hosts hand out port numbers and cannot offer two adjacent ones.
-        u16 udp_port = static_cast<u16>(tcp_port + 1);
-        if (const char* env = std::getenv("SHADPS4_SHADNET_UDP_PORT")) {
-            if (const int value = std::atoi(env); value > 0 && value <= 0xffff) {
-                udp_port = static_cast<u16>(value);
-            }
-        }
-        g_mm.server_udp_port = matching2_enabled ? Libraries::Net::sceNetHtons(udp_port) : 0;
-        g_mm.tells_contacts = websocket;
-        if (websocket) {
-            // Nothing listens on UDP there: no ping to it.
-            g_mm.server_addr = 0;
-            g_mm.server_udp_port = 0;
-        }
-        server_addr = g_mm.server_addr;
-        server_udp_port = g_mm.server_udp_port;
     }
     LOG_INFO(Lib_NpMatching2, "ShadNet features: matching2_enabled={}", matching2_enabled);
     Net::UPnPClient::Instance().SetP2PFeaturesEnabled(matching2_enabled);
@@ -1336,7 +1306,6 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
         NpSignaling::Transport::SetTransportHooks({});
         NpSignaling::Transport::SetPeerResolver(nullptr);
         NpSignaling::Transport::SetMatching2Enabled(false);
-        NpSignaling::Transport::SetMmServerEndpoint(0, 0);
         StopMatching2SignalingRuntime();
         return;
     }
@@ -1353,26 +1322,15 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
     });
     NpSignaling::Transport::SetPeerResolver(matching2_enabled ? RequestSignalingInfos : nullptr);
     NpSignaling::Transport::SetMatching2Enabled(matching2_enabled);
-    NpSignaling::Transport::SetMmServerEndpoint(server_addr, server_udp_port);
     if (matching2_enabled) {
         Net::SetP2PSelf(client->GetUserId());
-        Net::SetP2PServer(server_addr, server_udp_port);
-        if (const char* relay = std::getenv("SHADPS4_P2P_RELAY");
-            relay != nullptr && relay[0] != '\0' && std::string_view{relay} != "off") {
-            LOG_WARNING(Lib_NpMatching2, "The relay {} is not used: only players serve them now",
-                        relay);
-        }
     } else {
         StopMatching2SignalingRuntime();
     }
     client->onRoomEvent = [](const ShadNet::NotifyRoomEvent& n) { HandleRoomEvent(n); };
     client->onRoomMessage = [](const ShadNet::NotifyRoomMessage& n) { HandleRoomMessage(n); };
     client->onPlayerContact = [](const ShadNet::PlayerContact& contact) { MeetPlayer(contact); };
-    if (!websocket) {
-        Net::ServeP2PRelay({});
-        Net::SetP2PRelays({});
-    }
-    if (matching2_enabled && websocket) {
+    if (matching2_enabled) {
         client->onRelays = [](const std::vector<ShadNet::RelayInfo>& relays,
                               const std::vector<u8>& key) {
             std::vector<Net::P2PRelay> list;
@@ -1414,8 +1372,6 @@ void ClearMmShadNetClient() {
     {
         std::lock_guard lock(g_mm.mutex);
         old_client = std::move(g_mm.client);
-        g_mm.server_addr = 0;
-        g_mm.server_udp_port = 0;
         g_mm.matching2_enabled = false;
     }
     Net::UPnPClient::Instance().SetP2PFeaturesEnabled(false);
@@ -1429,7 +1385,6 @@ void ClearMmShadNetClient() {
     NpSignaling::Transport::SetTransportHooks({});
     NpSignaling::Transport::SetPeerResolver(nullptr);
     NpSignaling::Transport::SetMatching2Enabled(false);
-    NpSignaling::Transport::SetMmServerEndpoint(0, 0);
     StopMatching2SignalingRuntime();
     {
         std::lock_guard lock(g_mm.pending_mutex);
@@ -1448,9 +1403,6 @@ void MmContextStart(OrbisNpMatching2ContextId ctx_id) {
     req.set_ctx_id(ctx_id);
     MmSubmitRequest(ctx_id, 0, ORBIS_NP_MATCHING2_CONTEXT_EVENT_STARTED, MmCommand::ContextStart,
                     MakeProtoPayload(req));
-    if (auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctx_id)) {
-        SendMatching2StunPing(*ctx);
-    }
 }
 
 s32 MmContextStop(OrbisNpMatching2ContextId ctx_id) {
@@ -1958,16 +1910,6 @@ s32 MmKickoutRoomMember(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2Reques
                            MmCommand::KickoutRoomMember, MakeProtoPayload(req));
 }
 
-u32 GetMmServerAddr() {
-    std::lock_guard lock(g_mm.mutex);
-    return g_mm.server_addr;
-}
-
-u16 GetMmServerUdpPort() {
-    std::lock_guard lock(g_mm.mutex);
-    return g_mm.server_udp_port;
-}
-
 bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16* out_port) {
     if (!out_addr || !out_port) {
         return false;
@@ -2024,8 +1966,7 @@ bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16
         const auto known = g_mm.account_ids.find(target_online_id);
         account_id = known == g_mm.account_ids.end() ? 0 : known->second;
     }
-    const auto port = static_cast<u16>(rep.target_port());
-    const auto address = MeetMember(account_id, target_online_id, rep.target_ip(), port);
+    const auto address = MeetMember(account_id, target_online_id);
     if (account_id == 0 || !Net::HasP2PContact(account_id)) {
         return false;
     }
@@ -2050,16 +1991,10 @@ std::optional<Net::P2PAddress> AddressOfPlayer(std::string_view online_id) {
                                            : std::optional{Net::P2PAddressOf(known->second)};
 }
 
-Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id, const std::string& ip,
-                           u16 port) {
-    bool tells_contacts = false;
+Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id) {
     {
         std::lock_guard lock(g_mm.mutex);
         g_mm.account_ids.insert_or_assign(std::string(online_id), account_id);
-        tells_contacts = g_mm.tells_contacts;
-    }
-    if (!tells_contacts && port != 0) {
-        Net::SetP2PContact(account_id, IpStringToAddr(ip), Net::sceNetHtons(port));
     }
     return Net::P2PAddressOf(account_id);
 }

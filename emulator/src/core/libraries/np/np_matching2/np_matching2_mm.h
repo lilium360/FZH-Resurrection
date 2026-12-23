@@ -43,8 +43,7 @@ enum class MmCommand : u16 {
     SetRoomMemberDataInternal = 116,
 };
 
-void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
-                        std::string_view server_host, u16 tcp_port);
+void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client);
 void ClearMmShadNetClient();
 bool IsMmClientRunning();
 
@@ -109,17 +108,12 @@ s32 MmSetRoomDataExternal(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2Requ
 s32 MmKickoutRoomMember(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                         const OrbisNpMatching2KickoutRoomMemberRequest& request);
 
-u32 GetMmServerAddr();
-u16 GetMmServerUdpPort();
-
 bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16* out_port);
 // Takes what the server tells of a player.
 void MeetPlayer(const ShadNet::PlayerContact& contact);
 // The address of the player with that online id; nothing for one the server never told of.
 std::optional<Net::P2PAddress> AddressOfPlayer(std::string_view online_id);
-// The address by which the title knows a player the server told of. `ip` and `port` (host order) are
-// all there is to find one by with a server that does not send contacts.
-Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id, const std::string& ip,
-                           u16 port);
+// The address by which the title knows a player the server told of.
+Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id);
 
 } // namespace Libraries::Np::NpMatching2

@@ -35,7 +35,6 @@ constexpr s32 kMatching2ConnInactive = 0;
 constexpr s32 kMatching2ConnPending = 1;
 constexpr s32 kMatching2ConnActive = 2;
 constexpr auto kMatching2EstablishDelay = std::chrono::milliseconds(1000);
-constexpr auto kStunPingInterval = std::chrono::seconds(5);
 constexpr s64 kResolveRetryUs = 500'000;
 constexpr s64 kResolveSlowRetryUs = 5'000'000; // once the title has been told
 constexpr s64 kResolveTimeoutUs = 30'000'000;
@@ -201,63 +200,6 @@ void DrainControlPackets() {
 
         ProcessSignalingPacket(buf, static_cast<u32>(rc), from_addr, from_port);
     }
-}
-
-bool PublishSignalingInfo(const OrbisNpOnlineId& online_id) {
-    if (!NpSignaling::Transport::Matching2Enabled() || online_id.data[0] == '\0') {
-        return false;
-    }
-
-    const u32 server_addr = NpSignaling::Transport::MmServerAddr();
-    const u16 server_udp = NpSignaling::Transport::MmServerUdpPort();
-    if (server_addr == 0 || server_udp == 0) {
-        return false;
-    }
-
-    NpSignaling::StunPing ping{};
-    std::memcpy(ping.online_id, online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
-    ping.local_ip = NpSignaling::Transport::AdvertisedAddr();
-
-    const int rc =
-        NpSignaling::Transport::SignalingSendTo(&ping, sizeof(ping), server_addr, server_udp);
-    LOG_DEBUG(Lib_NpSignaling, "PublishSignalingInfo: id='{}' server={:#x}:{} local_ip={:#x} rc={}",
-              OnlineIdString(online_id), server_addr, Net::sceNetNtohs(server_udp), ping.local_ip,
-              rc);
-    return rc >= 0;
-}
-
-u32 PublishSignalingInfo() {
-    std::vector<OrbisNpOnlineId> online_ids;
-    {
-        NpSignaling::SignalingMutexGuard lock;
-        for (const auto& [ctx_id, ctx] : NpHandler::GetInstance().GetSignalingState().contexts) {
-            if (ctx.active) {
-                online_ids.push_back(ctx.owner_online_id);
-            }
-        }
-    }
-
-    for (u32 id = 1; id <= NpMatching2::ContextManager::kMaxContexts; ++id) {
-        if (auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
-                static_cast<NpMatching2::OrbisNpMatching2ContextId>(id));
-            ctx && ctx->started) {
-            online_ids.push_back(ctx->online_id);
-        }
-    }
-
-    std::vector<std::string> sent;
-    u32 sent_count = 0;
-    for (const OrbisNpOnlineId& online_id : online_ids) {
-        const std::string name = OnlineIdString(online_id);
-        if (name.empty() || std::find(sent.begin(), sent.end(), name) != sent.end()) {
-            continue;
-        }
-        sent.push_back(name);
-        if (PublishSignalingInfo(online_id)) {
-            ++sent_count;
-        }
-    }
-    return sent_count;
 }
 
 void SendEchoPings() {
@@ -1356,7 +1298,6 @@ void KeepWaysToPeers() {
 void ThreadMain() {
     LOG_DEBUG(Lib_NpSignaling, "Signaling runtime thread started");
     auto& state = NpHandler::GetInstance().GetSignalingState();
-    auto last_publish = std::chrono::steady_clock::time_point{};
     while (!state.runtime_stop.load(std::memory_order_relaxed)) {
         if (!NpSignaling::Transport::EnsureTransport()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -1370,13 +1311,6 @@ void ThreadMain() {
         StepPendingConnections();
         SendEchoPings();
         SyncMatching2Peers();
-
-        if (last_publish.time_since_epoch().count() == 0 ||
-            now - last_publish >= kStunPingInterval) {
-            if (PublishSignalingInfo() != 0) {
-                last_publish = now;
-            }
-        }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }

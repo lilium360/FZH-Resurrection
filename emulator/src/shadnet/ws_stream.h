@@ -11,9 +11,9 @@
 
 namespace ShadNet {
 
-// A server address written as "ws://host" is reached over WebSocket: the same packets, one per
-// binary message. Removes the scheme from `host` and returns true for such an address.
-bool StripWebSocketScheme(std::string& host);
+// The server speaks shadNet's protocol over WebSocket, one packet per binary message. Its address
+// may be written "ws://host": removes the scheme from `host`.
+void StripWebSocketScheme(std::string& host);
 
 // Why the last socket call failed, from WSAGetLastError() or errno: "receive timed out (10060)".
 std::string LastSocketError();

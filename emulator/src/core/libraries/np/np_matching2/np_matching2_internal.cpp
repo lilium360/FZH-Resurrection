@@ -233,8 +233,7 @@ void BuildCreateJoinRoomPayloadCommon(ContextObject& ctx, CallbackPayload& p,
         mc.flag_attr = m.flag_attr();
         mc.group_id = static_cast<OrbisNpMatching2RoomGroupId>(m.group_id());
         mc.join_date = m.join_date();
-        const auto address =
-            MeetMember(m.account_id(), m.npid(), m.addr(), static_cast<u16>(m.port()));
+        const auto address = MeetMember(m.account_id(), m.npid());
         mc.addr = address.addr;
         mc.port = address.port;
         SetNpId(mc.np_id, m.npid());

@@ -654,7 +654,7 @@ Error Transport::SendPacket(std::span<const u8> packet, const Endpoint& to, bool
         }
         return Error::Ok;
     }
-    if (config_.only_players && !(server_ && *server_ == to)) {
+    if (config_.only_players) {
         return Error::Ok; // nobody we know: lost, as it would be on the way
     }
     return SendDirect(packet, to);
@@ -776,11 +776,6 @@ void Transport::SetRelayOnlyForTesting(bool on) {
     links_.SetRelayOnly(on);
 }
 
-void Transport::SetServer(const std::optional<Endpoint>& server) {
-    std::scoped_lock lock{mutex_};
-    server_ = server;
-}
-
 void Transport::OnReceive(std::span<const u8> packet, const Endpoint& from, Clock::time_point now) {
     if (std::ranges::find(plain_peers_, from) != plain_peers_.end()) {
         if (plain_.size() < MaxPlainQueue) {
@@ -791,7 +786,7 @@ void Transport::OnReceive(std::span<const u8> packet, const Endpoint& from, Cloc
     if (links_.Receive(packet, from, now)) {
         return;
     }
-    if (config_.only_players && !(server_ && *server_ == from)) {
+    if (config_.only_players) {
         return;
     }
     HandlePacket(packet, from, now);

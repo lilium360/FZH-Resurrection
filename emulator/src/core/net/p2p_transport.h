@@ -60,7 +60,7 @@ struct TransportConfig {
     // transport's lock held: they must not call back.
     std::function<void(const std::string&)> on_route;
     std::function<void()> on_trouble;
-    // Nothing goes to or comes from an address that is neither a player's nor the server's.
+    // Nothing goes to or comes from an address that is no player's.
     bool only_players = false;
     // A second socket on the same port, for the players that can be reached over IPv6.
     bool ipv6 = false;
@@ -252,8 +252,6 @@ public:
     void SetRoom(PlayerId id, const RoomOffer& offer);
     void LeaveRooms();
     void SetRelayOnlyForTesting(bool on);
-    // A service that speaks our framing from its real address: the signaling server.
-    void SetServer(const std::optional<Endpoint>& server);
 
     // A signaling round trip to a peer, shown in the periodic traffic report.
     void NoteSignalingRtt(const Endpoint& peer, Clock::duration rtt);
@@ -358,7 +356,6 @@ private:
     Links links_;
     std::map<PlayerId, std::unique_ptr<RoomSocket>> rooms_;
     std::vector<std::unique_ptr<RoomSocket>> closed_rooms_; // their threads are still to end
-    std::optional<Endpoint> server_;
     Clock::time_point links_due_ = Clock::time_point::min();
 
     std::map<Endpoint, PeerTraffic> traffic_; // empty while no game traffic flows

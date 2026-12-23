@@ -29,15 +29,6 @@ constexpr u32 kSigRetryMs = 500;
 constexpr u32 kSigPingMs = 5'000;
 
 #pragma pack(push, 1)
-struct StunPing {
-    u8 cmd = 0x01;
-    u8 online_id[16]{};
-    u32 local_ip = 0;
-};
-static_assert(sizeof(StunPing) == 21, "StunPing must be exactly 21 bytes");
-#pragma pack(pop)
-
-#pragma pack(push, 1)
 struct StunEcho {
     u32 ext_ip = 0;
     u16 ext_port = 0;

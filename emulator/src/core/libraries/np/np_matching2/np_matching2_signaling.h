@@ -14,8 +14,6 @@ struct CallbackPayload;
 void StartMatching2SignalingRuntime();
 void StopMatching2SignalingRuntime();
 
-bool SendMatching2StunPing(const ContextObject& ctx);
-
 void QueueMatching2DeadForRoomPeers(ContextObject& ctx, OrbisNpMatching2RoomId room_id,
                                     s32 error_code);
 void QueueMatching2SignalingEvent(ContextObject& ctx, OrbisNpMatching2RoomId room_id,

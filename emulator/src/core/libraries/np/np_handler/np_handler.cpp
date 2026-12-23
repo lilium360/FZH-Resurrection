@@ -84,7 +84,7 @@ void NpHandler::ResetMatching2Caches() {
 
 std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
     const std::string server_str = EmulatorSettings.GetShadNetServer();
-    // "ws://host[:port]" names a WebSocket server; the scheme stays in the returned host.
+    // "host[:port]" or "ws://host[:port]"; the scheme stays in the returned host.
     const size_t scheme_end = server_str.starts_with("ws://") ? 5 : 0;
     u16 port = scheme_end != 0 ? 80 : 31313; // default port
     if (server_str.empty()) {
@@ -381,7 +381,7 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
         Net::UPnPClient::Instance().Start();
     }
 
-    NpMatching2::SetMmShadNetClient(client, host, port);
+    NpMatching2::SetMmShadNetClient(client);
 
     // Build OrbisNpId
     {

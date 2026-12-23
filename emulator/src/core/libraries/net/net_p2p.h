@@ -39,8 +39,6 @@ void SetP2PSelf(u64 account_id);
 // "[2001:db8::1]:5".
 void SetP2PContact(u64 account_id, std::span<const u8> key,
                    const std::vector<std::string>& candidates);
-// The same from a server that knows neither keys nor more than one address.
-void SetP2PContact(u64 account_id, u32 addr, u16 port);
 bool HasP2PContact(u64 account_id);
 // The players the title has a connection with or is making one: a way to each is looked for and
 // kept, the others are let go.
@@ -53,10 +51,7 @@ struct P2PPlayerState {
 };
 std::optional<P2PPlayerState> GetP2PPlayerState(P2PAddress player);
 
-// The signaling server's UDP address, of one that has it. Network order.
-void SetP2PServer(u32 addr, u16 port);
-
-// Our address as the internet sees it: from the server's echo or a public STUN server.
+// Our address as the internet sees it, from a public STUN server.
 void SetP2PObservedAddress(u32 addr, u16 port);
 bool GetP2PObservedAddress(u32* addr, u16* port); // false when not known yet
 // More addresses of ours, for the server: those at home, and what else leads here from outside.
