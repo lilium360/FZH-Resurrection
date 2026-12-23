@@ -32,6 +32,11 @@ describe("SetSignalingAddr", () => {
             ["a.b.c.d", 1],
             [" 1.2.3.4", 1],
             ["::1", 1],
+            ["127.0.0.1", 1],
+            ["192.168.1.5", 1],
+            ["10.1.2.3", 1],
+            ["0.1.2.3", 1],
+            ["239.1.1.1", 1],
         ]) {
             expect((await report(a, addr, port)).error, `${addr}:${port}`).toBe(ErrorType.InvalidInput);
         }
@@ -123,11 +128,11 @@ describe("RequestSignalingInfos", () => {
             expect.objectContaining({ targetIp: "203.0.113.9", targetPort: 3658, targetMemberId: 0x11 }),
         );
 
-        // Like a later STUN ping, a report does not rewrite the address stored with the membership.
+        // Unlike a later STUN ping to shadNet, a report also rewrites the address the room has.
         expect((await report(c, "192.0.2.4", 5000)).error).toBe(ErrorType.NoError);
         const joined = await joinRoom(c, roomId);
         expect(joined.details.members.map((m) => [m.npid, m.addr, m.port])).toEqual([
-            [a.npid, "198.51.100.7", 0],
+            [a.npid, "203.0.113.9", 3658],
             [c.npid, "192.0.2.4", 5000],
         ]);
         expect((await roomEvent(a)).body.member).toMatchObject({ addr: "192.0.2.4", port: 5000 });

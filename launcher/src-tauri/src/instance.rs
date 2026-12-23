@@ -7,126 +7,54 @@ use crate::store::write_atomic;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-pub const SHADNET_PORT: u16 = 31313;
-pub const WEBAPI_PORT: u16 = 31315;
-pub const BACKEND_PORT: u16 = 1338;
-pub const RELAY_PORT: u16 = 31316;
-
-/// The scheme of a server that offers everything on one HTTP origin.
+/// The port of an address that names none.
+pub const SERVER_PORT: u16 = 31313;
+/// An address with this scheme that names no port is on `WEB_PORT`.
 pub const WEB_SCHEME: &str = "ws://";
 pub const WEB_PORT: u16 = 80;
 
-/// Where the online services of one server listen. An address is `host`, with the standard ports,
-/// or `host:game:matching:webapi:backend:relay` for a host that hands out its own port numbers
-/// (TCP game, UDP matching, TCP WebAPI, TCP backend, UDP relay), or `ws://host[:port]` for a
-/// server that takes the game protocol over WebSocket and the WebAPI and backend over HTTP on one
-/// port (80 unless given): it has no UDP port and no relay of its own. Any form may end in
-/// `/relayhost[:port]` for a relay on another machine (port 31316 unless given), or a list of
-/// them separated by `,` (at most `MAX_RELAYS`, no duplicates): the emulator registers with all
-/// and agrees with each peer on one. The relay port of the first part is then unused. `/` and
-/// `,` cannot appear in a host name.
+/// Where a server listens. One port has everything: the game protocol over WebSocket, the WebAPI,
+/// the backend and the avatars over HTTP. An address is `host` (port 31313), `host:port`,
+/// `ws://host` (port 80) or `ws://host:port`. The addresses older launchers saved still parse: of
+/// `host:game:matching:webapi:backend:relay` the first port counts, and what follows a `/` (the
+/// relays) is ignored.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Server {
     pub host: String,
-    pub game: u16,
-    pub matching: u16,
-    pub webapi: u16,
-    pub backend: u16,
-    pub relays: Vec<(String, u16)>,
-    /// A `ws://` server; `matching` is then 0.
-    pub web: bool,
-}
-
-/// The emulator uses no more than this many relays.
-pub const MAX_RELAYS: usize = 8;
-
-fn port(p: &str) -> Option<u16> {
-    p.parse::<u16>().ok().filter(|&n| n != 0)
+    pub port: u16,
 }
 
 impl Server {
-    fn standard_at(host: &str) -> Server {
-        Server {
-            host: host.to_string(),
-            game: SHADNET_PORT,
-            matching: SHADNET_PORT + 1,
-            webapi: WEBAPI_PORT,
-            backend: BACKEND_PORT,
-            relays: vec![(host.to_string(), RELAY_PORT)],
-            web: false,
-        }
-    }
-
-    fn web_at(host: &str, port: u16) -> Server {
-        Server { host: host.to_string(), game: port, matching: 0, webapi: port, backend: port, relays: Vec::new(), web: true }
-    }
-
     pub fn parse(address: &str) -> Option<Server> {
         let (web, rest) = match address.strip_prefix(WEB_SCHEME) {
             Some(rest) => (true, rest),
             None => (false, address),
         };
-        let (services, relay) = match rest.split_once('/') {
-            Some((s, r)) => (s, Some(r)),
-            None => (rest, None),
-        };
-        let mut parts = services.split(':');
+        let mut parts = rest.split('/').next()?.split(':');
         let host = parts.next().filter(|h| crate::settings::valid_host(h))?;
-        let ports = parts.map(port).collect::<Option<Vec<_>>>()?;
-        let mut server = match ports[..] {
-            [] if web => Server::web_at(host, WEB_PORT),
-            [one] if web => Server::web_at(host, one),
-            _ if web => return None,
-            [] => Server::standard_at(host),
-            [game, matching, webapi, backend, relay] => Server {
-                game,
-                matching,
-                webapi,
-                backend,
-                relays: vec![(host.to_string(), relay)],
-                ..Server::standard_at(host)
-            },
+        let ports = parts.map(|p| p.parse::<u16>().ok().filter(|&n| n != 0)).collect::<Option<Vec<_>>>()?;
+        let port = match ports[..] {
+            [] if web => WEB_PORT,
+            [] => SERVER_PORT,
+            [port] => port,
+            [port, _, _, _, _] if !web => port,
             _ => return None,
         };
-        if let Some(list) = relay {
-            let mut relays: Vec<(String, u16)> = Vec::new();
-            for entry in list.split(',') {
-                let (relay_host, relay_port) = match entry.split_once(':') {
-                    Some((h, p)) => (h, port(p)?),
-                    None => (entry, RELAY_PORT),
-                };
-                if !crate::settings::valid_host(relay_host)
-                    || relays.iter().any(|(h, p)| h.eq_ignore_ascii_case(relay_host) && *p == relay_port)
-                {
-                    return None;
-                }
-                relays.push((relay_host.to_string(), relay_port));
-            }
-            if relays.len() > MAX_RELAYS {
-                return None;
-            }
-            server.relays = relays;
-        }
-        Some(server)
+        Some(Server { host: host.to_string(), port })
     }
 
     /// An address that does not parse is taken as a bare host (an IPv6 literal, for one).
     pub fn of(address: &str) -> Server {
-        Server::parse(address).unwrap_or_else(|| Server::standard_at(address))
+        Server::parse(address).unwrap_or_else(|| Server { host: address.to_string(), port: SERVER_PORT })
     }
 
-    /// The address without its relay part: what the mod pak needs.
-    pub fn services(address: &str) -> &str {
-        let scheme = if address.starts_with(WEB_SCHEME) { WEB_SCHEME.len() } else { 0 };
-        address[scheme..].find('/').map_or(address, |at| &address[..scheme + at])
-    }
-
-    /// `relayhost:port[,relayhost:port...]` when the emulator cannot find the relays by itself:
-    /// without it the emulator uses one relay at the shadNet host, port 31316, and none for a
-    /// `ws://` server.
-    pub fn relay_override(&self) -> Option<String> {
-        (!(self.web && self.relays.is_empty()) && self.relays != [(self.host.clone(), RELAY_PORT)])
-            .then(|| self.relays.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>().join(","))
+    /// The one way this server is written in the settings and in the mod pak's inputs.
+    pub fn address(&self) -> String {
+        match self.port {
+            WEB_PORT => format!("{WEB_SCHEME}{}", self.host),
+            SERVER_PORT => self.host.clone(),
+            port => format!("{}:{port}", self.host),
+        }
     }
 }
 
@@ -149,9 +77,8 @@ pub fn edit_config(config: Value, settings: &Settings, server: &str) -> Value {
     general.insert("shad_net_enabled".into(), json!(true));
     general.insert("connected_to_network".into(), json!(true));
     let at = Server::of(server);
-    let scheme = if at.web { WEB_SCHEME } else { "" };
-    general.insert("shadnet_server".into(), json!(format!("{scheme}{}:{}", at.host, at.game)));
-    general.insert("shadnet_webapi_server".into(), json!(format!("http://{}:{}", at.host, at.webapi)));
+    general.insert("shadnet_server".into(), json!(format!("{WEB_SCHEME}{}:{}", at.host, at.port)));
+    general.insert("shadnet_webapi_server".into(), json!(format!("http://{}:{}", at.host, at.port)));
     let input = section(&mut root, "Input");
     input.insert("use_special_pad".into(), json!(!settings.scripted_pad));
     input.insert("special_pad_class".into(), json!(9));
@@ -163,18 +90,16 @@ pub fn edit_config(config: Value, settings: &Settings, server: &str) -> Value {
     Value::Object(root)
 }
 
-/// The shadNet WebAPI stays on the shadNet server; every other HTTP request of the game goes to the backend.
+/// Every HTTP request of the game goes to the server, whatever host it names.
 pub fn edit_host_overrides(existing: Value, server: &str) -> Value {
     let mut map = match existing {
         Value::Object(m) => m,
         _ => Map::new(),
     };
     let at = Server::of(server);
-    let webapi = format!("{}:{}", at.host, at.webapi);
-    // An entry that maps a host to itself is the WebAPI exemption of an earlier server.
+    // Older launchers kept the WebAPI's port out of the "*" with an entry that maps it to itself.
     map.retain(|k, v| k == "*" || v.as_str() != Some(format!("http://{k}").as_str()));
-    map.insert(webapi.clone(), json!(format!("http://{webapi}")));
-    map.insert("*".into(), json!(format!("http://{}:{}", at.host, at.backend)));
+    map.insert("*".into(), json!(format!("http://{}:{}", at.host, at.port)));
     Value::Object(map)
 }
 
@@ -300,8 +225,8 @@ mod tests {
         });
         let s = Settings { microphone: "off".into(), ..Settings::default() };
         let after = edit_config(before, &s, "10.0.0.7");
-        assert_eq!(after["General"]["shadnet_server"], "10.0.0.7:31313");
-        assert_eq!(after["General"]["shadnet_webapi_server"], "http://10.0.0.7:31315");
+        assert_eq!(after["General"]["shadnet_server"], "ws://10.0.0.7:31313");
+        assert_eq!(after["General"]["shadnet_webapi_server"], "http://10.0.0.7:31313");
         assert_eq!(after["General"]["shad_net_enabled"], true);
         assert_eq!(after["General"]["connected_to_network"], true);
         assert_eq!(after["General"]["volume_slider"], 80);
@@ -319,7 +244,7 @@ mod tests {
     fn config_from_nothing() {
         let after = edit_config(Value::Null, &Settings { scripted_pad: true, ..Settings::default() }, "127.0.0.1");
         assert_eq!(after["Input"]["use_special_pad"], false);
-        assert_eq!(after["General"]["shadnet_server"], "127.0.0.1:31313");
+        assert_eq!(after["General"]["shadnet_server"], "ws://127.0.0.1:31313");
     }
 
     #[test]
@@ -336,75 +261,60 @@ mod tests {
 
     #[test]
     fn host_overrides_replace_server() {
+        // As a launcher that knew five ports left it.
         let before = json!({"_note": "x", "127.0.0.1:31315": "http://127.0.0.1:31315", "*": "http://127.0.0.1:1338"});
         let after = edit_host_overrides(before, "host.example");
-        assert_eq!(
-            after,
-            json!({"_note": "x", "host.example:31315": "http://host.example:31315", "*": "http://host.example:1338"})
-        );
-        assert_eq!(edit_host_overrides(Value::Null, "127.0.0.1")["*"], "http://127.0.0.1:1338");
-        let earlier = json!({"127.0.0.1:31315": "http://127.0.0.1:31315", "*": "http://127.0.0.1:1338"});
-        let custom = edit_host_overrides(earlier, "box.example:40001:40002:40003:40004:40001");
-        assert_eq!(custom, json!({"box.example:40003": "http://box.example:40003", "*": "http://box.example:40004"}));
+        assert_eq!(after, json!({"_note": "x", "*": "http://host.example:31313"}));
+        assert_eq!(edit_host_overrides(after, "ws://play.example"), json!({"_note": "x", "*": "http://play.example:80"}));
+        assert_eq!(edit_host_overrides(Value::Null, "127.0.0.1"), json!({"*": "http://127.0.0.1:31313"}));
     }
 
     #[test]
     fn server_addresses() {
-        let plain = Server::parse("10.0.0.7").unwrap();
-        assert_eq!((plain.game, plain.matching, plain.webapi, plain.backend), (31313, 31314, 31315, 1338));
-        assert_eq!((plain.relays.clone(), plain.relay_override()), (vec![("10.0.0.7".to_string(), 31316)], None));
-        let custom = Server::parse("box.example:40001:40002:40003:40004:40001").unwrap();
-        assert_eq!((custom.host.as_str(), custom.game, custom.matching, custom.webapi, custom.backend), ("box.example", 40001, 40002, 40003, 40004));
-        assert_eq!(custom.relay_override().as_deref(), Some("box.example:40001"));
-        let apart = Server::parse("play.example/relay.example").unwrap();
-        assert_eq!((apart.host.as_str(), apart.game, apart.backend), ("play.example", 31313, 1338));
-        assert_eq!(apart.relay_override().as_deref(), Some("relay.example:31316"));
-        let both = Server::parse("box.example:40001:40002:40003:40004:40005/relay.example:9000").unwrap();
-        assert_eq!((both.matching, both.relays), (40002, vec![("relay.example".to_string(), 9000)]));
-        assert_eq!(Server::parse("10.0.0.7/10.0.0.7").unwrap().relay_override(), None);
-        assert_eq!(Server::services("box.example:1:2:3:4:5/relay.example:9"), "box.example:1:2:3:4:5");
-        assert_eq!(Server::services("box.example"), "box.example");
+        for (typed, host, port, address) in [
+            ("play.example", "play.example", 31313, "play.example"),
+            ("play.example:31313", "play.example", 31313, "play.example"),
+            ("ws://play.example:31313", "play.example", 31313, "play.example"),
+            ("ws://play.example", "play.example", 80, "ws://play.example"),
+            ("ws://play.example:80", "play.example", 80, "ws://play.example"),
+            ("play.example:80", "play.example", 80, "ws://play.example"),
+            ("10.0.0.7:8787", "10.0.0.7", 8787, "10.0.0.7:8787"),
+            ("ws://10.0.0.7:8787", "10.0.0.7", 8787, "10.0.0.7:8787"),
+            // Saved by older launchers.
+            ("box.example:40001:40002:40003:40004:40005", "box.example", 40001, "box.example:40001"),
+            ("box.example:31313:31314:31315:1338:31316", "box.example", 31313, "box.example"),
+            ("box.example:40001:40002:40003:40004:40005/relay.example:9000", "box.example", 40001, "box.example:40001"),
+            ("play.example/eu.example,us.example:9000", "play.example", 31313, "play.example"),
+            ("ws://play.example/eu.example", "play.example", 80, "ws://play.example"),
+            ("ws://play.example:8787/eu.example", "play.example", 8787, "play.example:8787"),
+            ("play.example/", "play.example", 31313, "play.example"),
+        ] {
+            let server = Server::parse(typed).unwrap_or_else(|| panic!("{typed}"));
+            assert_eq!((server.host.as_str(), server.port, server.address().as_str()), (host, port, address), "{typed}");
+            assert_eq!(Server::parse(address), Some(server), "{address} is the same server");
+        }
         for bad in [
-            "", "a b", "host:1", "host:1:2:3:4", "host:1:2:3:4:0", "host:1:2:3:4:70000", "host:1:2:3:4:5:6",
-            "host/", "/relay", "host/relay:", "host/relay:0", "host/relay:1:2", "host/a/b", "host/a b",
-            "host:1:2:3:4/relay",
-            "host/r1,", "host/,r1", "host/r1,,r2", "host/r1, r2", "host/r1 ,r2", "host/r1,r2:0", "host/r1,r2:x",
-            "host/r1,R1", "host/r1,r1:31316", "host/r1:9,r1:9", "host/1,2,3,4,5,6,7,8,9", "host,r1", "host/r1;r2",
+            "", "a b", "host:", "host:0", "host:70000", "host:x", "host:1:2", "host:1:2:3", "host:1:2:3:4", "host:1:2:3:4:0",
+            "host:1:2:3:4:70000", "host:1:2:3:4:5:6", "host:1:2:3:4/relay", "/relay", "host,r1", "::1",
+            "ws://", "ws://a b", "ws://host:0", "ws://host:1:2", "ws://host:1:2:3:4:5", "ws:/host", "wss://host", "http://host",
         ] {
             assert_eq!(Server::parse(bad), None, "{bad}");
         }
-        assert_eq!(Server::of("::1").host, "::1");
-        let list = Server::parse("play.example/eu.example,us.example:9000,10.0.0.9").unwrap();
-        assert_eq!(list.relay_override().as_deref(), Some("eu.example:31316,us.example:9000,10.0.0.9:31316"));
-        assert_eq!(Server::services("play.example/eu.example,us.example:9000"), "play.example");
-        let same_host = Server::parse("play.example/play.example,us.example").unwrap();
-        assert_eq!(same_host.relay_override().as_deref(), Some("play.example:31316,us.example:31316"));
-        assert_eq!(Server::parse("play.example/r1:9,r1:10").unwrap().relays.len(), 2);
-        assert!(Server::parse("h/1,2,3,4,5,6,7,8").is_some());
-        let config = edit_config(Value::Null, &Settings::default(), "box.example:40001:40002:40003:40004:40001");
-        assert_eq!(config["General"]["shadnet_server"], "box.example:40001");
-        assert_eq!(config["General"]["shadnet_webapi_server"], "http://box.example:40003");
+        assert_eq!(Server::of("::1"), Server { host: "::1".into(), port: 31313 });
     }
 
     #[test]
-    fn web_server_addresses() {
-        let web = Server::parse("ws://play.example").unwrap();
-        assert_eq!((web.host.as_str(), web.game, web.matching, web.webapi, web.backend, web.web), ("play.example", 80, 0, 80, 80, true));
-        assert_eq!((web.relays.len(), web.relay_override()), (0, None));
-        assert!(!Server::parse("play.example").unwrap().web);
-        assert_eq!(Server::parse("ws://play.example:8787").unwrap().backend, 8787);
-        let relayed = Server::parse("ws://play.example/eu.example,us.example:9000").unwrap();
-        assert_eq!((relayed.web, relayed.relay_override().as_deref()), (true, Some("eu.example:31316,us.example:9000")));
-        assert_eq!(Server::services("ws://play.example:8787/eu.example"), "ws://play.example:8787");
-        assert_eq!(Server::services("ws://play.example"), "ws://play.example");
-        for bad in ["ws://", "ws://a b", "ws://host:0", "ws://host:1:2", "ws://host:1:2:3:4:5", "ws:/host", "wss://host", "http://host", "ws://host/"] {
-            assert_eq!(Server::parse(bad), None, "{bad}");
+    fn config_names_the_one_port_of_the_server() {
+        for (address, at) in [
+            ("play.example", "play.example:31313"),
+            ("ws://play.example", "play.example:80"),
+            ("play.example:8787", "play.example:8787"),
+            ("box.example:40001:40002:40003:40004:40005/relay.example", "box.example:40001"),
+        ] {
+            let general = &edit_config(Value::Null, &Settings::default(), address)["General"];
+            assert_eq!(general["shadnet_server"], format!("ws://{at}"), "{address}");
+            assert_eq!(general["shadnet_webapi_server"], format!("http://{at}"), "{address}");
         }
-        let config = edit_config(Value::Null, &Settings::default(), "ws://play.example/eu.example");
-        assert_eq!(config["General"]["shadnet_server"], "ws://play.example:80");
-        assert_eq!(config["General"]["shadnet_webapi_server"], "http://play.example:80");
-        let overrides = edit_host_overrides(json!({"old.example:31315": "http://old.example:31315"}), "ws://play.example");
-        assert_eq!(overrides, json!({"play.example:80": "http://play.example:80", "*": "http://play.example:80"}));
     }
 
     #[test]

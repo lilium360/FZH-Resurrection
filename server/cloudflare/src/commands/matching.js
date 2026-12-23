@@ -1,9 +1,12 @@
 import { reply } from "../dispatcher.js";
+import { MAX_REPORTS_PER_SESSION, validJoinReport } from "../joinreport.js";
 import { createJoinResponse } from "../matching/build.js";
 import {
     allHandleLifecycle,
     sendRoomDestroyed,
     sendRoomEventToTarget,
+    contactsIn,
+    sendContactToRoom,
     sendRoomMemberEvent,
     sendRoomOwnerChanged,
 } from "../matching/events.js";
@@ -20,7 +23,7 @@ import {
     removeLeaver,
 } from "../matching/room.js";
 import { big, decodeProto, encodeProto, shadnet, u64 } from "../proto.js";
-import { ErrorType } from "../protocol.js";
+import { Command, ErrorType } from "../protocol.js";
 import { getSession, onlineSockets, setSession } from "../session.js";
 
 // Room lifecycle commands of cmd_matching.cpp: context, create, join, leave, kick, and the
@@ -124,6 +127,7 @@ export function createRoom({ hub, ws, session, reader }) {
         joinDate: timestampUsec(),
         teamId: req.teamId & 0xff,
     });
+    owner.natType = session.natType ?? 0;
     owner.flagAttr = MEMBER_FLAG_OWNER;
     if (room.groups.length > 0) {
         let group = room.groups[0];
@@ -207,6 +211,7 @@ export function joinRoom({ hub, ws, session, reader }) {
             return reply(ErrorType.Blocked);
         }
     }
+    joiner.natType = session.natType ?? 0;
     joiner.joinDate = timestampUsec();
     joiner.teamId = req.teamId & 0xff;
     if (req.memberBinAttrs.length > 0) {
@@ -226,8 +231,9 @@ export function joinRoom({ hub, ws, session, reader }) {
         maxSlots: room.maxSlot,
         flags: room.flagAttr,
         curMembers,
-        details: createJoinResponse(room, joiner),
+        details: createJoinResponse(room, joiner, contactsIn(hub, room, session)),
     });
+    sendContactToRoom(hub, room, session);
     sendRoomMemberEvent(hub, m.ctxId, room, RoomEvent.MemberJoined, EventCause.ServerOperation, joiner, session.npid);
     return reply(ErrorType.NoError, body);
 }
@@ -262,19 +268,20 @@ function leave(hub, session, room, reason, cause) {
 }
 
 // ResetMatchingRoomState.
-function resetRoom(ws, session, roomId) {
+function resetRoom(hub, ws, session, roomId) {
     if (roomId !== 0 && session.matching.roomId === roomId) {
         session.matching.roomId = 0;
         setSession(ws, session);
+        hub.connections.save(session);
     }
 }
 
 // ResetMatchingRoomState for the members of a room that ended under them.
 function forgetRoom(hub, room) {
-    const online = onlineSockets(hub.ctx);
+    const online = onlineSockets(hub.connections);
     for (const m of room.members.values()) {
         const ws = online.get(m.npid);
-        if (ws) resetRoom(ws, getSession(ws), room.roomId);
+        if (ws) resetRoom(hub, ws, getSession(ws), room.roomId);
     }
 }
 
@@ -284,8 +291,21 @@ export function leaveRoom({ hub, ws, session, reader }) {
     const room = hub.matching.get(session.matching.keyId, big(req.roomId));
     if (!room || !findByNpid(room, session.npid)) return reply(ErrorType.RoomMissing);
     leave(hub, session, room, "leave", EventCause.Leave);
-    resetRoom(ws, session, room.roomId);
+    resetRoom(hub, ws, session, room.roomId);
     return reply(ErrorType.NoError, encodeProto(shadnet.LeaveRoomReply, { roomId: req.roomId }));
+}
+
+// The player's own word on a join, only ever counted.
+export function reportJoin({ hub, ws, session, reader }) {
+    const req = decodeProto(shadnet.ReportJoinRequest, reader);
+    if (!req) return reply(ErrorType.Malformed);
+    if (!validJoinReport(req)) return reply(ErrorType.InvalidInput);
+    const reports = session.joinReports ?? 0;
+    if (reports >= MAX_REPORTS_PER_SESSION) return reply(ErrorType.TooSoon);
+    session.joinReports = reports + 1;
+    setSession(ws, session);
+    hub.joinReports.record(req);
+    return reply(ErrorType.NoError);
 }
 
 export function kickoutRoomMember({ hub, session, reader }) {
@@ -319,6 +339,30 @@ export function kickoutRoomMember({ hub, session, reader }) {
         target.npid,
     );
     return reply(ErrorType.NoError, encodeProto(shadnet.KickoutRoomMemberReply, { roomId: req.roomId }));
+}
+
+// The kept reply to a repeated create or join, with the room as it is now: its client did not know of
+// the room when what happened there since was told. Other replies stay as they are.
+export function roomNow(hub, session, command, kept) {
+    const type = { [Command.CreateRoom]: shadnet.CreateRoomReply, [Command.JoinRoom]: shadnet.JoinRoomReply }[command];
+    if (!type || kept.error !== ErrorType.NoError) return kept;
+    const old = type.decode(kept.body.subarray(4)); // after the size
+    const room = hub.matching.get(session.matching.keyId, big(old.roomId));
+    const me = room && findByNpid(room, session.npid);
+    if (!me) return reply(ErrorType.RoomMissing);
+    return reply(
+        ErrorType.NoError,
+        encodeProto(type, { ...old, flags: room.flagAttr, curMembers: room.members.size, details: createJoinResponse(room, me, contactsIn(hub, room, session)) }),
+    );
+}
+
+// The rooms the player is in, each as its reply to a join would tell it now.
+export function roomsOf(hub, session) {
+    return hub.matching
+        .list(session.matching.keyId)
+        .map((room) => [room, findByNpid(room, session.npid)])
+        .filter(([, me]) => me)
+        .map(([room, me]) => createJoinResponse(room, me, contactsIn(hub, room, session)));
 }
 
 // CleanupMatchingOnDisconnect, only with a started context. Every room the user is in is left, as

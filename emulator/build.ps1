@@ -17,7 +17,10 @@ param(
     [string]$BuildType = 'Release',
     [int]$Jobs = [Environment]::ProcessorCount,
     [switch]$Configure,
-    [switch]$KeepGoing
+    [switch]$KeepGoing,
+    # Other targets instead of the emulator and its checks, and more options for CMake (test-net.ps1).
+    [string[]]$Targets = @(),
+    [string[]]$CMakeOptions = @()
 )
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
@@ -65,11 +68,15 @@ if ($Configure -or -not (Test-Path (Join-Path $BuildDir 'build.ninja'))) {
         "-DCMAKE_BUILD_TYPE=$BuildType" `
         '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL' `
         '-DENABLE_DISCORD_RPC=OFF' '-DENABLE_UPDATER=OFF' '-DENABLE_OPENXR=ON' `
-        '-DALSOFT_UPDATE_BUILD_VERSION=OFF'
+        '-DALSOFT_UPDATE_BUILD_VERSION=OFF' @CMakeOptions
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 $extra = if ($KeepGoing) { @('--', '-k', '0') } else { @() }
+if ($Targets) {
+    & $cmake --build $BuildDir --target @Targets --parallel $Jobs @extra
+    exit $LASTEXITCODE
+}
 & $cmake --build $BuildDir --target shadps4 vr_checks input_checks --parallel $Jobs @extra
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & (Join-Path $BuildDir 'vr_checks.exe')

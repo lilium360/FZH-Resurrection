@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 #include "common/types.h"
+#include "shadnet/outbox.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -35,6 +36,11 @@ static constexpr ShadSocketHandle SHAD_INVALID_SOCK = -1;
 #define SHAD_CLOSE(s) ::close(s)
 #endif
 
+namespace shadnet {
+class ReportJoinRequest;
+class PlayerContact;
+}
+
 namespace ShadNet {
 
 // Protocol constants
@@ -45,13 +51,20 @@ static constexpr u32 SHAD_CONNECT_MAX_ATTEMPTS = 4;
 static constexpr u32 SHAD_CONNECT_RETRY_BACKOFF_MS =
     1000; // base backoff, doubled per retry (cap 8s)
 static constexpr u32 SHAD_PROTOCOL_VERSION = 1;
-// LoginRequest.features: the room events beyond upstream shadNet's that this client handles.
+// LoginRequest.features: what this client does beyond upstream shadNet's protocol.
 static constexpr u32 LoginFeatureRoomLifecycleEvents = 1;
+static constexpr u32 LoginFeatureResume = 2;
+static constexpr u32 LoginFeatureLinks = 4;
 static constexpr u32 SHAD_MAX_PACKET_SIZE = 0x800000; // 8 MiB
-// WebSocket servers: a ping this often keeps the connection open through proxies, and a server
-// silent for the receive timeout is taken for gone.
+// A ping this often keeps the connection open through proxies, and a server silent for the receive
+// timeout is taken for gone.
 static constexpr u32 SHAD_WS_PING_INTERVAL_MS = 30000;
 static constexpr u32 SHAD_WS_RECV_TIMEOUT_MS = 90000;
+// The same for a server that keeps the session of a dropped connection: noticing soon is worth it.
+static constexpr u32 SHAD_KEEP_ALIVE_INTERVAL_MS = 10000;
+static constexpr u32 SHAD_KEEP_ALIVE_TIMEOUT_MS = 25000;
+// Connecting again must not spend the time the server gives us on one lost packet.
+static constexpr u32 SHAD_RESUME_CONNECT_TIMEOUT_MS = 4000;
 static constexpr char SHAD_WS_PATH[] = "/shadnet";
 
 class WebSocketStream;
@@ -131,6 +144,8 @@ enum class CommandType : u16 {
     // Not in upstream shadNet: servers without a UDP listener are told our public UDP address.
     SetSignalingAddr = 1000,
     GetRelays = 1001,
+    ReportJoin = 1002,
+    AskHostedRoom = 1003,
 };
 
 enum class NotificationType : u16 {
@@ -143,6 +158,11 @@ enum class NotificationType : u16 {
     WebApiPushEvent = 17,    // Generic NP WebApi push event
     ServiceUnavailable = 18, // Server refused a service (e.g. matchmaking full)
     ClientRejected = 19,     // Server is signing this client out (e.g. version not accepted)
+    // Not in upstream shadNet: how to reach a player in one of our rooms, and somebody about to use
+    // the relay we serve.
+    PeerAddress = 1000,
+    RelayClient = 1001,
+    HostedRoom = 1002,
 };
 
 enum class ErrorType : uint8_t {
@@ -181,6 +201,7 @@ enum class ErrorType : uint8_t {
     CondFail = 32,
     Unsupported = 33,
     TooLarge = 34, // TSS file on the server exceeds the slot's documented maximum
+    ClientTooOld = 35, // not in upstream shadNet; a NotifyClientRejected came before it
 };
 
 enum class ShadNetState {
@@ -213,6 +234,17 @@ struct LoginResult {
     std::vector<std::string> requestsSent;
     std::vector<std::string> requestsReceived;
     std::vector<std::string> blocked;
+    bool resumed = false; // the session goes on after a dropped connection
+};
+
+// A room for us and another player alone on a hosted relay.
+struct HostedRoom {
+    u64 account_id = 0; // the other player's
+    std::string relay;  // host name or address
+    u16 port = 0;
+    std::string room;
+    std::string secret;
+    bool is_host = false;
 };
 
 struct NotifyFriendQuery {
@@ -290,11 +322,47 @@ struct NotifyRoomEvent {
     u32 member_nat_type = 0;
     u32 member_flag_attr = 0;
     u32 member_group_id = 0;
-    std::string member_addr;
-    u32 member_port = 0;
     std::vector<MatchingBinAttr> member_bin_attrs;
 
     std::vector<MatchingBinAttr> bin_attrs;
+};
+
+// How to reach another player: addresses to try and the key that only the two of us have.
+struct PlayerContact {
+    u64 account_id = 0;
+    std::string npid;
+    std::vector<u8> key;
+    std::vector<std::string> candidates; // "1.2.3.4:5" or "[2001:db8::1]:5"
+};
+PlayerContact MakePlayerContact(const shadnet::PlayerContact& pb);
+
+// A relay that another player serves, with our ticket for it.
+struct RelayInfo {
+    u64 account_id = 0;
+    std::string addr; // dotted IPv4
+    u16 port = 0;     // host order
+    u32 expires = 0;
+    std::vector<u8> ticket;
+};
+
+// What the server is told of our own addresses.
+struct OwnAddresses {
+    std::string addr; // dotted IPv4, as a STUN server sees it
+    u16 port = 0;     // host order
+    std::vector<std::string> home;
+    std::vector<std::string> more;
+    u32 nat_type = 0; // 1 open, 2 moderate, 3 strict; 0 not known yet
+    bool operator==(const OwnAddresses&) const = default;
+};
+
+// A room the player is in, as the server has it when a session is resumed.
+struct RoomState {
+    u64 room_id = 0;
+    u32 owner_member_id = 0;
+    u32 flags = 0;
+    u64 passwd_slot_mask = 0;
+    std::vector<MatchingBinAttr> bin_attrs;
+    std::vector<NotifyRoomEvent> members; // only the member fields are set
 };
 
 struct NotifyRoomMessage {
@@ -322,10 +390,14 @@ public:
     void Start(const std::string& host, u16 port, const std::string& npid,
                const std::string& password, const std::string& token = {});
     void Stop();
+    // Tells the server that the player is leaving, so that it does not keep the place in the rooms
+    // for a connection that will not come back. Waits up to half a second for it to hang up.
+    void SignOff();
 
     ShadNetState WaitForConnection();
     ShadNetState WaitForAuthenticated();
 
+    // Both stay true while a dropped connection is being resumed.
     bool IsConnected() const;
     bool IsAuthenticated() const;
     ShadNetState GetState() const;
@@ -338,11 +410,6 @@ public:
         return m_server_protocol_version.load();
     }
     u32 GetAddrLocal() const;
-    u32 GetAddrServer() const;
-    // True when the server is reached over WebSocket; such a server has no UDP listener.
-    bool IsWebSocket() const {
-        return m_websocket;
-    }
     bool IsMatching2Enabled() const;
     // True on the thread that reads replies. Code running there must not wait for a reply.
     static bool OnReaderThread();
@@ -369,8 +436,17 @@ public:
     std::function<void(const NotifyWebApiPushEvent&)> onWebApiPushEvent;
     std::function<void(const NotifyServiceUnavailable&)> onServiceUnavailable;
     std::function<void(const NotifyClientRejected&)> onClientRejected;
-    // The answer to GetRelays: dotted IPv4 address and port (host order) of each relay.
-    std::function<void(const std::vector<std::pair<std::string, u16>>&)> onRelays;
+    // The connection dropped and is being resumed; nothing else changes until it is given up.
+    std::function<void()> onConnectionLost;
+    // It is back. `rooms` are those the player is in, as they are now: events may have been missed.
+    std::function<void(const std::vector<RoomState>& rooms)> onResumed;
+    // A player who enters one of our rooms, or who has new addresses.
+    std::function<void(const PlayerContact&)> onPlayerContact;
+    // The answer to GetRelays, and the key of the tickets for the relay we serve, if we do.
+    std::function<void(const std::vector<RelayInfo>&, const std::vector<u8>& key)> onRelays;
+    // Somebody at this address (dotted IPv4, port in host order) is about to use our relay.
+    std::function<void(const std::string& addr, u16 port)> onRelayClient;
+    std::function<void(const HostedRoom&)> onHostedRoom;
     // Async reply callback.
     //   cmd    —command this reply is for (matches the request's cmd)
     //   pkt_id —packet id echoed back from the original request header
@@ -395,18 +471,34 @@ public:
     u64 LookupOnlineId(const std::string& npid);
     // Single-use authorization code for a game's backend (sceNpAuthGetAuthorizationCode)
     u64 GetAuthorizationCode(const std::string& client_id, const std::string& scope);
-    // Our public UDP address as a STUN server sees it. addr is dotted IPv4, port in host order.
-    u64 SetSignalingAddr(const std::string& addr, u16 port);
+    u64 SetSignalingAddr(const OwnAddresses& own);
     // Asks for the relays other players serve, saying whether we serve one ourselves and which
     // of the relays listed before answered us. The answer comes through onRelays.
     u64 GetRelays(bool serving, const std::vector<std::pair<std::string, u16>>& reachable);
+    // Nothing leads to this player: asks for a room on the hosted relay, which comes to both through
+    // onHostedRoom. `last_room` is the one we were in before.
+    u64 AskHostedRoom(u64 account_id, const std::string& last_room);
+    // How a join of another player's room went, for the server's statistics.
+    u64 ReportJoin(const shadnet::ReportJoinRequest& report);
 
 private:
+    enum class ResumeResult { Waiting, Resumed, Refused };
+
     void ConnectThread();
     void ReaderThread();
     void WriterThread();
-    bool DoConnect();
+    bool ReadPacket();
+    // Gets a dropped connection back while the server keeps the session. Runs on the reader thread.
+    bool Resume();
+    void HandleResumeReply(const std::vector<u8>& payload);
+    bool SendLogin(const std::string& resume_token);
+    bool DoConnect(u32 timeout_ms = SHAD_CONNECT_TIMEOUT_MS);
     void DoDisconnect();
+    void ShutdownSocket();
+    void SetRecvTimeout(u32 timeout_ms);
+    u32 PingIntervalMs() const {
+        return m_can_resume ? SHAD_KEEP_ALIVE_INTERVAL_MS : SHAD_WS_PING_INTERVAL_MS;
+    }
     bool RecvN(u8* buf, u32 n);
     bool SendAll(const std::vector<u8>& data);
     // For the log when the connection drops: why, when, and how long it had lasted.
@@ -431,10 +523,9 @@ private:
     static u32 GetLE32(const u8* p);
     static u64 GetLE64(const u8* p);
 
+    std::mutex m_mutex_sock; // for replacing and closing it
     ShadSocketHandle m_sock = SHAD_INVALID_SOCK;
-    bool m_websocket = false;
     std::unique_ptr<WebSocketStream> m_ws;
-    std::string m_tcp_recv_error;
     std::chrono::steady_clock::time_point m_connected_since{};
     std::string m_host;
     u16 m_port = 31313;
@@ -448,6 +539,14 @@ private:
     std::atomic<bool> m_authenticated{false};
     std::atomic<ShadNetState> m_state{ShadNetState::Ok};
 
+    // Resuming a dropped connection. The token and the time are written before m_can_resume.
+    std::string m_resume_token;
+    std::chrono::seconds m_resume_time{0};
+    std::atomic<bool> m_can_resume{false};
+    std::atomic<bool> m_signing_off{false};
+    ResumeResult m_resume_result = ResumeResult::Waiting; // this and the next: reader thread only
+    u64 m_last_notification = 0; // the number of the last one that had a number
+
     std::binary_semaphore m_sem_connected{0};
     std::binary_semaphore m_sem_authenticated{0};
     std::mutex m_mutex_connected;
@@ -457,17 +556,17 @@ private:
     std::thread m_thread_reader;
     std::thread m_thread_writer;
 
-    std::mutex m_mutex_send_direct;
     std::mutex m_mutex_send_queue;
     std::condition_variable m_cv_send_queue;
-    std::vector<std::vector<u8>> m_send_queue;
+    Outbox m_outbox;            // this and the next two: under m_mutex_send_queue
+    bool m_send_paused = false; // no connection to write to
+    bool m_sending = false;     // the writer is using the connection
 
     std::string m_avatar_url;
     u64 m_user_id = 0;
     mutable std::mutex m_mutex_bearer;
     std::string m_bearer_token;
     std::atomic<u32> m_addr_local{0};
-    std::atomic<u32> m_addr_server{0};
     std::atomic<u32> m_server_protocol_version{0};
     std::atomic<bool> m_matching2_enabled{false};
     std::atomic<bool> m_trophies_enabled{false};

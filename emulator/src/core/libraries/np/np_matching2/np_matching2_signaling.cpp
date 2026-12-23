@@ -10,6 +10,7 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "core/libraries/net/net.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_util.h"
 #include "core/libraries/network/netctl.h"
@@ -28,53 +29,7 @@ namespace {
 
 constexpr s32 kMatching2ConnInactive = 0;
 
-#pragma pack(push, 1)
-struct Matching2StunPing {
-    u8 cmd = 0x01;
-    u8 online_id[ORBIS_NP_ONLINEID_MAX_LENGTH]{};
-    u32 local_ip = 0;
-};
-#pragma pack(pop)
-static_assert(sizeof(Matching2StunPing) == 21);
-
-std::string OnlineIdToString(const Libraries::Np::OrbisNpOnlineId& online_id) {
-    char buf[ORBIS_NP_ONLINEID_MAX_LENGTH + 1]{};
-    std::memcpy(buf, online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
-    return std::string(buf);
-}
-
 } // namespace
-
-bool SendMatching2StunPing(const ContextObject& ctx) {
-    if (!NpSignaling::Transport::Matching2Enabled()) {
-        return false;
-    }
-    if (!ctx.started || ctx.online_id.data[0] == '\0') {
-        return false;
-    }
-    if (!NpSignaling::Transport::EnsureTransport()) {
-        return false;
-    }
-
-    const u32 server_addr = NpSignaling::Transport::MmServerAddr();
-    const u16 server_udp = NpSignaling::Transport::MmServerUdpPort();
-    if (server_addr == 0 || server_udp == 0) {
-        return false;
-    }
-
-    Matching2StunPing ping{};
-    ping.cmd = 0x01;
-    std::memcpy(ping.online_id, ctx.online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
-    ping.local_ip = NpSignaling::Transport::AdvertisedAddr();
-
-    const int rc =
-        NpSignaling::Transport::SignalingSendTo(&ping, sizeof(ping), server_addr, server_udp);
-    LOG_DEBUG(Lib_NpMatching2,
-              "Matching2 STUN ping: ctx={} online_id='{}' server={:#x}:{} local_ip={:#x} rc={}",
-              ctx.ctx_id, OnlineIdToString(ctx.online_id), server_addr,
-              Libraries::Net::sceNetNtohs(server_udp), ping.local_ip, rc);
-    return rc >= 0;
-}
 
 void QueueMatching2SignalingEvent(ContextObject& ctx, OrbisNpMatching2RoomId room_id,
                                   OrbisNpMatching2RoomMemberId member_id,
@@ -85,6 +40,12 @@ void QueueMatching2SignalingEvent(ContextObject& ctx, OrbisNpMatching2RoomId roo
                   room_id, member_id, static_cast<u16>(event));
         return;
     }
+
+    Net::GameConnection::NoteEvent(
+        event == ORBIS_NP_MATCHING2_SIGNALING_EVENT_DEAD
+            ? fmt::format("connection to member {} of room {} dead ({:#x})", member_id, room_id,
+                          static_cast<u32>(error_code))
+            : fmt::format("connection to member {} of room {} established", member_id, room_id));
 
     PendingEvent ev{};
     ev.type = PendingEvent::SIGNALING_CB;
@@ -190,14 +151,11 @@ void* BuildSignalingGetPingInfoPayload(ContextObject& ctx, CallbackPayload& p,
     return p.request_data;
 }
 
-// Our own address combined with the external IP from the STUN echo plus our P2P port
+// Our own address, as the other players' titles know it.
 static void FillMappedAddr(OrbisNpMatching2SignalingConnectionInfoAddr& out) {
-    u32 addr = Common::Singleton<NetUtil::NetUtilInternal>::Instance()->GetExternalIp();
-    if (addr == 0) {
-        addr = Net::GetP2PAdvertisedAddr();
-    }
-    out.addr = addr;
-    out.port = Net::sceNetHtons(Net::GetP2PAdvertisedPort());
+    const auto own = Net::GetP2POwnAddress();
+    out.addr = own.addr;
+    out.port = own.port;
 }
 
 s32 FillMatching2ConnectionInfo(const ContextObject& ctx, OrbisNpMatching2RoomId roomId,

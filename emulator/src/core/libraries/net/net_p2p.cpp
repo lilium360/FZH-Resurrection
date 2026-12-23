@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,9 +21,12 @@
 
 #include "common/logging/log.h"
 #include "core/libraries/net/net.h"
+#include "core/libraries/net/net_game_connection.h"
+#include "core/libraries/net/net_local_addresses.h"
 #include "core/libraries/net/net_log.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_translate.h"
+#include "core/libraries/net/net_upnp.h"
 #include "core/net/guest_net.h"
 #include "core/net/p2p_codec.h"
 
@@ -56,16 +61,20 @@ struct P2PState {
     std::shared_ptr<P2P::Transport> transport;
     std::shared_ptr<P2P::Keyring> keyring = std::make_shared<P2P::Keyring>();
     u16 configured_port = 3658; // host order
-    u32 advertised_addr = 0;    // network order
     std::chrono::steady_clock::time_point retry_after{};
     std::pair<u16, Error> last_failure{0, Error::Ok};
-    std::optional<P2P::RelayConfig> relay;
-    u32 observed_addr = 0; // network order, from the server's STUN echo
+    u32 observed_addr = 0; // network order, from the public STUN server
     u16 observed_port = 0;
-    bool serve_relay = false;
+    // What the transport is told again when it starts anew.
+    P2P::PlayerId self = 0;
+    std::map<P2P::PlayerId, P2P::Contact> contacts;
+    std::vector<P2P::PlayerId> kept;
+    std::vector<P2P::RelayOffer> relays;
+    std::optional<P2P::SecretKey> relay_key;
 };
 
-constexpr u16 DefaultRelayPort = 31316;
+constexpr size_t MaxContacts = 256;
+std::atomic<bool> g_trouble{false};
 
 P2P::Endpoint MakeEndpoint(u32 addr, u16 port) { // network order
     sockaddr_in in{};
@@ -75,32 +84,53 @@ P2P::Endpoint MakeEndpoint(u32 addr, u16 port) { // network order
     return P2P::Endpoint::FromSockaddr(reinterpret_cast<const sockaddr*>(&in), sizeof(in));
 }
 
-// Addresses a peer may have been given for us, the server's view first. The advertised
-// address differs from it when UPnP or the configuration supplies another one.
-std::vector<P2P::Endpoint> RelayIdentity(const P2PState& state, const SystemHooks& hooks) {
-    std::vector<P2P::Endpoint> addresses;
-    if (state.observed_addr != 0 && state.observed_port != 0) {
-        addresses.push_back(MakeEndpoint(state.observed_addr, state.observed_port));
-    }
-    const u32 advertised = state.advertised_addr != 0 ? state.advertised_addr
-                           : hooks.public_addr        ? hooks.public_addr()
-                                                      : 0;
-    const u16 bound = state.transport ? state.transport->BoundPort() : 0;
-    if (!addresses.empty() && advertised != 0 && bound != 0) {
-        const auto other = MakeEndpoint(advertised, sceNetHtons(bound));
-        if (!(other == addresses.front())) {
-            addresses.push_back(other);
-        }
-    }
-    return addresses;
+P2P::PlayerId Player(u64 account_id) {
+    return static_cast<P2P::PlayerId>(account_id) & P2P::PlayerIdMask;
 }
 
-void ApplyRelay(const P2PState& state, const SystemHooks& hooks) {
-    if (state.transport) {
-        state.transport->SetRelay(state.relay);
-        state.transport->SetRelayIdentity(RelayIdentity(state, hooks));
-        state.transport->ServeRelay(state.serve_relay);
+bool IsSet(const char* name) {
+    const char* env = std::getenv(name);
+    return env != nullptr && env[0] == '1';
+}
+
+void TellTransport(const P2PState& state) {
+    if (!state.transport) {
+        return;
     }
+    state.transport->SetSelf(state.self);
+    state.transport->SetRelayOnlyForTesting(IsSet("SHADPS4_P2P_RELAY_ONLY"));
+    for (const auto& [id, contact] : state.contacts) {
+        state.transport->SetContact(contact);
+    }
+    for (const P2P::PlayerId id : state.kept) {
+        state.transport->OpenPlayer(id);
+    }
+    state.transport->SetRelays(state.relays);
+    state.transport->ServeRelay(state.relay_key);
+}
+
+// SHADPS4_P2P_TEST_NET=<own address>@<simulator>[,<own IPv6 address>]: this PC is one of several
+// behind routers of a simulated internet (tests/network/net_lab.cpp).
+struct TestNet {
+    P2P::Endpoint own;
+    P2P::Endpoint simulator;
+    std::string own_v6;
+};
+std::optional<TestNet> GetTestNet() {
+    const char* env = std::getenv("SHADPS4_P2P_TEST_NET");
+    const std::string text = env != nullptr ? env : "";
+    const size_t at = text.find('@');
+    if (at == std::string::npos) {
+        return std::nullopt;
+    }
+    const size_t comma = std::min(text.find(',', at), text.size());
+    const auto own = P2P::Endpoint::Parse(text.substr(0, at));
+    const auto simulator = P2P::Endpoint::Parse(text.substr(at + 1, comma - at - 1));
+    if (!own || !simulator) {
+        LOG_ERROR(Lib_Net, "SHADPS4_P2P_TEST_NET is not <own>@<simulator>: {}", text);
+        return std::nullopt;
+    }
+    return TestNet{*own, *simulator, comma < text.size() ? text.substr(comma + 1) : ""};
 }
 
 P2PState& P2PStateInstance() {
@@ -139,10 +169,24 @@ u16 StartLocked(P2PState& state, u16 udp_port, bool allow_fallback) {
     P2P::TransportConfig config;
     config.signaling_channels = ChannelCount;
     config.classify_signaling = ClassifySignaling;
+    // A title that loads a map on its main thread reads nothing meanwhile, over four seconds in
+    // Firewall Zero Hour's lobby, while the host sends up to 64 KB/s: what does not fit is lost.
+    config.datagram_queue_bytes = 512 * 1024;
+    config.on_route = [](const std::string& text) { GameConnection::NoteEvent(text); };
+    config.on_trouble = [] { g_trouble = true; };
+    config.only_players = true;
+    config.ipv6 = true;
+    const auto test_net = GetTestNet();
+    if (test_net) {
+        config.test_net = test_net->simulator;
+        LOG_WARNING(Lib_Net, "P2P goes through the simulated internet at {}, as {}",
+                    test_net->simulator.Text(), test_net->own.Text());
+    }
     const auto try_port = [&](u16 port, Error* error) {
         auto codec = std::make_unique<P2P::FramingCodec>(state.keyring, LogBroadcast);
-        return P2P::Transport::Create(AF_INET, P2P::Endpoint::IPv4("0.0.0.0", port),
-                                      std::move(codec), config, error);
+        return P2P::Transport::Create(
+            AF_INET, test_net ? test_net->own : P2P::Endpoint::IPv4("0.0.0.0", port),
+            std::move(codec), config, error);
     };
     Error error;
     auto transport = try_port(udp_port, &error);
@@ -185,7 +229,7 @@ u16 StartLocked(P2PState& state, u16 udp_port, bool allow_fallback) {
     state.last_failure = {0, Error::Ok};
     const u16 port = transport->BoundPort();
     state.transport = transport;
-    ApplyRelay(state, GetSystemHooks());
+    TellTransport(state);
     Core::Net::SetP2PTransport(AF_INET, std::move(transport));
     if (udp_port != 0 && port != udp_port) {
         LOG_WARNING(Lib_Net,
@@ -218,7 +262,7 @@ std::shared_ptr<P2P::Transport> RunningTransport() {
         }
         transport = state.transport;
     }
-    if (started != 0 && hooks.p2p_started) {
+    if (started != 0 && hooks.p2p_started && !GetTestNet()) {
         hooks.p2p_started(started);
     }
     return transport;
@@ -267,20 +311,72 @@ constexpr u16 StunBindingSuccess = 0x0101;
 constexpr u16 StunMappedAddress = 0x0001;
 constexpr u16 StunXorMappedAddress = 0x0020;
 constexpr u16 DefaultStunPort = 3478;
+constexpr u16 DefaultStunSecondPort = 53;
 constexpr auto StunRetryInterval = std::chrono::seconds{2};
 constexpr auto StunRefreshInterval = std::chrono::seconds{20};
 constexpr auto StunResolveInterval = std::chrono::seconds{30};
 constexpr int StunUnansweredLimit = 5;
+
+using StunTransaction = std::array<u8, 12>;
 
 struct StunState {
     std::mutex mutex;
     std::optional<P2P::Endpoint> server;
     std::chrono::steady_clock::time_point next_resolve{};
     std::chrono::steady_clock::time_point next_request{};
-    std::array<u8, 12> transaction{};
+    StunTransaction transaction{};
     int unanswered = 0;
     bool answered = false;
+    std::pair<u32, u16> mapped{};
+    // The same question to the server's second port.
+    StunTransaction second_transaction{};
+    std::pair<u32, u16> second_mapped{};
+    int second_requests = 0;
 };
+
+constexpr int StunSecondRequests = 3;
+
+StunState& Stun() {
+    static StunState stun;
+    return stun;
+}
+
+std::atomic<NatMapping> g_nat_mapping{NatMapping::Unknown};
+
+void SendStunRequest(P2P::Transport& transport, const P2P::Endpoint& server,
+                     StunTransaction& transaction) {
+    static std::mt19937 rng{std::random_device{}()};
+    for (u8& b : transaction) {
+        b = static_cast<u8>(rng());
+    }
+    std::array<u8, StunHeaderSize> request{0x00, 0x01, 0x00, 0x00};
+    std::memcpy(request.data() + 4, StunCookie.data(), StunCookie.size());
+    std::memcpy(request.data() + 8, transaction.data(), transaction.size());
+    transport.SendPlain(request, server);
+}
+
+P2P::Endpoint SecondStunPort(const P2P::Endpoint& server) {
+    const char* env = std::getenv("SHADPS4_STUN_SECOND_PORT");
+    const int value = env != nullptr ? std::atoi(env) : 0;
+    const u16 port = value > 0 && value <= 0xffff ? static_cast<u16>(value) : DefaultStunSecondPort;
+    const auto* in = reinterpret_cast<const sockaddr_in*>(&server.addr);
+    return MakeEndpoint(in->sin_addr.s_addr, sceNetHtons(port));
+}
+
+void NoteNatMapping(const StunState& stun, u16 bound_port) {
+    if (stun.mapped.second == 0 || stun.second_mapped.second == 0) {
+        return;
+    }
+    const NatMapping mapping =
+        stun.mapped == stun.second_mapped ? NatMapping::Same : NatMapping::Varies;
+    if (g_nat_mapping.exchange(mapping) != mapping) {
+        LOG_INFO(Lib_Net, "NAT: {} (public port {}, {} towards the second port, {} on this PC)",
+                 mapping == NatMapping::Same ? "one public port for every destination"
+                                             : "another public port for each destination",
+                 sceNetNtohs(stun.mapped.second), sceNetNtohs(stun.second_mapped.second),
+                 bound_port);
+    }
+}
 
 std::optional<P2P::Endpoint> ResolveStunServer() {
     const char* env = std::getenv("SHADPS4_STUN_SERVER");
@@ -355,7 +451,7 @@ bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
     if (!transport) {
         return false;
     }
-    static StunState stun;
+    StunState& stun = Stun();
     std::scoped_lock lock{stun.mutex};
     const auto now = std::chrono::steady_clock::now();
     if (!stun.server) {
@@ -378,6 +474,22 @@ bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
             stun.answered = true;
             stun.unanswered = 0;
             stun.next_request = now + StunRefreshInterval;
+            const std::pair mapped{*mapped_addr, *mapped_port};
+            if (stun.mapped != mapped) {
+                stun.mapped = mapped;
+                stun.second_mapped = {};
+                stun.second_requests = 0;
+            }
+            if (stun.second_mapped.second == 0 && stun.second_requests < StunSecondRequests) {
+                ++stun.second_requests;
+                SendStunRequest(*transport, SecondStunPort(*stun.server), stun.second_transaction);
+            }
+        } else if (u32 addr = 0; stun.second_requests != 0) {
+            u16 port = 0;
+            if (ParseStunAnswer(packet, stun.second_transaction, &addr, &port)) {
+                stun.second_mapped = {addr, port};
+                NoteNatMapping(stun, transport->BoundPort());
+            }
         }
     }
 
@@ -388,137 +500,242 @@ bool P2PStunStep(u32* mapped_addr, u16* mapped_port) {
             stun.answered = false;
             return got;
         }
-        static std::mt19937 rng{std::random_device{}()};
-        for (u8& b : stun.transaction) {
-            b = static_cast<u8>(rng());
-        }
-        std::array<u8, StunHeaderSize> request{0x00, 0x01, 0x00, 0x00};
-        std::memcpy(request.data() + 4, StunCookie.data(), StunCookie.size());
-        std::memcpy(request.data() + 8, stun.transaction.data(), stun.transaction.size());
-        transport->SendPlain(request, *stun.server);
+        SendStunRequest(*transport, *stun.server, stun.transaction);
         stun.next_request = now + StunRetryInterval;
     }
     return got;
 }
 
-void ConfigureP2P(u16 udp_port, u32 advertised_addr) {
+bool GetP2PObservedAddress(u32* addr, u16* port) {
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};
-    state.configured_port = udp_port;
-    state.advertised_addr = advertised_addr;
-    const u32 ip = sceNetNtohl(advertised_addr);
-    LOG_INFO(Lib_Net, "P2P configured: UDP port {}, advertised address {}.{}.{}.{}", udp_port,
-             ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
+    *addr = state.observed_addr;
+    *port = state.observed_port;
+    return state.observed_addr != 0 && state.observed_port != 0;
 }
 
-void ConfigureP2PRelay(u32 server_addr, u16 server_udp_port) {
-    const char* env = std::getenv("SHADPS4_P2P_RELAY");
-    const std::string spec = env ? env : "";
-    const char* only = std::getenv("SHADPS4_P2P_RELAY_ONLY");
-    const char* block = std::getenv("SHADPS4_P2P_BLOCK_DIRECT");
-    std::optional<P2P::RelayConfig> config;
-    if (spec == "off" || spec == "0") {
-        LOG_INFO(Lib_Net, "P2P relay off (SHADPS4_P2P_RELAY)");
-    } else {
-        std::vector<P2P::Endpoint> relays;
-        std::string names;
-        const auto add = [&](u32 addr, u16 port) { // port in host order
-            const auto relay = MakeEndpoint(addr, sceNetHtons(port));
-            if (std::ranges::find(relays, relay) != relays.end()) {
-                return;
-            }
-            if (relays.size() == P2P::MaxRelays) {
-                LOG_WARNING(Lib_Net, "P2P relay: more than {} relays, the rest ignored",
-                            P2P::MaxRelays);
-                return;
-            }
-            relays.push_back(relay);
-            const u32 ip = sceNetNtohl(addr);
-            names += fmt::format("{}{}.{}.{}.{}:{}", names.empty() ? "" : ", ", ip >> 24,
-                                 (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff, port);
-        };
-        if (spec.empty() && server_addr != 0) {
-            add(server_addr, DefaultRelayPort);
-        }
-        for (size_t start = 0; start < spec.size();) {
-            const size_t end = std::min(spec.find(',', start), spec.size());
-            const std::string entry = spec.substr(start, end - start);
-            start = end + 1;
-            std::string host = entry;
-            u16 port = DefaultRelayPort;
-            if (const auto colon = entry.rfind(':'); colon != std::string::npos) {
-                host = entry.substr(0, colon);
-                const int value = std::atoi(entry.c_str() + colon + 1);
-                port = value > 0 && value <= 0xffff ? static_cast<u16>(value) : DefaultRelayPort;
-            }
-            addrinfo hints{};
-            hints.ai_family = AF_INET;
-            hints.ai_socktype = SOCK_DGRAM;
-            addrinfo* found = nullptr;
-            if (!host.empty() && Host::Initialize() &&
-                getaddrinfo(host.c_str(), nullptr, &hints, &found) == 0 && found != nullptr) {
-                add(reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr.s_addr, port);
-                freeaddrinfo(found);
-            } else {
-                LOG_ERROR(Lib_Net, "P2P relay: cannot resolve '{}', not used", host);
-            }
-        }
-        if (!relays.empty()) {
-            config.emplace();
-            config->relays = std::move(relays);
-            if (server_addr != 0 && server_udp_port != 0) {
-                config->direct_only.push_back(MakeEndpoint(server_addr, server_udp_port));
-            }
-            config->relay_only = only != nullptr && only[0] == '1';
-            config->block_direct = block != nullptr && block[0] == '1';
-            LOG_INFO(Lib_Net, "P2P relay {}: {}", names,
-                     config->relay_only
-                         ? "every peer packet goes through it (SHADPS4_P2P_RELAY_ONLY)"
-                     : config->block_direct ? "fallback, direct packets from peers dropped "
-                                              "(SHADPS4_P2P_BLOCK_DIRECT)"
-                                            : "used for peers that do not answer directly");
-        } else if (!spec.empty()) {
-            LOG_ERROR(Lib_Net, "P2P relay off: no usable relay in SHADPS4_P2P_RELAY");
-        }
-    }
-    const auto hooks = GetSystemHooks();
-    auto& state = P2PStateInstance();
-    std::scoped_lock lock{state.mutex};
-    state.relay = std::move(config);
-    ApplyRelay(state, hooks);
+NatMapping GetP2PNatMapping() {
+    return g_nat_mapping.load();
 }
 
-void SetP2PPlayerRelays(const std::vector<std::pair<u32, u16>>& relays) {
-    if (const char* env = std::getenv("SHADPS4_P2P_RELAY"); env != nullptr && env[0] != '\0') {
-        return;
-    }
-    const auto hooks = GetSystemHooks();
+void AskP2PStunNow() {
+    StunState& stun = Stun();
+    std::scoped_lock lock{stun.mutex};
+    stun.next_request = {};
+}
+
+P2PAddress P2PAddressOf(u64 account_id) {
+    const auto address = P2P::VirtualAddress(Player(account_id));
+    const auto* in = reinterpret_cast<const sockaddr_in*>(&address.addr);
+    return {in->sin_addr.s_addr, in->sin_port};
+}
+
+P2PAddress GetP2POwnAddress() {
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};
-    std::vector<P2P::Endpoint> list;
-    for (const auto& [addr, port] : relays) {
-        // A relay at our own address would be ourselves, or a neighbour behind the same router.
-        if (addr != 0 && port != 0 && addr != state.observed_addr && list.size() < P2P::MaxRelays) {
-            list.push_back(MakeEndpoint(addr, port));
-        }
-    }
-    if (!state.relay) {
-        const char* only = std::getenv("SHADPS4_P2P_RELAY_ONLY");
-        const char* block = std::getenv("SHADPS4_P2P_BLOCK_DIRECT");
-        state.relay.emplace();
-        state.relay->relay_only = only != nullptr && only[0] == '1';
-        state.relay->block_direct = block != nullptr && block[0] == '1';
-        state.relay->relays = std::move(list);
-        LOG_INFO(Lib_Net, "P2P relay: {} served by other players", state.relay->relays.size());
-        ApplyRelay(state, hooks);
+    return P2PAddressOf(state.self);
+}
+
+void SetP2PSelf(u64 account_id) {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (state.self == Player(account_id)) {
         return;
     }
-    if (state.relay->relays != list) {
+    state.self = Player(account_id);
+    state.contacts.clear();
+    state.kept.clear();
+    state.relays.clear();
+    if (state.transport) {
+        state.transport->SetSelf(state.self);
+    }
+}
+
+namespace {
+
+void SetContact(P2P::Contact contact) {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (contact.id == 0 || contact.id == state.self) {
+        return;
+    }
+    if (state.contacts.size() >= MaxContacts && !state.contacts.contains(contact.id)) {
+        std::erase_if(state.contacts, [&](const auto& entry) {
+            return std::ranges::find(state.kept, entry.first) == state.kept.end();
+        });
+    }
+    if (state.transport) {
+        state.transport->SetContact(contact);
+    }
+    state.contacts[contact.id] = std::move(contact);
+}
+
+} // namespace
+
+void SetP2PContact(u64 account_id, std::span<const u8> key,
+                   const std::vector<std::string>& candidates) {
+    P2P::Contact contact{.id = Player(account_id)};
+    if (key.size() != contact.key.size()) {
+        LOG_ERROR(Lib_Net, "P2P player {}: a key of {} bytes, not used", contact.id, key.size());
+        return;
+    }
+    std::ranges::copy(key, contact.key.begin());
+    for (const std::string& text : candidates) {
+        if (const auto address = P2P::Endpoint::Parse(text)) {
+            contact.candidates.push_back(*address);
+        }
+    }
+    LOG_DEBUG(Lib_Net, "P2P player {}: {} addresses to try", contact.id,
+              contact.candidates.size());
+    SetContact(std::move(contact));
+}
+
+
+bool HasP2PContact(u64 account_id) {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    return state.contacts.contains(Player(account_id));
+}
+
+void KeepP2PPlayers(const std::vector<P2PAddress>& players) {
+    std::vector<P2P::PlayerId> kept;
+    for (const P2PAddress& player : players) {
+        if (const auto id = P2P::PlayerAt(MakeEndpoint(player.addr, player.port))) {
+            kept.push_back(*id);
+        }
+    }
+    std::ranges::sort(kept);
+    kept.erase(std::ranges::unique(kept).begin(), kept.end());
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (kept == state.kept) {
+        return;
+    }
+    if (state.transport) {
+        for (const P2P::PlayerId id : state.kept) {
+            if (!std::ranges::binary_search(kept, id)) {
+                state.transport->ClosePlayer(id);
+            }
+        }
+        for (const P2P::PlayerId id : kept) {
+            state.transport->OpenPlayer(id);
+        }
+    }
+    state.kept = std::move(kept);
+}
+
+std::optional<P2PPlayerState> GetP2PPlayerState(P2PAddress player) {
+    const auto id = P2P::PlayerAt(MakeEndpoint(player.addr, player.port));
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (!id || !state.transport) {
+        return std::nullopt;
+    }
+    const auto link = state.transport->PlayerState(*id);
+    return link ? std::optional{P2PPlayerState{link->connected, link->relayed, link->hosted}}
+                : std::nullopt;
+}
+
+std::vector<P2PWantedRoom> TakeP2PWantedRooms() {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    std::vector<P2PWantedRoom> wanted;
+    if (state.transport) {
+        for (auto& room : state.transport->TakeWantedRooms()) {
+            wanted.push_back({room.id, std::move(room.last)});
+        }
+    }
+    return wanted;
+}
+
+void SetP2PRoom(u64 account_id, const std::string& relay, u16 port, const std::string& room,
+                const std::string& secret, bool is_host) {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* found = nullptr;
+    if (!Host::Initialize() || getaddrinfo(relay.c_str(), nullptr, &hints, &found) != 0 ||
+        found == nullptr) {
+        LOG_ERROR(Lib_Net, "The hosted relay's name '{}' leads nowhere", relay);
+        return;
+    }
+    const u32 addr = reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(found);
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (state.transport) {
+        state.transport->SetRoom(Player(account_id), {.relay = MakeEndpoint(addr, sceNetHtons(port)),
+                                                      .name = room,
+                                                      .secret = secret,
+                                                      .host = is_host});
+    }
+}
+
+void LeaveP2PRooms() {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (state.transport) {
+        state.transport->LeaveRooms();
+    }
+}
+
+void SetP2PObservedAddress(u32 addr, u16 port) {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    state.observed_addr = addr;
+    state.observed_port = port;
+}
+
+std::vector<std::string> GetP2PHomeAddresses() {
+    if (const auto test_net = GetTestNet()) {
+        return {test_net->own.Text()};
+    }
+    const u16 port = GetP2PBoundPort();
+    return port != 0 ? LocalIPv4Addresses(port) : std::vector<std::string>{};
+}
+
+std::vector<std::string> GetP2PMoreAddresses() {
+    if (const auto test_net = GetTestNet()) {
+        return test_net->own_v6.empty() ? std::vector<std::string>{}
+                                        : std::vector{test_net->own_v6};
+    }
+    std::vector<std::string> more;
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (!state.transport) {
+        return more;
+    }
+    if (state.transport->HasIPv6()) {
+        more = LocalIPv6Addresses(state.transport->BoundPort());
+    }
+    // The port the router opened for us, when it is not the one a STUN server sees.
+    const auto& upnp = UPnPClient::Instance();
+    if (const u16 port = upnp.GetExternalPort();
+        port != 0 && upnp.GetExternalIp() == state.observed_addr &&
+        sceNetHtons(port) != state.observed_port) {
+        more.push_back(MakeEndpoint(state.observed_addr, sceNetHtons(port)).Text());
+    }
+    return more;
+}
+
+bool TakeP2PTrouble() {
+    return g_trouble.exchange(false);
+}
+
+void SetP2PRelays(const std::vector<P2PRelay>& relays) {
+    std::vector<P2P::RelayOffer> list;
+    for (const P2PRelay& relay : relays) {
+        list.push_back({Player(relay.account_id), MakeEndpoint(relay.addr, relay.port),
+                        relay.expires, relay.ticket});
+    }
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (list.size() != state.relays.size()) {
         LOG_INFO(Lib_Net, "P2P relay: {} served by other players", list.size());
     }
-    state.relay->relays = std::move(list);
+    state.relays = std::move(list);
     if (state.transport) {
-        state.transport->UpdateRelays(state.relay->relays);
+        state.transport->SetRelays(state.relays);
     }
 }
 
@@ -526,39 +743,46 @@ std::vector<std::pair<u32, u16>> GetP2PReachableRelays() {
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};
     std::vector<std::pair<u32, u16>> reachable;
-    if (state.transport) {
-        for (const P2P::Endpoint& relay : state.transport->ReachableRelays()) {
-            const auto* in = reinterpret_cast<const sockaddr_in*>(&relay.addr);
+    if (!state.transport) {
+        return reachable;
+    }
+    for (const P2P::PlayerId id : state.transport->ReachableRelays()) {
+        const auto relay = std::ranges::find(state.relays, id, &P2P::RelayOffer::id);
+        if (relay != state.relays.end()) {
+            const auto* in = reinterpret_cast<const sockaddr_in*>(&relay->address.addr);
             reachable.emplace_back(in->sin_addr.s_addr, in->sin_port);
         }
     }
     return reachable;
 }
 
-bool ServeP2PRelay(bool on) {
+bool P2PRelayWanted() {
     const char* env = std::getenv("SHADPS4_P2P_SERVE_RELAY");
-    on = on && !(env != nullptr && env[0] == '0');
-    auto& state = P2PStateInstance();
-    std::scoped_lock lock{state.mutex};
-    if (state.serve_relay != on) {
-        state.serve_relay = on;
-        LOG_INFO(Lib_Net, "P2P relay for other players: {}", on ? "served from the P2P port" : "off");
-    }
-    if (state.transport) {
-        state.transport->ServeRelay(on);
-    }
-    return on;
+    return !(env != nullptr && env[0] == '0');
 }
 
-void SetP2PObservedAddress(u32 addr, u16 port) {
-    const auto hooks = GetSystemHooks();
+void ServeP2PRelay(std::span<const u8> key) {
+    std::optional<P2P::SecretKey> secret;
+    if (P2PRelayWanted() && key.size() == std::tuple_size_v<P2P::SecretKey>) {
+        std::ranges::copy(key, secret.emplace().begin());
+    }
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};
-    state.observed_addr = addr;
-    state.observed_port = port;
+    if (state.relay_key.has_value() != secret.has_value()) {
+        LOG_INFO(Lib_Net, "P2P relay for other players: {}",
+                 secret ? "served from the P2P port" : "off");
+    }
+    state.relay_key = secret;
     if (state.transport) {
-        // No-op in the transport unless something changed.
-        state.transport->SetRelayIdentity(RelayIdentity(state, hooks));
+        state.transport->ServeRelay(secret);
+    }
+}
+
+void PunchP2P(u32 addr, u16 port) {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (state.transport) {
+        state.transport->Punch(MakeEndpoint(addr, port));
     }
 }
 
@@ -572,7 +796,7 @@ u16 StartP2P(u16 udp_port) {
         state.retry_after = {};
     }
     const auto hooks = GetSystemHooks();
-    if (started != 0 && hooks.p2p_started) {
+    if (started != 0 && hooks.p2p_started && !GetTestNet()) {
         hooks.p2p_started(started);
     }
     return started;
@@ -638,20 +862,6 @@ u16 GetP2PBoundPort() {
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};
     return state.transport ? state.transport->BoundPort() : 0;
-}
-
-u32 GetP2PAdvertisedAddr() {
-    u32 configured = 0;
-    {
-        auto& state = P2PStateInstance();
-        std::scoped_lock lock{state.mutex};
-        configured = state.advertised_addr;
-    }
-    if (configured != 0) {
-        return configured;
-    }
-    const auto hooks = GetSystemHooks();
-    return hooks.public_addr ? hooks.public_addr() : 0;
 }
 
 u16 GetP2PAdvertisedPort() {

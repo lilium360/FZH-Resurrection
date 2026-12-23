@@ -1,11 +1,18 @@
+import { parseVersion } from "./clientversion.js";
+
 // Settings an operator changes while the server runs, such as a double-experience weekend. They
 // live in the Hub's storage and apply to every player from the next request on: no deploy, and
-// nothing a client can set. A switch is true or false; a rate is a number from 0 to 1.
+// nothing a client can set. A switch is true or false; a rate is a number from 0 to 1; a version is
+// "x.y.z", or "" for none.
 
 export const FLAGS = Object.freeze({
     doubleXp: { kind: "switch", initial: false },
     doubleCoins: { kind: "switch", initial: false },
     privateRewards: { kind: "rate", initial: 1 },
+    // The oldest launcher that may sign in (clientversion.js).
+    minVersion: { kind: "version", initial: "" },
+    // Rooms on the hosted relay for players that nothing else brings together (hostedrooms.js).
+    hostedRelay: { kind: "switch", initial: true },
 });
 export const FLAG_NAMES = Object.freeze(Object.keys(FLAGS));
 
@@ -13,6 +20,7 @@ export function validFlagValue(name, value) {
     const flag = FLAGS[name];
     if (flag?.kind === "switch") return typeof value === "boolean";
     if (flag?.kind === "rate") return typeof value === "number" && value >= 0 && value <= 1;
+    if (flag?.kind === "version") return value === "" || parseVersion(value) !== null;
     return false;
 }
 
@@ -46,14 +54,15 @@ export class FlagStore {
         this.cached = null;
     }
 
-    // Every flag, at its initial value unless the operator set it. A switch is stored as 0 or 1,
-    // a rate as itself (the column's integer affinity keeps a fraction as it is).
+    // Every flag, at its initial value unless the operator set it. A switch is stored as 0 or 1, the
+    // others as they are (the column's integer affinity changes neither a fraction nor "x.y.z").
     all() {
         if (this.cached === null) {
             const stored = new Map(this.sql.exec("SELECT name, value FROM feature_flag").toArray().map((r) => [r.name, r.value]));
             const valueOf = (name, flag) => {
                 if (!stored.has(name)) return flag.initial;
-                return flag.kind === "switch" ? stored.get(name) !== 0 : Number(stored.get(name));
+                const value = stored.get(name);
+                return flag.kind === "switch" ? value !== 0 : flag.kind === "rate" ? Number(value) : String(value);
             };
             this.cached = Object.freeze(Object.fromEntries(Object.entries(FLAGS).map(([name, flag]) => [name, valueOf(name, flag)])));
         }

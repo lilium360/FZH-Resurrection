@@ -11,14 +11,17 @@ import { sameText } from "./import.js";
 //   DELETE  the shadNet account, its backend rows, player record and purchases; no password asked
 //   PUT     .../player with a JSON object: sets those fields of the player record, creating it
 //           as the game's first login would
+//   PUT     .../leaderboard with {"hidden": true or false}: keeps the account off every leaderboard,
+//           or lets it back on without the scores it had. The game sends its own again at each lobby
 
 export const ADMIN_ACCOUNTS_PATH = "/admin/v1/accounts";
 // /admin/v1/flags, under the same gate: GET the flags, PUT a JSON object of the ones to change
 // ({"doubleXp": true}, {"privateRewards": 0.5}); both answer with all of them. doubleXp and
 // doubleCoins are switches (true or false, off at first); privateRewards is the share of the XP
-// and Coins of a private match that players keep, from 0 to 1 (1 at first: all of it).
+// and Coins of a private match that players keep, from 0 to 1 (1 at first: all of it); minVersion is
+// the oldest launcher that may sign in, "x.y.z" ("" at first: any).
 export const ADMIN_FLAGS_PATH = "/admin/v1/flags";
-const PATH = /^\/admin\/v1\/accounts\/([^/]+)(\/player)?$/;
+const PATH = /^\/admin\/v1\/accounts\/([^/]+)(\/player|\/leaderboard)?$/;
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const isDict = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -40,6 +43,7 @@ function show(hub, name) {
         backendAccount: a.backendAccount !== null,
         player,
         purchases: player ? hub.backend.purchaseCount(player.objectId) : 0,
+        leaderboardHidden: a.userId !== null && hub.db.leaderboardHidden(a.userId),
     });
 }
 
@@ -55,7 +59,7 @@ function remove(hub, name) {
     });
     if (a.userId !== null) {
         hub.scores.forgetCachedBoards();
-        for (const ws of socketsOfUser(hub.ctx, a.userId)) hub.closeSocket(ws, 1000, "account deleted");
+        for (const ws of socketsOfUser(hub.connections, a.userId)) hub.closeSocket(ws, 1000, "account deleted");
     }
     return json(200, result);
 }
@@ -86,6 +90,21 @@ async function setPlayer(hub, name, request) {
     return json(200, p);
 }
 
+async function setLeaderboard(hub, name, request) {
+    let body = null;
+    try {
+        body = await request.json();
+    } catch {
+        body = null;
+    }
+    if (!isDict(body) || typeof body.hidden !== "boolean") return json(400, { error: "invalid_request" });
+    const userId = hub.db.getUserId(name);
+    if (userId === null) return json(404, { error: "not_found" });
+    if (!body.hidden && hub.db.leaderboardHidden(userId)) hub.scores.deleteScores(userId);
+    hub.db.setLeaderboardHidden(userId, body.hidden);
+    return json(200, { onlineId: hub.db.getUsername(userId), leaderboardHidden: body.hidden });
+}
+
 // The reply that turns a request away, or null when it carries the operator's key.
 function refused(hub, request) {
     const key = hub.env.IMPORT_KEY;
@@ -107,9 +126,10 @@ export async function adminFlags(hub, request) {
     }
     const names = isDict(changes) ? Object.keys(changes) : [];
     if (names.length === 0 || !names.every((n) => validFlagValue(n, changes[n]))) {
-        return json(400, { error: "invalid_request", message: `Send a JSON object of values for: ${FLAG_NAMES.join(", ")} (doubleXp and doubleCoins true or false, privateRewards from 0 to 1).` });
+        return json(400, { error: "invalid_request", message: `Send a JSON object of values for: ${FLAG_NAMES.join(", ")} (doubleXp, doubleCoins and hostedRelay true or false, privateRewards from 0 to 1, minVersion "x.y.z" or "").` });
     }
     for (const name of names) hub.flags.set(name, changes[name]);
+    if (names.includes("minVersion")) hub.turnAwayOldLaunchers();
     return json(200, hub.flags.all());
 }
 
@@ -124,7 +144,10 @@ export async function adminAccounts(hub, request) {
         name = null;
     }
     if (name === null) return json(404, { error: "not_found" });
-    if (match[2]) return request.method === "PUT" ? setPlayer(hub, name, request) : json(405, { error: "method_not_allowed" });
+    if (match[2]) {
+        if (request.method !== "PUT") return json(405, { error: "method_not_allowed" });
+        return match[2] === "/player" ? setPlayer(hub, name, request) : setLeaderboard(hub, name, request);
+    }
     if (request.method === "GET") return show(hub, name);
     if (request.method === "DELETE") return remove(hub, name);
     return json(405, { error: "method_not_allowed" });

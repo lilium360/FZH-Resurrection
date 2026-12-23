@@ -1,8 +1,7 @@
 import { reply } from "../dispatcher.js";
 import { memberData } from "../matching/build.js";
-import { notifyRoomMembers } from "../matching/events.js";
+import { notifyMatching, notifyRoomMembers } from "../matching/events.js";
 import { Attr, EventCause, MEMBER_FLAG_OWNER, PLATFORM, RoomEvent, RoomFlag, findByNpid } from "../matching/room.js";
-import { notifyNpid } from "../notify.js";
 import { big, decodeProto, encodeProto, shadnet, u64 } from "../proto.js";
 import { ErrorType, Notification } from "../protocol.js";
 import { timestampUsec } from "./matching.js";
@@ -36,7 +35,6 @@ export function setRoomDataInternal({ hub, session, reader }) {
     hub.matching.save(room);
 
     const event = {
-        ctxId: session.matching.ctxId,
         roomId: u64(room.roomId),
         event: RoomEvent.UpdatedRoomDataInternal,
         eventCause: EventCause.ServerOperation,
@@ -47,7 +45,7 @@ export function setRoomDataInternal({ hub, session, reader }) {
         event.hasPasswdMask = true;
         event.passwdSlotMask = req.passwdSlotMask;
     }
-    notifyRoomMembers(hub, room, Notification.RoomEvent, encodeProto(shadnet.NotifyRoomEvent, event), session.npid);
+    notifyRoomMembers(hub, room, Notification.RoomEvent, shadnet.NotifyRoomEvent, session.matching.ctxId, event, { excludeNpid: session.npid });
     return reply(ErrorType.NoError, encodeProto(shadnet.SetRoomDataInternalReply, { roomId: req.roomId }));
 }
 
@@ -69,14 +67,13 @@ export function setRoomMemberDataInternal({ hub, session, reader }) {
     }
     hub.matching.save(room);
 
-    const event = encodeProto(shadnet.NotifyRoomEvent, {
-        ctxId: session.matching.ctxId,
+    const event = {
         roomId: u64(room.roomId),
         event: RoomEvent.UpdatedRoomMemberDataInternal,
         eventCause: EventCause.ServerOperation,
         member: memberData(member),
-    });
-    notifyRoomMembers(hub, room, Notification.RoomEvent, event, session.npid);
+    };
+    notifyRoomMembers(hub, room, Notification.RoomEvent, shadnet.NotifyRoomEvent, session.matching.ctxId, event, { excludeNpid: session.npid });
     return reply(ErrorType.NoError, encodeProto(shadnet.SetRoomMemberDataInternalReply, { roomId: req.roomId }));
 }
 
@@ -128,8 +125,7 @@ export function sendRoomMessage({ hub, session, reader }) {
     }
     if (targets.length === 0 && castType !== CastType.Broadcast) return reply(ErrorType.NotFound);
 
-    const payload = encodeProto(shadnet.NotifyRoomMessage, {
-        ctxId: session.matching.ctxId,
+    const message = {
         roomId: u64(room.roomId),
         srcMemberId: src.memberId,
         event: ROOM_MSG_EVENT_MESSAGE,
@@ -139,7 +135,7 @@ export function sendRoomMessage({ hub, session, reader }) {
         srcPlatform: PLATFORM,
         msg: req.msg,
         dstMemberIds: targets.map((m) => m.memberId),
-    });
-    for (const m of targets) notifyNpid(hub, m.npid, Notification.RoomMessage, payload);
+    };
+    for (const m of targets) notifyMatching(hub, m.npid, Notification.RoomMessage, shadnet.NotifyRoomMessage, session.matching.ctxId, message);
     return reply(ErrorType.NoError, encodeProto(shadnet.SendRoomMessageReply, { roomId: req.roomId }));
 }

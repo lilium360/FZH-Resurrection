@@ -27,7 +27,7 @@ const ADDED_TABLES = [
     "auth_access_token",
 ];
 
-const ADDED_ACCOUNT_COLUMNS = ["ban_reason", "ban_timestamp", "matching2_access", "email_verified"];
+const ADDED_ACCOUNT_COLUMNS = ["ban_reason", "ban_timestamp", "matching2_access", "email_verified", "leaderboard_hidden"];
 
 const schema = (sql) => ({
     migrations: sql.exec("SELECT migration_id FROM migration ORDER BY migration_id").toArray().map((r) => r.migration_id),
@@ -48,6 +48,7 @@ describe("migrations", () => {
             // What milestone 2 left: migrations 1 (accounts and friends only) and 6.
             storage.sql.exec("DROP TRIGGER IF EXISTS fzh_paid_content");
             for (const t of ADDED_TABLES) storage.sql.exec(`DROP TABLE IF EXISTS ${t}`);
+            storage.sql.exec("DROP INDEX account_leaderboard_hidden");
             for (const c of ADDED_ACCOUNT_COLUMNS) storage.sql.exec(`ALTER TABLE account DROP COLUMN ${c}`);
             storage.sql.exec("DELETE FROM migration WHERE migration_id NOT IN (1, 6)");
             storage.sql.exec(
@@ -61,10 +62,11 @@ describe("migrations", () => {
             expect(upgraded.migrations).toEqual(ALL_MIGRATIONS);
             expect([...upgraded.tables].sort()).toEqual([...fresh.tables].sort());
             expect([...upgraded.accountColumns].sort()).toEqual([...fresh.accountColumns].sort());
-            expect(storage.sql.exec("SELECT token, matching2_access, email_verified FROM account WHERE username='kept'").one()).toEqual({
+            expect(storage.sql.exec("SELECT token, matching2_access, email_verified, leaderboard_hidden FROM account WHERE username='kept'").one()).toEqual({
                 token: "TOKEN1",
                 matching2_access: 0,
                 email_verified: 0,
+                leaderboard_hidden: 0,
             });
 
             new Database(storage);

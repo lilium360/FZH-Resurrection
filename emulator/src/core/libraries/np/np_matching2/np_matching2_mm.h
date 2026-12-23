@@ -4,14 +4,19 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "common/types.h"
+#include "core/libraries/net/net_p2p.h"
 #include "core/libraries/np/np_matching2/np_matching2.h"
 
 namespace ShadNet {
 class ShadNetClient;
+struct PlayerContact;
+struct RoomState;
 enum class CommandType : u16;
 enum class ErrorType : u8;
 } // namespace ShadNet
@@ -38,20 +43,34 @@ enum class MmCommand : u16 {
     SetRoomMemberDataInternal = 116,
 };
 
-void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
-                        std::string_view server_host, u16 tcp_port);
+void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client);
 void ClearMmShadNetClient();
 bool IsMmClientRunning();
 
 void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType error,
                      const std::vector<u8>& body);
 
+// The game showed the player a message, for the report on the join in progress.
+void NoteGameMessage();
+// The connection to the server ended.
+void NoteSignedOut();
+// The connection to the server was resumed: tells the title what happened in its rooms meanwhile.
+void CatchUpWithRooms(const std::vector<ShadNet::RoomState>& rooms);
+// The connection to the server is lost for good: no answer comes to what the title asked, and it is
+// told so.
+void FailPendingRequests();
+// After signing in anew the server knows neither the title's contexts nor its rooms, and the title
+// does not start them again by itself: starts the contexts...
+void RestartContexts();
+// ... and ends the rooms.
+void EndLostRooms();
+
 void MmContextStart(OrbisNpMatching2ContextId ctx_id);
 s32 MmContextStop(OrbisNpMatching2ContextId ctx_id);
 
 s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                     OrbisNpMatching2Event req_event, MmCommand cmd, const std::vector<u8>& payload,
-                    bool a_variant = false);
+                    bool a_variant = false, OrbisNpMatching2RoomId room_id = 0);
 
 s32 MmCreateJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                      const OrbisNpMatching2CreateJoinRoomRequest& request);
@@ -89,9 +108,12 @@ s32 MmSetRoomDataExternal(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2Requ
 s32 MmKickoutRoomMember(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                         const OrbisNpMatching2KickoutRoomMemberRequest& request);
 
-u32 GetMmServerAddr();
-u16 GetMmServerUdpPort();
-
 bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16* out_port);
+// Takes what the server tells of a player.
+void MeetPlayer(const ShadNet::PlayerContact& contact);
+// The address of the player with that online id; nothing for one the server never told of.
+std::optional<Net::P2PAddress> AddressOfPlayer(std::string_view online_id);
+// The address by which the title knows a player the server told of.
+Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id);
 
 } // namespace Libraries::Np::NpMatching2

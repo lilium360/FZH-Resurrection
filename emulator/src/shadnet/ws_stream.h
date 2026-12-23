@@ -11,9 +11,9 @@
 
 namespace ShadNet {
 
-// A server address written as "ws://host" is reached over WebSocket: the same packets, one per
-// binary message. Removes the scheme from `host` and returns true for such an address.
-bool StripWebSocketScheme(std::string& host);
+// The server speaks shadNet's protocol over WebSocket, one packet per binary message. Its address
+// may be written "ws://host": removes the scheme from `host`.
+void StripWebSocketScheme(std::string& host);
 
 // Why the last socket call failed, from WSAGetLastError() or errno: "receive timed out (10060)".
 std::string LastSocketError();
@@ -30,6 +30,9 @@ public:
     bool Recv(u8* buf, u32 n);
     bool SendBinary(const u8* data, size_t n);
     bool SendPing();
+    // The text message the game server's object answers "pong" to without being woken: unlike a
+    // ping frame, which its front end answers, it says that both ends are there.
+    bool SendKeepAlive();
 
     // Why the last Recv returned false: the other end closed (and its close code), or the error.
     const std::string& RecvError() const {

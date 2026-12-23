@@ -75,7 +75,6 @@ export function createTauriBackend(): Backend {
     removeFriend: (onlineId) => call("remove_friend", { onlineId }),
 
     getServerStatus: () => call("get_server_status"),
-    getRelays: () => call("get_relays"),
     getNatType: () => call("get_nat_type"),
     getHardware: () => call("get_hardware"),
     getHosting: () => call("get_hosting"),

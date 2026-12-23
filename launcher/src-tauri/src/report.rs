@@ -55,8 +55,7 @@ fn local_host(host: &str) -> bool {
     host == "localhost" || host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback() || a.is_unspecified())
 }
 
-/// The hosts this PC knows as servers: the private server and its relays, the community server
-/// and its former addresses, the servers an account is remembered for. Longest first, so that no host is cut at a shorter one.
+/// The hosts this PC knows as servers: the private server, the community server and its former addresses, the servers an account is remembered for. Longest first, so that no host is cut at a shorter one.
 fn named_hosts(layout: &Layout) -> Vec<Named> {
     let mut named: Vec<Named> = Vec::new();
     let mut add = |host: &str, marker: String| {
@@ -67,11 +66,7 @@ fn named_hosts(layout: &Layout) -> Vec<Named> {
     };
     let private = store::load_settings(&layout.settings_json()).private_server;
     if !private.is_empty() {
-        let at = Server::of(&private);
-        add(&at.host, "[private server]".into());
-        for (n, (relay, _)) in at.relays.iter().enumerate() {
-            add(relay, format!("[relay {}]", n + 1));
-        }
+        add(&Server::of(&private).host, "[private server]".into());
     }
     add(&Server::of(settings::default_server()).host, "[community server]".into());
     for former in settings::former_servers() {
@@ -258,10 +253,24 @@ fn tail_text(bytes: &[u8], max: u64) -> String {
 }
 
 fn pretty(path: &Path) -> String {
-    match instance::read_json(path) {
+    json_text(&instance::read_json(path))
+}
+
+fn json_text(v: &Value) -> String {
+    match v {
         Value::Null => "(missing)\n".into(),
-        v => serde_json::to_string_pretty(&v).unwrap_or_default() + "\n",
+        v => serde_json::to_string_pretty(v).unwrap_or_default() + "\n",
     }
+}
+
+/// The file as it is, except for the private server: an address an older launcher wrote may hold
+/// relays, which `named_hosts` does not know.
+fn settings_text(layout: &Layout) -> String {
+    let mut v = instance::read_json(&layout.settings_json());
+    if let Some(server) = v.get_mut("privateServer") {
+        *server = store::load_settings(&layout.settings_json()).private_server.into();
+    }
+    json_text(&v)
 }
 
 fn system() -> String {
@@ -326,7 +335,7 @@ pub fn build(layout: &Layout, report: &ProblemReport, version: &str) -> String {
         ),
     );
     section("What happened", report.description.trim());
-    section("Settings", &pretty(&layout.settings_json()));
+    section("Settings", &settings_text(layout));
     section("Game files", &pretty(&layout.launcher_json()));
     if report.attach_system {
         section("System", &system());
@@ -387,7 +396,7 @@ mod tests {
             "Launcher: 0.2.1\n",
             "shadPS4 v0.16.1 WIP, FZH-Launcher v0.2.1\n",
             "Created: 2026-11-22 12:00:00\n",
-            "[12:00:00.123] <Info> np.cpp:42 Core::Libraries::Np: bind 0.0.0.0:3658, backend http://127.0.0.1:1338/parse/\n",
+            "[12:00:00.123] <Info> np.cpp:42 Core::Libraries::Np: bind 0.0.0.0:3658, backend http://127.0.0.1:31313/parse/\n",
             "listening on [::1]:31313 and [::]:31315, group 239.255.255.250, mask 255.255.255.0\n",
             "GPU: Synthetic Card, driver 32.0.15.6094\n",
             "GPU: Synthetic Card, driver 31.0.101.2\n",
@@ -402,12 +411,12 @@ mod tests {
 
     #[test]
     fn known_servers_are_named() {
-        let named = vec![("relay.play.example".to_string(), "[relay 1]".to_string()), ("play.example".to_string(), "[private server]".to_string())];
-        let text = "\"privateServer\": \"Play.Example:40001:40002:40003:40004:40005/relay.play.example:9000\",\n\
+        let named = vec![("old.play.example".to_string(), "[server 1]".to_string()), ("play.example".to_string(), "[private server]".to_string())];
+        let text = "\"privateServer\": \"Play.Example:40001\", before old.play.example:9000\n\
                     Cannot reach the private server play.example (port 40001). replay.example, play.example.org and my-play.example are others.\n";
         assert_eq!(
             hide_addresses(text, &named),
-            "\"privateServer\": \"[private server]:40001:40002:40003:40004:40005/[relay 1]:9000\",\n\
+            "\"privateServer\": \"[private server]:40001\", before [server 1]:9000\n\
              Cannot reach the private server [private server] (port 40001). replay.example, play.example.org and my-play.example are others.\n"
         );
         let named = vec![("203.0.113.60".to_string(), "[private server]".to_string())];
@@ -484,7 +493,7 @@ mod tests {
     #[test]
     fn the_report_names_no_server_and_no_peer() {
         let (dir, layout) = data_folder("servers");
-        let settings = settings::Settings { private_server: "play.example/eu.relay.example,198.51.100.9:9000".into(), ..Default::default() };
+        let settings = settings::Settings { private_server: "ws://play.example".into(), ..Default::default() };
         store::save_settings(&layout.settings_json(), &settings).unwrap();
         let mut known = accounts::Accounts::default();
         known.remember("old.example", "Synthetic_1", "");
@@ -494,16 +503,21 @@ mod tests {
             "12:00:00 Network: signed in as Synthetic_1 on the private server play.example\n12:00:05 Network: old.example gone\n",
         )
         .unwrap();
-        std::fs::write(layout.log_file(), "relay eu.relay.example:31316 ok, 198.51.100.9:9000 ok, peer 203.0.113.7:3658, me 203.0.113.99\n").unwrap();
+        std::fs::write(layout.log_file(), "server play.example:80 ok, relay 198.51.100.9:9000 ok, peer 203.0.113.7:3658, me 203.0.113.99\n").unwrap();
         let r = ProblemReport { description: "My server is play.example".into(), attach_logs: true, attach_system: false };
         let text = build(&layout, &r, "0.2.1");
-        for leaked in ["play.example", "relay.example", "old.example", "198.51.100.9", "203.0.113."] {
+        for leaked in ["play.example", "old.example", "198.51.100.9", "203.0.113."] {
             assert!(!text.contains(leaked), "{leaked}");
         }
-        assert!(text.contains("\"privateServer\": \"[private server]/[relay 1],[relay 2]:9000\""));
+        assert!(text.contains("\"privateServer\": \"ws://[private server]\""));
         assert!(text.contains("My server is [private server]\n"));
         assert!(text.contains("12:00:05 Network: [server 1] gone\n"));
-        assert!(text.contains("relay [relay 1]:31316 ok, [relay 2]:9000 ok, peer [IP-1]:3658, me [IP-2]\n"));
+        assert!(text.contains("server [private server]:80 ok, relay [IP-1]:9000 ok, peer [IP-2]:3658, me [IP-3]\n"));
+        // As an older launcher left it, with a relay on another machine.
+        std::fs::write(layout.settings_json(), r#"{"privateServer": "play.example/eu.relay.example", "sharpness": 0.5}"#).unwrap();
+        let text = build(&layout, &r, "0.2.1");
+        assert!(text.contains("\"privateServer\": \"[private server]\"") && text.contains("\"sharpness\": 0.5"));
+        assert!(!text.contains("relay.example"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

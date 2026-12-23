@@ -1,14 +1,16 @@
-//! Against a real, throwaway shadNet server and the backend (`server/backend/backend.py`) pointed
-//! at it, both on 127.0.0.1 (they create accounts). Ignored by default; run with
-//!   FZH_TEST_DIR=<empty folder> FZH_TEST_SERVER=127.0.0.1:<game>:<matching>:<webapi>:<backend>:<relay>
+//! Against a real, throwaway server on 127.0.0.1 (they create accounts):
+//! `node selfhost/serve.mjs <settings file>` in `server/cloudflare/`, with a DATA_DIR of its own,
+//! ADDRESS=127.0.0.1, a PORT, GAME_LOGIN=grant and limits that let one address register a dozen
+//! accounts (REGISTER_PER_DAY=50, REGISTER_COOLDOWN=0, REGISTER_GLOBAL_PER_HOUR=50). Ignored by
+//! default; run with
+//!   FZH_TEST_DIR=<empty folder> FZH_TEST_SERVER=127.0.0.1:<port>
 //!   FZH_TEST_PREFIX=<3-6 chars> cargo test --test live_shadnet -- --ignored --test-threads=1
-//! The backend needs registration on (`--shadnet-game`, `--registration-key-file`), limits that let
-//! one address register a dozen accounts (`--register-per-day 50 --register-cooldown 0`) and
-//! `--game-login grant`. Each launcher account service has its own data folder and plays one PC.
+//! Each launcher account service has its own data folder and plays one PC.
 //! The tests write and delete Windows Credential Manager entries named "FZH Resurrection/127.0.0.1:...".
 
 use fzh_launcher_lib::account::{Account, Env, EnvRef};
 use fzh_launcher_lib::layout::Layout;
+use fzh_launcher_lib::shadnet::{self, connection::Connection, proto::Login};
 use fzh_launcher_lib::users;
 use fzh_launcher_lib::vault::{self, Vault};
 use serde_json::Value;
@@ -36,8 +38,8 @@ impl Env for TestEnv {
     fn log(&self, line: fzh_launcher_lib::error::Msg) {
         self.logs.lock().unwrap().push(line.message);
     }
-    fn client_version(&self) -> String {
-        "FZH-Launcher test".into()
+    fn version(&self) -> String {
+        env!("CARGO_PKG_VERSION").into()
     }
     fn vault(&self) -> &dyn Vault {
         &vault::System
@@ -48,9 +50,16 @@ fn server() -> String {
     std::env::var("FZH_TEST_SERVER").expect("FZH_TEST_SERVER")
 }
 
-/// Port `i` of the server address: 0 game, 1 matching, 2 WebAPI, 3 backend.
-fn port(i: usize) -> u16 {
-    server().split(':').nth(i + 1).expect("FZH_TEST_SERVER with ports").parse().unwrap()
+fn port() -> u16 {
+    server().split(':').nth(1).expect("FZH_TEST_SERVER with its port").parse().unwrap()
+}
+
+/// Signs in as the game does, beside the launcher.
+fn game_sign_in(id: &str, password: &str) -> (Arc<Connection>, u64) {
+    let conn = Connection::open("127.0.0.1", port(), shadnet::CONNECT_TIMEOUT, |_| {}).unwrap();
+    let login = Login { npid: id, password, appear_offline: false, game_ended: false, version: env!("CARGO_PKG_VERSION") };
+    let user_id = shadnet::login(&conn, "127.0.0.1", &login).unwrap().user_id;
+    (conn, user_id)
 }
 
 fn prefix() -> String {
@@ -159,9 +168,12 @@ fn registration_sign_in_and_friends_on_a_real_server() {
     assert_eq!(e.key, "backend.recover_wrong");
     let e = c_env.account.sign_in(&c, &id_a, "not a code").unwrap_err();
     assert_eq!(e.key, "backend.recovery_code_invalid");
-    let e = c_env.account.sign_in(&c, &id_a, &code_a).unwrap_err();
-    assert_eq!(e.code, "already_signed_in");
-    println!("wrong code / unknown name -> one message; malformed code refused locally; second session -> already_signed_in");
+    // From the same address the later sign-in takes the session over.
+    c_env.account.sign_in(&c, &id_a, &code_a).unwrap();
+    c_env.account.sign_out(&c).unwrap();
+    a_env.account.tick(&a);
+    assert!(a_env.account.is_connected(&a));
+    println!("wrong code / unknown name -> one message; malformed code refused locally; second session -> takes over");
 
     let e = a_env.account.send_friend_request(&a, "Nobody_There").unwrap_err();
     assert_eq!(e.code, "not_found");
@@ -201,7 +213,7 @@ fn registration_sign_in_and_friends_on_a_real_server() {
 fn game_login(unique_net_id: u64) -> String {
     let body = format!(r#"{{"uniqueNetId":"{unique_net_id}","nickname":"x","accessToken":""}}"#);
     http(
-        port(3),
+        port(),
         &format!("POST /parse/functions/login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
     )
     .0
@@ -210,7 +222,6 @@ fn game_login(unique_net_id: u64) -> String {
 #[test]
 #[ignore]
 fn recovery_on_a_second_pc_and_the_play_grant() {
-    use fzh_launcher_lib::shadnet::{self, connection::Connection};
     let (one_env, one) = pc("pc-1");
     let (two_env, two) = pc("pc-2");
     let id = format!("{}_Recov", prefix());
@@ -223,20 +234,19 @@ fn recovery_on_a_second_pc_and_the_play_grant() {
     assert_eq!(stored(&two_env).password, password, "both PCs derive the same password");
     println!("PC 2 signs in with {} and the code -> {}, same password as PC 1", id.to_uppercase(), s.online_id);
 
-    assert_eq!(two_env.account.play_grant(&two), None);
-    let granted = two_env.logs.lock().unwrap().iter().find(|l| l.contains("play from")).cloned().expect("a play grant log line");
-    assert!(granted.contains(&format!("{id} play from 127.0.0.1 for ")), "{granted}");
+    assert_eq!(two_env.account.play_grant(&two).unwrap(), None);
+    let granted = two_env.logs.lock().unwrap().iter().find(|l| l.contains(" play for ")).cloned().expect("a play grant log line");
+    assert!(granted.contains(&format!("lets {id} play for ")), "{granted}");
     println!("play grant -> \"{granted}\"");
 
     two_env.account.suspend(&two);
-    let conn = Connection::open("127.0.0.1", port(0), shadnet::CONNECT_TIMEOUT, |_| {}).unwrap();
-    let login = shadnet::login(&conn, "127.0.0.1", &id, &password).unwrap();
+    let (conn, user_id) = game_sign_in(&id, &password);
     conn.close();
-    let status = game_login(login.user_id);
+    let status = game_login(user_id);
     assert!(status.contains(" 200 "), "{status}");
-    let other = game_login(login.user_id + 1000);
+    let other = game_login(user_id + 1000);
     assert!(other.contains(" 403 "), "{other}");
-    println!("the game's login for account {} -> {status}; for an account without a grant -> {other}", login.user_id);
+    println!("the game's login for account {user_id} -> {status}; for an account without a grant -> {other}");
 
     two_env.account.resume();
     two_env.account.tick(&two);
@@ -303,7 +313,6 @@ fn http(port: u16, request: &str) -> (String, Vec<u8>) {
 fn avatar_upload_on_a_real_server() {
     use fzh_launcher_lib::account::ProfileUpdate;
     use fzh_launcher_lib::avatar;
-    use fzh_launcher_lib::shadnet::{self, connection::Connection};
     let (a_env, a) = pc("avatar-a");
     let (b_env, b) = pc("avatar-b");
     let id_a = format!("{}_AvA", prefix());
@@ -314,7 +323,7 @@ fn avatar_upload_on_a_real_server() {
 
     let first = plain_png([200, 40, 40]);
     a_env.account.upload_avatar(&a, &avatar::data_url(&first)).unwrap();
-    let (status, body) = http(port(3), &format!("GET /a/{id_a}.png HTTP/1.1\r\nHost: fzh.avatar\r\nConnection: close\r\n\r\n"));
+    let (status, body) = http(port(), &format!("GET /a/{id_a}.png HTTP/1.1\r\nHost: fzh.avatar\r\nConnection: close\r\n\r\n"));
     println!("upload_avatar as {id_a} -> Ok; GET /a/{id_a}.png -> {status}, {} bytes, same bytes: {}", body.len(), body == first);
     assert_eq!(body, first);
     assert!(a_env.logs.lock().unwrap().iter().any(|l| l == "Network: avatar sent to the server"));
@@ -328,15 +337,14 @@ fn avatar_upload_on_a_real_server() {
 
     let password = stored(&a_env).password;
     a_env.account.suspend(&a);
-    let conn = Connection::open("127.0.0.1", port(0), shadnet::CONNECT_TIMEOUT, |_| {}).unwrap();
-    shadnet::login(&conn, "127.0.0.1", &id_a, &password).unwrap();
+    let (conn, _) = game_sign_in(&id_a, &password);
     shadnet::report_version(&conn, "127.0.0.1", "FZH-Launcher test").unwrap();
     let token = shadnet::get_token(&conn, "127.0.0.1").unwrap();
     assert_eq!(token.npid, id_a);
 
     let second = plain_png([40, 200, 40]);
     avatar::upload(&server(), &id_a, &token.token, &second).unwrap();
-    let (_, body) = http(port(3), &format!("GET /a/{}.png HTTP/1.1\r\nHost: fzh.avatar\r\nConnection: close\r\n\r\n", id_a.to_lowercase()));
+    let (_, body) = http(port(), &format!("GET /a/{}.png HTTP/1.1\r\nHost: fzh.avatar\r\nConnection: close\r\n\r\n", id_a.to_lowercase()));
     assert_eq!(body, second);
     let e = avatar::upload(&server(), &id_b, &token.token, &second).unwrap_err();
     assert_eq!(e.key, "backend.avatar_not_owner");
@@ -355,10 +363,10 @@ fn avatar_upload_on_a_real_server() {
 fn webapi_post(path: &str, token: &str, description: &str, json: &str) -> (String, Vec<u8>) {
     let body = format!("--fzh\r\nContent-Type: application/json; charset=utf-8\r\nContent-Description: {description}\r\n\r\n{json}\r\n--fzh--\r\n");
     http(
-        port(2),
+        port(),
         &format!(
             "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\nContent-Type: multipart/mixed; boundary=fzh\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            port(2),
+            port(),
             body.len()
         ),
     )
@@ -371,7 +379,6 @@ fn invites(env: &TestEnv) -> Vec<Value> {
 #[test]
 #[ignore]
 fn invitations_reach_the_signed_in_launcher() {
-    use fzh_launcher_lib::shadnet::{self, connection::Connection};
     let (a_env, a) = pc("inv-a");
     let (b_env, b) = pc("inv-b");
     let id_a = format!("{}_InvA", prefix());
@@ -385,8 +392,7 @@ fn invitations_reach_the_signed_in_launcher() {
 
     let password = stored(&a_env).password;
     a_env.account.suspend(&a);
-    let conn = Connection::open("127.0.0.1", port(0), shadnet::CONNECT_TIMEOUT, |_| {}).unwrap();
-    shadnet::login(&conn, "127.0.0.1", &id_a, &password).unwrap();
+    let (conn, _) = game_sign_in(&id_a, &password);
     shadnet::report_version(&conn, "127.0.0.1", "FZH-Launcher test").unwrap();
     let token = shadnet::get_token(&conn, "127.0.0.1").unwrap().token;
     let session = r#"{"sessionType":"owner-bind","sessionPrivacy":"private","sessionMaxUser":4,"availablePlatforms":["PS4"]}"#;
@@ -429,9 +435,9 @@ fn invitations_reach_the_signed_in_launcher() {
 #[ignore]
 fn status_when_the_server_is_down() {
     let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let (env, r) = pc_on("player-down", &format!("127.0.0.1:{}:31314:31315:{}:31316", free(), free()));
+    let (env, r) = pc_on("player-down", &format!("127.0.0.1:{}", free()));
     let s = env.account.server_status(&r);
-    assert!(!s.network && !s.online, "{s:?}");
+    assert!(!s.online, "{s:?}");
     assert_eq!(env.events.lock().unwrap().last().unwrap().0, "server-status");
     let e = env.account.sign_in(&r, "Someone_1", "00000-00000-00000-00000-00000").unwrap_err();
     assert_eq!(e.code, "server_unreachable");

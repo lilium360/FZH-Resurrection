@@ -321,6 +321,8 @@ export interface AccountState {
   lastOnlineId: string;
   /** The server answered the launcher's last sign-in with "already signed in": another launcher, a game or another PC holds the account, and a launch is refused. */
   inUseElsewhere: boolean;
+  /** The oldest launcher version the server takes, when this one is older: it has to be updated to play online. */
+  updateRequired: string | null;
 }
 
 /** The account exists once this arrives: the code is shown once, even when `problem` says that storing it on this PC or signing in failed. */
@@ -367,31 +369,11 @@ export interface Invite {
 }
 
 export interface ServerStatus {
-  /** network && progression */
   online: boolean;
+  /** Signed in there now; null when the server does not tell. */
   players: number | null;
   /** The server address; never shown in the UI. */
   region: string;
-  /** shadNet (TCP 31313) reachable. */
-  network: boolean;
-  /** Progression backend (TCP 1338) reachable. */
-  progression: boolean;
-}
-
-export interface Relay {
-  /** English, as the list has it: "Europe", "North America", ... */
-  region: string;
-  location: string;
-  operator: string;
-  /** Null: the server has not checked it yet. */
-  online: boolean | null;
-}
-
-/** The relays the server in use lists and what its own last check found; the launcher never asks a relay. */
-export interface RelayList {
-  /** ISO time of the server's last check; null before the first one. */
-  checkedAt: string | null;
-  relays: Relay[];
 }
 
 /** The player's NAT type as PlayStation names it: 1 open, 2 moderate, 3 strict; 0 when it could not be checked. */
@@ -408,7 +390,6 @@ export interface Hardware {
 
 export interface HostingState {
   running: boolean;
-  services: { network: boolean; progression: boolean; relay: boolean };
 }
 
 export interface AppInfo {
@@ -458,8 +439,8 @@ export interface LogLine {
   params?: Params;
 }
 
-/** The source repository, its licence, the bundled licence texts, the page where a problem report is filed, how to host a relay. */
-export type ExternalLink = "source" | "licence" | "licences" | "issues" | "relays" | "volunteers" | "discord" | "imhotg";
+/** The source repository, its licence, the bundled licence texts, the page where a problem report is filed, the call for volunteers, the Discord server, a contributor. */
+export type ExternalLink = "source" | "licence" | "licences" | "issues" | "volunteers" | "discord" | "imhotg";
 
 export type BackendErrorCode =
   | "invalid_input"
@@ -475,6 +456,7 @@ export type BackendErrorCode =
   | "game_running"
   | "game_not_ready"
   | "busy"
+  | "update_required"
   | "shaders_pending"
   | "unsupported"
   | "io"
@@ -505,7 +487,7 @@ export interface BackendEvents {
   "cache-progress": ShaderCacheState;
   "shader-pack": ShaderPackState;
   friends: FriendsState;
-  /** The server refused the stored account and the launcher signed it out (`session` null), or `inUseElsewhere` changed. */
+  /** The server refused the stored account and the launcher signed it out (`session` null), or `inUseElsewhere` or `updateRequired` changed. */
   account: AccountState;
   invite: Invite;
   hosting: HostingState;
@@ -584,8 +566,6 @@ export interface Backend {
   removeFriend(onlineId: string): Promise<FriendsState>;
 
   getServerStatus(): Promise<ServerStatus>;
-  /** Null when the server in use publishes no relay list; fails when it cannot be asked. */
-  getRelays(): Promise<RelayList | null>;
   /** Asks two public STUN servers; takes a few seconds when they do not answer. */
   getNatType(): Promise<NatType>;
   getHardware(): Promise<Hardware>;

@@ -33,6 +33,11 @@ struct Message {
     std::string decline_label;
     // 0..1 along the line at the bottom; below zero, no line.
     float progress = -1.0f;
+    // News that nobody has to answer: shown at the top like an invitation, not before the eyes.
+    bool passing = false;
+    // The window's picture names Enter and Esc, for who sits at the PC. The headset's names the
+    // buttons of what the player holds.
+    bool keys_on_window = false;
     bool operator==(const Message&) const = default;
 };
 // Shows the message `key`: it has no countdown and stays until Leave() or another Show.

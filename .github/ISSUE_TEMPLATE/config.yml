@@ -6,6 +6,6 @@ contact_links:
   - name: Questions and setup help
     url: https://github.com/lilium360/FZH-Resurrection/discussions
     about: For questions, setup help and sharing how it runs on your hardware, use Discussions.
-  - name: Hosting a server or a relay
+  - name: Hosting a server
     url: https://github.com/lilium360/FZH-Resurrection/blob/main/docs/self-hosting.md
-    about: Instructions for running your own server or volunteering a relay in another region.
+    about: Instructions for running your own server, or moving one from before launcher 0.9.0.

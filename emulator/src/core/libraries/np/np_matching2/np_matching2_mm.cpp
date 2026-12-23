@@ -20,13 +20,16 @@
 #include "common/logging/log.h"
 #include "common/thread.h"
 #include "core/libraries/net/net.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"
+#include "core/libraries/np/np_matching2/join_tracker.h"
 #include "core/libraries/np/np_matching2/np_matching2_internal.h"
 #include "core/libraries/np/np_matching2/np_matching2_mm.h"
 #include "core/libraries/np/np_matching2/np_matching2_signaling.h"
+#include "core/libraries/np/np_matching2/room_catch_up.h"
 #include "core/libraries/np/np_signaling/np_signaling_transport.h"
 #include "core/libraries/np/signaling_handler.h"
 #include "shadnet.pb.h"
@@ -43,6 +46,7 @@ struct PendingRequest {
     bool a_variant = false;
     OrbisNpMatching2RequestCallback request_cb = nullptr;
     void* request_cb_arg = nullptr;
+    OrbisNpMatching2RoomId room_id = 0; // of a leave
     // When the request left: its answer is not handed to the title sooner than a moment after.
     std::chrono::steady_clock::time_point submitted{std::chrono::steady_clock::now()};
 };
@@ -50,12 +54,13 @@ struct PendingRequest {
 struct MmClientState {
     std::shared_ptr<ShadNet::ShadNetClient> client;
     std::mutex mutex;
-    u32 server_addr = 0;
-    u16 server_udp_port = 0;
     bool matching2_enabled = false;
+    std::map<std::string, u64, std::less<>> account_ids; // of the players met, by online id
 
     std::mutex pending_mutex;
     std::map<u64, PendingRequest> pending;
+    // Messages of a room whose join the title has not been told of yet. Reader thread only.
+    std::vector<ShadNet::NotifyRoomMessage> held_messages;
 
     std::mutex sig_mutex;
     std::condition_variable sig_cv;
@@ -80,35 +85,142 @@ std::string DottedAddr(u32 addr) { // network order
     return fmt::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
 }
 
+std::mutex g_join_mutex;
+JoinTracker g_joins; // guarded by g_join_mutex
+
+template <typename Fn>
+void WithJoins(Fn&& fn) {
+    std::lock_guard lock(g_join_mutex);
+    fn(g_joins, JoinTracker::Clock::now());
+}
+
+const char* NatName(Net::NatMapping mapping) {
+    switch (mapping) {
+    case Net::NatMapping::Same:
+        return "same";
+    case Net::NatMapping::Varies:
+        return "varies";
+    default:
+        return "unknown";
+    }
+}
+
+// Follows the join in progress and tells the server how it went.
+void StepJoinReport(ShadNet::ShadNetClient& client) {
+    const auto state = Net::GameConnection::LatestToHost();
+    std::optional<JoinTracker::Link> link;
+    if (state) {
+        link = JoinTracker::Link{.opened = state->opened,
+                                 .first_received = state->first_received,
+                                 .last_received = state->last_received,
+                                 .closed = state->closed,
+                                 .closed_by = state->closed_by};
+    }
+    std::optional<JoinTracker::Outcome> outcome;
+    WithJoins([&](JoinTracker& joins, auto now) {
+        joins.Observe(link, now);
+        outcome = joins.Next();
+    });
+    if (!outcome) {
+        return;
+    }
+    const auto way = state ? Net::GetP2PPlayerState({state->addr, state->port}) : std::nullopt;
+    const char* route = outcome->connections == 0 || !way ? ""
+                        : way->hosted                     ? "hosted"
+                        : way->relayed                    ? "relay"
+                                                          : "direct";
+    shadnet::ReportJoinRequest report;
+    report.set_result(outcome->result);
+    report.set_closed_by(outcome->closed_by);
+    report.set_cause(outcome->cause);
+    report.set_route(route);
+    report.set_nat(NatName(Net::GetP2PNatMapping()));
+    report.set_room_ms(outcome->room_ms);
+    report.set_connected_ms(outcome->connected_ms);
+    report.set_lasted_ms(outcome->lasted_ms);
+    report.set_connections(outcome->connections);
+    report.set_message(outcome->message);
+    LOG_INFO(Lib_NpMatching2,
+             "Join report: {}, closed by {}, cause '{}', route '{}', NAT {}, room after {} ms, host "
+             "after {} ms, connection lasted {} ms, {} connections, message shown: {}",
+             report.result(), report.closed_by(), report.cause(), report.route(), report.nat(),
+             report.room_ms(), report.connected_ms(), report.lasted_ms(), report.connections(),
+             report.message());
+    client.ReportJoin(report);
+}
+
 // A relay just listed needs a few seconds to answer before the next request can report it.
 constexpr auto RelayListInterval = std::chrono::seconds{15};
 
+// As the console counts them. A router we asked to forward the port is still "moderate": nobody has
+// checked that it does.
+u32 NatType() {
+    switch (Net::GetP2PNatMapping()) {
+    case Net::NatMapping::Same:
+        return 2;
+    case Net::NatMapping::Varies:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+constexpr auto OwnAddressInterval = std::chrono::seconds{5};
+
+void StepHostedRooms(ShadNet::ShadNetClient& client) {
+    for (const auto& wanted : Net::TakeP2PWantedRooms()) {
+        LOG_INFO(Lib_NpMatching2, "Nothing leads to player {}: the server is asked for the hosted relay",
+                 wanted.account_id);
+        client.AskHostedRoom(wanted.account_id, wanted.last_room);
+    }
+}
+
 // A server reached over WebSocket has no UDP listener to see our address at: a public STUN
-// server is asked instead, from the P2P port, and the server is told the answer. It has no relay
-// either: the players serve it to each other and the server keeps the list.
+// server is asked instead, from the P2P port, and the server is told the answer, with the other
+// addresses that may lead here. It has no relay either: the players serve it to each other and the
+// server keeps the list.
 void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
                       std::shared_ptr<std::atomic<bool>> stop) {
     Common::SetCurrentThreadName("Np:PublicAddr");
-    u32 reported_addr = 0;
-    u16 reported_port = 0;
-    const bool serving = Net::ServeP2PRelay(true);
+    ShadNet::OwnAddresses own;
+    ShadNet::OwnAddresses reported;
+    const bool serving = Net::P2PRelayWanted();
     auto next_relay_list = std::chrono::steady_clock::time_point{};
+    auto next_look = std::chrono::steady_clock::time_point{};
+    // After signing in again the address is known already and the server is told at once: until it
+    // has one, nobody can find us. The line may have changed too, so STUN is asked again.
+    Net::AskP2PStunNow();
+    bool known = false;
     while (!stop->load() && client->IsConnected()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (Net::TakeP2PTrouble()) {
+            Net::AskP2PStunNow();
+            next_look = now;
+        }
         u32 addr = 0;
         u16 port = 0;
-        if (Net::P2PStunStep(&addr, &port)) {
+        const bool answered = Net::P2PStunStep(&addr, &port);
+        if (answered || (!std::exchange(known, true) && Net::GetP2PObservedAddress(&addr, &port))) {
             SignalingHandler::SetExternalAddress(addr, port);
-            if (addr != reported_addr || port != reported_port) {
-                reported_addr = addr;
-                reported_port = port;
-                const std::string dotted = DottedAddr(addr);
-                LOG_INFO(Lib_NpMatching2, "Public UDP address {}:{} (STUN), reported to the server",
-                         dotted, Net::sceNetNtohs(port));
-                client->SetSignalingAddr(dotted, Net::sceNetNtohs(port));
-            }
+            own.addr = DottedAddr(addr);
+            own.port = Net::sceNetNtohs(port);
+            next_look = now;
         }
-        if (const auto now = std::chrono::steady_clock::now();
-            reported_port != 0 && now >= next_relay_list) {
+        if (now >= next_look) {
+            next_look = now + OwnAddressInterval;
+            own.home = Net::GetP2PHomeAddresses();
+            own.more = Net::GetP2PMoreAddresses();
+        }
+        own.nat_type = NatType();
+        if (own.port != 0 && own != reported) {
+            reported = own;
+            LOG_INFO(Lib_NpMatching2,
+                     "Public UDP address {}:{} (STUN), {} at home, {} more, NAT type {}: reported "
+                     "to the server",
+                     own.addr, own.port, own.home.size(), own.more.size(), own.nat_type);
+            client->SetSignalingAddr(own);
+        }
+        if (reported.port != 0 && now >= next_relay_list) {
             next_relay_list = now + RelayListInterval;
             std::vector<std::pair<std::string, u16>> reachable;
             for (const auto& [relay_addr, relay_port] : Net::GetP2PReachableRelays()) {
@@ -116,6 +228,8 @@ void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
             }
             client->GetRelays(serving, reachable);
         }
+        StepHostedRooms(*client);
+        StepJoinReport(*client);
         std::this_thread::sleep_for(std::chrono::milliseconds{100});
     }
 }
@@ -281,15 +395,40 @@ std::string ExtractProtoBytes(const std::vector<u8>& payload, size_t offset = 0)
     return std::string(reinterpret_cast<const char*>(payload.data() + offset + 4), len);
 }
 
+void EndRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RoomId room_id);
+void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n);
+
+bool IsEntering(const PendingRequest& pr) {
+    return pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
+           pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A ||
+           pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM ||
+           pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM_A;
+}
+
+template <typename Pred>
+bool AnyPending(Pred&& pred) {
+    std::lock_guard lock(g_mm.pending_mutex);
+    return std::ranges::any_of(g_mm.pending, [&](const auto& entry) { return pred(entry.second); });
+}
+
+// `failure` is the title's error for a request the server never answered.
 void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
-                             const std::vector<u8>& body) {
+                             const std::vector<u8>& body, s32 failure = 0) {
     auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(pr.ctx_id);
     if (!ctx) {
         return;
     }
 
-    const s32 error_code = (error == ShadNet::ErrorType::NoError) ? 0 : static_cast<s32>(error);
+    const s32 error_code = failure != 0                           ? failure
+                           : error == ShadNet::ErrorType::NoError ? 0
+                                                                  : static_cast<s32>(error);
     bool resumed_room = false;
+    const bool join = pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
+                      pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A;
+    if (join && error_code != 0) {
+        Net::GameConnection::NoteEvent(fmt::format("the server refused the join: {}", error_code));
+        WithJoins([&](JoinTracker& joins, auto now) { joins.Answered(0, error_code, now); });
+    }
 
     if (pr.req_event == ORBIS_NP_MATCHING2_CONTEXT_EVENT_STARTED ||
         pr.req_event == ORBIS_NP_MATCHING2_CONTEXT_EVENT_STOPPED) {
@@ -320,10 +459,13 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
                                    ? BuildCreateJoinRoomPayloadA(*ctx, payload, reply.details())
                                    : BuildCreateJoinRoomPayload(*ctx, payload, reply.details());
             }
-        } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
-                   pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A) {
+        } else if (join) {
             shadnet::JoinRoomReply reply;
             if (reply.ParseFromString(proto) && reply.has_details()) {
+                Net::GameConnection::NoteEvent(fmt::format("joined room {}", reply.room_id()));
+                WithJoins([&](JoinTracker& joins, auto now) {
+                    joins.Answered(reply.room_id(), 0, now);
+                });
                 request_data = pr.a_variant
                                    ? BuildCreateJoinRoomPayloadA(*ctx, payload, reply.details())
                                    : BuildCreateJoinRoomPayload(*ctx, payload, reply.details());
@@ -400,6 +542,16 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
         SignalingHandler::StartMatching2(*ctx);
     } else if (resumed_room) {
         SignalingHandler::StartMatching2(*ctx);
+    }
+
+    if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM &&
+        error == ShadNet::ErrorType::RoomMissing) {
+        EndRoom(pr.ctx_id, pr.room_id); // it ended while the server could not tell us
+    }
+    if (IsEntering(pr)) {
+        for (const auto& message : std::exchange(g_mm.held_messages, {})) {
+            HandleRoomMessage(message);
+        }
     }
 }
 
@@ -539,10 +691,54 @@ void BuildMemberDataInternalUpdate(CallbackPayload& p, const RoomCache& rc, cons
     p.room_event_data = p.room_member_data_internal_update.get();
 }
 
+// The context a notification about `room_id` is for. The server may name the sender's instead of
+// ours, and forgets ours when we sign in again: the room itself decides.
+std::shared_ptr<ContextObject> ContextOfRoom(u32 ctx_id, OrbisNpMatching2RoomId room_id) {
+    auto& manager = NpHandler::GetInstance().GetMatching2ContextManager();
+    const auto holds = [&](const std::shared_ptr<ContextObject>& ctx) {
+        return ctx && NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id)->FindRoom(room_id);
+    };
+    const auto named = manager.Get(static_cast<OrbisNpMatching2ContextId>(ctx_id));
+    if (holds(named)) {
+        return named;
+    }
+    for (u32 id = 1; id <= ContextManager::kMaxContexts; ++id) {
+        if (const auto ctx = manager.Get(static_cast<OrbisNpMatching2ContextId>(id)); holds(ctx)) {
+            LOG_INFO(Lib_NpMatching2, "Room {} belongs to context {}, not to {} as the server says",
+                     room_id, id, ctx_id);
+            return ctx;
+        }
+    }
+    return named;
+}
+
+const char* RoomEventName(u32 event) {
+    switch (event) {
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_JOINED:
+        return "a member joined";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_LEFT:
+        return "a member left";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_KICKEDOUT:
+        return "kicked out";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED:
+        return "destroyed";
+    case ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_OWNER_CHANGED:
+        return "owner changed";
+    default:
+        return nullptr; // data updates
+    }
+}
+
 void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
-        static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
+    if (const char* name = RoomEventName(n.event)) {
+        Net::GameConnection::NoteEvent(fmt::format("room {}: {}, member {} '{}', cause {}",
+                                                   n.room_id, name, n.member_id, n.member_npid,
+                                                   n.event_cause));
+    }
+    auto ctx = ContextOfRoom(n.ctx_id, static_cast<OrbisNpMatching2RoomId>(n.room_id));
     if (!ctx) {
+        LOG_WARNING(Lib_NpMatching2, "Room {} event {:#x} is for context {}, which does not exist",
+                    n.room_id, n.event, n.ctx_id);
         return;
     }
     const auto event = static_cast<OrbisNpMatching2Event>(n.event);
@@ -553,6 +749,13 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
     auto payload_owner = std::make_shared<CallbackPayload>();
     CallbackPayload& p = *payload_owner;
 
+    if (event == ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED ||
+        event == ORBIS_NP_MATCHING2_ROOM_EVENT_KICKEDOUT) {
+        const bool destroyed = event == ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED;
+        WithJoins([&](JoinTracker& joins, auto now) {
+            joins.Left(room_id, destroyed ? "room_destroyed" : "kicked", now);
+        });
+    }
     if (event == ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED) {
         QueueMatching2DeadForRoomPeers(*ctx, room_id,
                                        ORBIS_NP_MATCHING2_SIGNALING_ERROR_TERMINATED_BY_PEER);
@@ -578,8 +781,9 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
             mc.flag_attr = n.member_flag_attr;
             mc.group_id = static_cast<OrbisNpMatching2RoomGroupId>(n.member_group_id);
             mc.join_date = n.member_join_date;
-            mc.addr = IpStringToAddr(n.member_addr);
-            mc.port = Libraries::Net::sceNetHtons(static_cast<u16>(n.member_port));
+            const auto address = MeetMember(n.member_account_id, n.member_npid);
+            mc.addr = address.addr;
+            mc.port = address.port;
             SetNpId(mc.np_id, n.member_npid);
             mc.account_id = static_cast<Libraries::Np::OrbisNpAccountId>(n.member_account_id);
             mc.platform = static_cast<Libraries::Np::OrbisNpPlatformType>(n.member_platform);
@@ -617,6 +821,8 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
             }
             if (peer_it != rc->peers.end()) {
                 left_transport = peer_it->second.conn_id;
+                Net::GameConnection::PeerGone(peer_it->second.addr, peer_it->second.port,
+                                              "the peer left the room");
             }
             rc->peers.erase(member_id);
             rc->members.erase(mem_it);
@@ -625,6 +831,9 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
         case ORBIS_NP_MATCHING2_ROOM_EVENT_ROOM_DESTROYED: {
             cache->other_rooms.erase(room_id);
             if (current) {
+                for (const auto& [id, peer] : cache->rooms.at(room_id).peers) {
+                    Net::GameConnection::PeerGone(peer.addr, peer.port, "the room was destroyed");
+                }
                 cache->rooms.erase(room_id);
                 if (ctx->room_id == room_id) {
                     ctx->room_id = 0;
@@ -873,14 +1082,32 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
     }
 }
 
+// Ends a room the context still believes to be in, as if the server had said so.
+void EndRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RoomId room_id) {
+    if (!NpHandler::GetInstance().LockMatching2Cache(ctx_id)->FindRoom(room_id)) {
+        return;
+    }
+    RoomCache gone{};
+    gone.room_id = room_id;
+    for (const auto& event : MissedRoomEvents(gone, nullptr)) {
+        HandleRoomEvent(event);
+    }
+}
+
 void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
-        static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
+    auto ctx = ContextOfRoom(n.ctx_id, static_cast<OrbisNpMatching2RoomId>(n.room_id));
     if (!ctx) {
         return;
     }
 
     const auto room_id = static_cast<OrbisNpMatching2RoomId>(n.room_id);
+    // After a dropped connection the messages of a room can come before the repeated reply to its
+    // join.
+    if (!NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id)->FindRoom(room_id) &&
+        AnyPending(IsEntering)) {
+        g_mm.held_messages.push_back(n);
+        return;
+    }
     const auto src_member_id = static_cast<OrbisNpMatching2RoomMemberId>(n.src_member_id);
     MemberCache src_member_copy{};
     bool have_src_member = false;
@@ -931,7 +1158,95 @@ void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
     ScheduleEvent(std::move(ev));
 }
 
+struct KnownRoom {
+    OrbisNpMatching2ContextId ctx_id;
+    RoomCache room;
+};
+
+// The rooms every context is in.
+std::vector<KnownRoom> KnownRooms() {
+    std::vector<KnownRoom> known;
+    for (u32 id = 1; id <= ContextManager::kMaxContexts; ++id) {
+        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
+            static_cast<OrbisNpMatching2ContextId>(id));
+        if (ctx) {
+            NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id)->ForEachRoom(
+                [&](OrbisNpMatching2RoomId, const RoomCache& room) {
+                    known.push_back({ctx->ctx_id, room});
+                });
+        }
+    }
+    return known;
+}
+
+// Whether the title is leaving that room and has not been told yet that it did.
+bool IsLeavingRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RoomId room_id) {
+    return AnyPending([&](const PendingRequest& pr) {
+        return pr.ctx_id == ctx_id && pr.room_id == room_id &&
+               pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM;
+    });
+}
+
 } // namespace
+
+void CatchUpWithRooms(const std::vector<ShadNet::RoomState>& rooms) {
+    for (const auto& [ctx_id, known] : KnownRooms()) {
+        const auto now = std::ranges::find(rooms, known.room_id, &ShadNet::RoomState::room_id);
+        if (now == rooms.end() && IsLeavingRoom(ctx_id, known.room_id)) {
+            continue; // the answer to that comes again
+        }
+        const auto events =
+            MissedRoomEvents(known, now == rooms.end() ? nullptr : std::to_address(now));
+        LOG_INFO(Lib_NpMatching2, "Room {} after the interruption: {} events missed", known.room_id,
+                 events.size());
+        for (const auto& event : events) {
+            HandleRoomEvent(event);
+        }
+    }
+    Net::AskP2PStunNow(); // our own address may have changed with the line
+}
+
+void RestartContexts() {
+    std::shared_ptr<ShadNet::ShadNetClient> client;
+    {
+        std::lock_guard lock(g_mm.mutex);
+        client = g_mm.client;
+    }
+    if (!client) {
+        return;
+    }
+    for (u32 id = 1; id <= ContextManager::kMaxContexts; ++id) {
+        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
+            static_cast<OrbisNpMatching2ContextId>(id));
+        if (ctx && ctx->started) {
+            LOG_INFO(Lib_NpMatching2, "Context {} started again on the server", id);
+            shadnet::ContextStartRequest req;
+            req.set_ctx_id(id);
+            client->SubmitRequest(ShadNet::CommandType::ContextStart, MakeProtoPayload(req));
+        }
+    }
+}
+
+void EndLostRooms() {
+    for (const auto& [ctx_id, known] : KnownRooms()) {
+        EndRoom(ctx_id, known.room_id);
+    }
+}
+
+void FailPendingRequests() {
+    std::map<u64, PendingRequest> pending;
+    {
+        std::lock_guard lock(g_mm.pending_mutex);
+        pending.swap(g_mm.pending);
+    }
+    g_mm.held_messages.clear();
+    for (const auto& [pkt_id, request] : pending) {
+        LOG_WARNING(Lib_NpMatching2, "reqId={} event={:#x} fails, the server is gone",
+                    request.req_id, static_cast<u16>(request.req_event));
+        DispatchRequestComplete(request, ShadNet::ErrorType::Invalid, {},
+                                ORBIS_NP_MATCHING2_ERROR_CONNECTION_CLOSED_BY_SERVER);
+    }
+}
 
 void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType error,
                      const std::vector<u8>& body) {
@@ -947,6 +1262,9 @@ void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType er
         std::lock_guard lock(g_mm.pending_mutex);
         auto it = g_mm.pending.find(pkt_id);
         if (it == g_mm.pending.end()) {
+            if (cmd == ShadNet::CommandType::ContextStart) {
+                return; // from RestartContexts
+            }
             LOG_WARNING(Lib_NpMatching2, "reply pkt_id={} cmd={} has no pending entry (have {})",
                         pkt_id, static_cast<u16>(cmd), g_mm.pending.size());
             return;
@@ -964,38 +1282,22 @@ void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType er
     DispatchRequestComplete(pr, error, body);
 }
 
-void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
-                        std::string_view server_host, u16 tcp_port) {
+void NoteGameMessage() {
+    WithJoins([](JoinTracker& joins, auto) { joins.MessageShown(); });
+}
+
+void NoteSignedOut() {
+    WithJoins([](JoinTracker& joins, auto now) { joins.Left(0, "signed_out", now); });
+}
+
+void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client) {
     StopPublicAddrThread();
-    const bool websocket = client && client->IsWebSocket();
-    u32 server_addr = 0;
-    u16 server_udp_port = 0;
     bool matching2_enabled = false;
     {
         std::lock_guard lock(g_mm.mutex);
         g_mm.client = client;
         g_mm.matching2_enabled = client ? client->IsMatching2Enabled() : false;
         matching2_enabled = g_mm.matching2_enabled;
-        g_mm.server_addr = client ? client->GetAddrServer() : 0;
-        if (g_mm.server_addr == 0) {
-            g_mm.server_addr = IpStringToAddr(server_host);
-        }
-        // The server's UDP port is its TCP port + 1 unless SHADPS4_SHADNET_UDP_PORT names it:
-        // some hosts hand out port numbers and cannot offer two adjacent ones.
-        u16 udp_port = static_cast<u16>(tcp_port + 1);
-        if (const char* env = std::getenv("SHADPS4_SHADNET_UDP_PORT")) {
-            if (const int value = std::atoi(env); value > 0 && value <= 0xffff) {
-                udp_port = static_cast<u16>(value);
-            }
-        }
-        g_mm.server_udp_port = matching2_enabled ? Libraries::Net::sceNetHtons(udp_port) : 0;
-        if (websocket) {
-            // Nothing listens on UDP there: no ping to it, and no relay next to it.
-            g_mm.server_addr = 0;
-            g_mm.server_udp_port = 0;
-        }
-        server_addr = g_mm.server_addr;
-        server_udp_port = g_mm.server_udp_port;
     }
     LOG_INFO(Lib_NpMatching2, "ShadNet features: matching2_enabled={}", matching2_enabled);
     Net::UPnPClient::Instance().SetP2PFeaturesEnabled(matching2_enabled);
@@ -1004,7 +1306,6 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
         NpSignaling::Transport::SetTransportHooks({});
         NpSignaling::Transport::SetPeerResolver(nullptr);
         NpSignaling::Transport::SetMatching2Enabled(false);
-        NpSignaling::Transport::SetMmServerEndpoint(0, 0);
         StopMatching2SignalingRuntime();
         return;
     }
@@ -1016,29 +1317,44 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
         .control_recv = Net::P2PControlRecvFrom,
         .transport_ready = Net::P2PTransportIsReady,
         .configured_port = Net::GetP2PAdvertisedPort, // the bound port once running
-        .advertised_addr = Net::GetP2PAdvertisedAddr,
         .ensure_transport = Net::EnsureP2PTransport,
     });
     NpSignaling::Transport::SetPeerResolver(matching2_enabled ? RequestSignalingInfos : nullptr);
     NpSignaling::Transport::SetMatching2Enabled(matching2_enabled);
-    NpSignaling::Transport::SetMmServerEndpoint(server_addr, server_udp_port);
     if (matching2_enabled) {
-        Net::ConfigureP2PRelay(server_addr, server_udp_port);
+        Net::SetP2PSelf(client->GetUserId());
     } else {
         StopMatching2SignalingRuntime();
     }
     client->onRoomEvent = [](const ShadNet::NotifyRoomEvent& n) { HandleRoomEvent(n); };
     client->onRoomMessage = [](const ShadNet::NotifyRoomMessage& n) { HandleRoomMessage(n); };
-    if (!websocket) {
-        Net::ServeP2PRelay(false);
-    }
-    if (matching2_enabled && websocket) {
-        client->onRelays = [](const std::vector<std::pair<std::string, u16>>& relays) {
-            std::vector<std::pair<u32, u16>> list;
-            for (const auto& [addr, port] : relays) {
-                list.emplace_back(IpStringToAddr(addr), Net::sceNetHtons(port));
+    client->onPlayerContact = [](const ShadNet::PlayerContact& contact) { MeetPlayer(contact); };
+    if (matching2_enabled) {
+        client->onRelays = [](const std::vector<ShadNet::RelayInfo>& relays,
+                              const std::vector<u8>& key) {
+            std::vector<Net::P2PRelay> list;
+            for (const auto& relay : relays) {
+                Net::P2PRelay entry{.account_id = relay.account_id,
+                                    .addr = IpStringToAddr(relay.addr),
+                                    .port = Net::sceNetHtons(relay.port),
+                                    .expires = relay.expires};
+                if (relay.ticket.size() == entry.ticket.size()) {
+                    std::ranges::copy(relay.ticket, entry.ticket.begin());
+                    list.push_back(entry);
+                }
             }
-            Net::SetP2PPlayerRelays(list);
+            Net::SetP2PRelays(list);
+            Net::ServeP2PRelay(key);
+        };
+        client->onHostedRoom = [](const ShadNet::HostedRoom& room) {
+            // Looking the relay's name up may take a while on a bad line.
+            std::thread([room] {
+                Net::SetP2PRoom(room.account_id, room.relay, room.port, room.room, room.secret,
+                                room.is_host);
+            }).detach();
+        };
+        client->onRelayClient = [](const std::string& addr, u16 port) {
+            Net::PunchP2P(IpStringToAddr(addr), Net::sceNetHtons(port));
         };
         auto stop = std::make_shared<std::atomic<bool>>(false);
         {
@@ -1055,19 +1371,19 @@ void ClearMmShadNetClient() {
     {
         std::lock_guard lock(g_mm.mutex);
         old_client = std::move(g_mm.client);
-        g_mm.server_addr = 0;
-        g_mm.server_udp_port = 0;
         g_mm.matching2_enabled = false;
     }
     Net::UPnPClient::Instance().SetP2PFeaturesEnabled(false);
     if (old_client) {
         old_client->onRoomEvent = nullptr;
         old_client->onRoomMessage = nullptr;
+        old_client->onPlayerContact = nullptr;
+        old_client->onRelayClient = nullptr;
+        old_client->onHostedRoom = nullptr;
     }
     NpSignaling::Transport::SetTransportHooks({});
     NpSignaling::Transport::SetPeerResolver(nullptr);
     NpSignaling::Transport::SetMatching2Enabled(false);
-    NpSignaling::Transport::SetMmServerEndpoint(0, 0);
     StopMatching2SignalingRuntime();
     {
         std::lock_guard lock(g_mm.pending_mutex);
@@ -1086,9 +1402,6 @@ void MmContextStart(OrbisNpMatching2ContextId ctx_id) {
     req.set_ctx_id(ctx_id);
     MmSubmitRequest(ctx_id, 0, ORBIS_NP_MATCHING2_CONTEXT_EVENT_STARTED, MmCommand::ContextStart,
                     MakeProtoPayload(req));
-    if (auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctx_id)) {
-        SendMatching2StunPing(*ctx);
-    }
 }
 
 s32 MmContextStop(OrbisNpMatching2ContextId ctx_id) {
@@ -1100,7 +1413,7 @@ s32 MmContextStop(OrbisNpMatching2ContextId ctx_id) {
 
 s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                     OrbisNpMatching2Event req_event, MmCommand cmd, const std::vector<u8>& payload,
-                    bool a_variant) {
+                    bool a_variant, OrbisNpMatching2RoomId room_id) {
     std::shared_ptr<ShadNet::ShadNetClient> client;
     {
         std::lock_guard lock(g_mm.mutex);
@@ -1163,11 +1476,13 @@ s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId 
              ctx_id, req_id, static_cast<u16>(req_event), static_cast<u16>(cmd), a_variant,
              reinterpret_cast<std::uintptr_t>(request_cb.callback), fmt::ptr(request_cb.arg));
 
-    const u64 pkt_id = client->SubmitRequest(static_cast<ShadNet::CommandType>(cmd), payload);
+    u64 pkt_id = 0;
     {
+        // Held while sending: the reply must not come before the entry is there.
         std::lock_guard lock(g_mm.pending_mutex);
+        pkt_id = client->SubmitRequest(static_cast<ShadNet::CommandType>(cmd), payload);
         g_mm.pending[pkt_id] = {ctx_id,        req_id, req_event, a_variant, request_cb.callback,
-                                request_cb.arg};
+                                request_cb.arg, room_id};
     }
     LOG_DEBUG(Lib_NpMatching2, "submit cmd={} pkt_id={} ctx={} reqId={}", static_cast<u16>(cmd),
               pkt_id, ctx_id, req_id);
@@ -1303,8 +1618,14 @@ s32 MmCreateJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestI
                            MmCommand::CreateRoom, MakeProtoPayload(req), true);
 }
 
+static void NoteJoinRequested(OrbisNpMatching2RoomId room_id) {
+    Net::GameConnection::NoteEvent(fmt::format("the game asks to join room {}", room_id));
+    WithJoins([](JoinTracker& joins, auto now) { joins.Requested(now); });
+}
+
 s32 MmJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                const OrbisNpMatching2JoinRoomRequest& request) {
+    NoteJoinRequested(request.roomId);
     shadnet::JoinRoomRequest req;
     req.set_room_id(request.roomId);
     req.set_req_id(req_id);
@@ -1328,6 +1649,7 @@ s32 MmJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_i
 
 s32 MmJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                 const OrbisNpMatching2JoinRoomRequestA& request) {
+    NoteJoinRequested(request.roomId);
     shadnet::JoinRoomRequest req;
     req.set_room_id(request.roomId);
     req.set_req_id(req_id);
@@ -1351,11 +1673,13 @@ s32 MmJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_
 
 s32 MmLeaveRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                 const OrbisNpMatching2LeaveRoomRequest& request) {
+    Net::GameConnection::NoteEvent(fmt::format("the game leaves room {}", request.roomId));
+    WithJoins([&](JoinTracker& joins, auto now) { joins.Left(request.roomId, "left", now); });
     shadnet::LeaveRoomRequest req;
     req.set_room_id(request.roomId);
     req.set_req_id(req_id);
     return MmSubmitRequest(ctx_id, req_id, ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM,
-                           MmCommand::LeaveRoom, MakeProtoPayload(req));
+                           MmCommand::LeaveRoom, MakeProtoPayload(req), false, request.roomId);
 }
 
 s32 MmGetWorldInfoList(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
@@ -1585,16 +1909,6 @@ s32 MmKickoutRoomMember(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2Reques
                            MmCommand::KickoutRoomMember, MakeProtoPayload(req));
 }
 
-u32 GetMmServerAddr() {
-    std::lock_guard lock(g_mm.mutex);
-    return g_mm.server_addr;
-}
-
-u16 GetMmServerUdpPort() {
-    std::lock_guard lock(g_mm.mutex);
-    return g_mm.server_udp_port;
-}
-
 bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16* out_port) {
     if (!out_addr || !out_port) {
         return false;
@@ -1642,21 +1956,46 @@ bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16
     if (proto.empty() || !rep.ParseFromString(proto)) {
         return false;
     }
-    const std::string addr_str = rep.target_ip();
-    const u16 port_host = static_cast<u16>(rep.target_port());
-    if (addr_str.empty() || port_host == 0) {
+    u64 account_id = 0;
+    if (rep.has_contact()) {
+        MeetPlayer(ShadNet::MakePlayerContact(rep.contact()));
+        account_id = rep.contact().account_id();
+    } else {
+        std::lock_guard lock(g_mm.mutex);
+        const auto known = g_mm.account_ids.find(target_online_id);
+        account_id = known == g_mm.account_ids.end() ? 0 : known->second;
+    }
+    const auto address = MeetMember(account_id, target_online_id);
+    if (account_id == 0 || !Net::HasP2PContact(account_id)) {
         return false;
     }
-
-    u32 addr_nbo = 0;
-    if (Libraries::Net::sceNetInetPton(Net::ORBIS_NET_AF_INET, addr_str.c_str(), &addr_nbo) <= 0) {
-        return false;
-    }
-    *out_addr = addr_nbo;
-    *out_port = Libraries::Net::sceNetHtons(port_host);
-    LOG_INFO(Lib_NpMatching2, "received peer='{}' ip={} port={} addr_nbo={:#x} port_nbo={:#x}",
-             target_online_id, addr_str, port_host, addr_nbo, *out_port);
+    *out_addr = address.addr;
+    *out_port = address.port;
+    LOG_INFO(Lib_NpMatching2, "'{}' is player {}", target_online_id, account_id);
     return true;
+}
+
+void MeetPlayer(const ShadNet::PlayerContact& contact) {
+    {
+        std::lock_guard lock(g_mm.mutex);
+        g_mm.account_ids[contact.npid] = contact.account_id;
+    }
+    Net::SetP2PContact(contact.account_id, contact.key, contact.candidates);
+}
+
+std::optional<Net::P2PAddress> AddressOfPlayer(std::string_view online_id) {
+    std::lock_guard lock(g_mm.mutex);
+    const auto known = g_mm.account_ids.find(online_id);
+    return known == g_mm.account_ids.end() ? std::nullopt
+                                           : std::optional{Net::P2PAddressOf(known->second)};
+}
+
+Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id) {
+    {
+        std::lock_guard lock(g_mm.mutex);
+        g_mm.account_ids.insert_or_assign(std::string(online_id), account_id);
+    }
+    return Net::P2PAddressOf(account_id);
 }
 
 } // namespace Libraries::Np::NpMatching2

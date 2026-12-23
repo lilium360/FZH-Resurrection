@@ -1,11 +1,16 @@
 import { AUTH_CODE_LIFETIME } from "../authcodes.js";
+import { rejection, shortVersion, tooOld } from "../clientversion.js";
+import { AWAY_SECONDS } from "../connections.js";
 import { DbError } from "../database.js";
 import { reply } from "../dispatcher.js";
+import { notifySelf } from "../notify.js";
 import { constantTimeEqual, generateSalt, generateToken, hashPassword } from "../password.js";
 import { onSessionOffline, onSessionOnline, shownOnline } from "../presence.js";
 import { decodeProto, encodeProto, shadnet, u64 } from "../proto.js";
-import { ErrorType } from "../protocol.js";
+import { ErrorType, Notification } from "../protocol.js";
 import { freshMatching, getSession, setSession, signedInSession, signOut, socketsOfUser } from "../session.js";
+import { roomsOf } from "./matching.js";
+import { unixSeconds } from "../clock.js";
 import { matchingKeyFor } from "../worlds.js";
 
 const DEFAULT_AVATAR_URL = "https://shadps4.net/shad_net/assets/avatar/default_01.png";
@@ -37,8 +42,10 @@ function checkUser(db, npid, password) {
     return constantTimeEqual(hashPassword(password, account.salt), account.hash) ? account : null;
 }
 
+// Players register over HTTP (http/backend/account.js), where the limits are: this command is open
+// only to who has the key, and to nobody while none is set.
 function isRegistrationAllowed(secretKey, key) {
-    return secretKey === "" || (key !== "" && key === secretKey);
+    return secretKey !== "" && key === secretKey;
 }
 
 export function create({ hub, reader }) {
@@ -85,16 +92,57 @@ export function registerAccount(hub, { npid, password, email, avatarUrl }) {
 // A session left behind by a client that went away without closing (a crash, a PC put to sleep)
 // would keep its account "already logged in" until the network noticed. A login from the same
 // address takes its place, unless it is the launcher's (no title) and a game holds the session:
-// the launcher must never sign the player's own game out.
-function supersedes(titleId, peerAddr, held) {
+// the launcher must never sign the player's own game out. A session whose connection dropped is only
+// kept for the client that has its token: a game that signs in anew is another one. The launcher ends
+// it when it saw its own game end, and only then: any other launcher may have caught a game that is
+// about to come back.
+function supersedes({ titleId, gameEnded }, peerAddr, held, away) {
+    if (away) return titleId !== "" || gameEnded;
     if (peerAddr === "" || peerAddr !== held.peerAddr) return false;
     return titleId !== "" || (held.titleId ?? "") === "";
+}
+
+function loginReply(hub, account, extra) {
+    const rels = hub.db.getRelationships(account.userId);
+    return encodeProto(shadnet.LoginReply, {
+        avatarUrl: account.avatarUrl,
+        userId: account.userId,
+        friends: rels.friends.map(({ userId, npid }) => ({ npid, online: shownOnline(hub, userId) })),
+        friendRequestsSent: rels.requestsSent.map((r) => r.npid),
+        friendRequestsReceived: rels.requestsReceived.map((r) => r.npid),
+        blocked: rels.blocked.map((r) => r.npid),
+        ...extra,
+    });
+}
+
+// The client of a session whose connection dropped is back, from whatever address, also before the
+// old connection is known to be dead. Nobody else ever knew.
+function resume(hub, ws, { peerAddr = "", place = null }, account, { resumeToken, lastNotification }) {
+    const old = socketsOfUser(hub.connections, account.userId)[0];
+    if (!old || !hub.connections.knows(account.userId, resumeToken)) return reply(ErrorType.LoginInvalidToken);
+    const session = { ...getSession(old), peerAddr, place, connected: unixSeconds() };
+    if (!hub.connections.isAway(old)) {
+        signOut(old);
+        hub.closeSocket(old, 1000, "session resumed elsewhere");
+    }
+    hub.afterReply.push(...hub.connections.comeBack(account.userId, Number(lastNotification)));
+    setSession(ws, session);
+    const rooms = roomsOf(hub, session);
+    return reply(ErrorType.NoError, loginReply(hub, account, { resumeToken, resumeSeconds: AWAY_SECONDS, resumed: true, rooms }));
 }
 
 export function login({ hub, ws, session, reader }) {
     const req = decodeProto(shadnet.LoginRequest, reader);
     if (!req) {
         return reply(ErrorType.Malformed);
+    }
+    // Before the password, which is costly to check: a launcher that is turned away tries again every
+    // 15 seconds. A game that only lost its connection may finish its match.
+    const { minVersion } = hub.flags.all();
+    if (req.resumeToken === "" && tooOld(req.clientVersion, minVersion)) {
+        const body = rejection(req.clientVersion, minVersion);
+        notifySelf(ws, Notification.ClientRejected, body);
+        return reply(ErrorType.ClientTooOld, body);
     }
     const account = checkUser(hub.db, req.npid, req.password);
     if (!account) {
@@ -103,8 +151,9 @@ export function login({ hub, ws, session, reader }) {
     if (account.banned) {
         return reply(ErrorType.LoginError);
     }
-    const held = socketsOfUser(hub.ctx, account.userId);
-    if (held.some((other) => other === ws || !supersedes(req.titleId, session.peerAddr ?? "", getSession(other)))) {
+    if (req.resumeToken !== "" && !session.authenticated) return resume(hub, ws, session, account, req);
+    const held = socketsOfUser(hub.connections, account.userId);
+    if (held.some((other) => other === ws || !supersedes(req, session.peerAddr ?? "", getSession(other), hub.connections.isAway(other)))) {
         return reply(ErrorType.LoginAlreadyLoggedIn);
     }
     for (const other of held) hub.closeSocket(other, 1000, "signed in again", "takeover");
@@ -114,6 +163,7 @@ export function login({ hub, ws, session, reader }) {
     if (session.authenticated) {
         // Signing in again on the same socket as somebody else: the old identity goes offline.
         hub.logSessionEnd(session, "replaced");
+        hub.connections.forget(session.userId);
         onSessionOffline(hub, session);
     }
     // The matching state belongs to the connection in shadNet: a new login only changes its key.
@@ -123,26 +173,17 @@ export function login({ hub, ws, session, reader }) {
         titleId: req.titleId,
         titleName: req.titleName,
         features: req.features,
+        version: shortVersion(req.clientVersion),
     });
+    signedIn.place = session.place ?? null;
     setSession(ws, signedIn);
     // A new clients entry starts without the WebAPI presence of an earlier session.
     hub.presence.clear(account.userId);
     // shadNet's lastLoginTitleId: outlives the session, though only in memory.
     if (signedIn.titleId !== "") hub.lastLoginTitleId.set(account.userId, signedIn.titleId);
 
-    const rels = hub.db.getRelationships(account.userId);
-    const friends = rels.friends.map(({ userId, npid }) => ({
-        npid,
-        online: shownOnline(hub, userId),
-    }));
-    const body = encodeProto(shadnet.LoginReply, {
-        avatarUrl: account.avatarUrl,
-        userId: account.userId,
-        friends,
-        friendRequestsSent: rels.requestsSent.map((r) => r.npid),
-        friendRequestsReceived: rels.requestsReceived.map((r) => r.npid),
-        blocked: rels.blocked.map((r) => r.npid),
-    });
+    const resumeToken = hub.connections.start(signedIn);
+    const body = loginReply(hub, account, resumeToken !== "" ? { resumeToken, resumeSeconds: AWAY_SECONDS } : {});
 
     onSessionOnline(hub, signedIn);
     return reply(ErrorType.NoError, body);
@@ -172,10 +213,11 @@ export function deleteAccount({ hub, ws, session, reader }) {
     hub.scores.forgetCachedBoards();
 
     if (account.userId === session.userId) {
+        hub.connections.forget(account.userId);
         // shadNet drops the session without telling friends it went offline.
         signOut(ws);
     } else {
-        for (const other of socketsOfUser(hub.ctx, account.userId)) {
+        for (const other of socketsOfUser(hub.connections, account.userId)) {
             hub.closeSocket(other, 1000, "account deleted");
         }
     }

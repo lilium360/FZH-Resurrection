@@ -24,7 +24,6 @@ export function backendConfig(env) {
                 .filter((n) => n !== "")
                 .map(normalizedName),
         ),
-        relayList: env.RELAY_LIST ?? "",
         requestLogEntries: int(env.REQUEST_LOG_ENTRIES, 1000),
     };
 }

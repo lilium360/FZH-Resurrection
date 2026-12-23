@@ -149,7 +149,17 @@ describe("CreateRoom", () => {
 });
 
 describe("JoinRoom", () => {
-    it("adds the member, tells the others with its sender's ctx_id, and fills the room", async () => {
+    it("names the sender's context to a member that has started none since it signed in", async () => {
+        const title = newTitle();
+        const a = await player(title, { start: false });
+        const b = await player(title, { ctxId: 9 });
+        const { roomId } = await createRoom(a);
+        await joinRoom(b, roomId);
+        expectEvent(await roomEvent(a), { ctxId: 9, roomId: num(roomId), event: Event.MemberJoined });
+        closeAll(a, b);
+    });
+
+    it("adds the member, tells the others with their own ctx_id, and fills the room", async () => {
         const title = newTitle();
         const a = await player(title, { ctxId: 7 });
         const b = await player(title, { ctxId: 9 });
@@ -167,7 +177,7 @@ describe("JoinRoom", () => {
         expect(joined.details.roomData).toMatchObject({ joinedSlotMask: 3, openPublicSlots: 0 });
 
         const ev = await roomEvent(a);
-        expectEvent(ev, { ctxId: 9, roomId: num(roomId), event: Event.MemberJoined, eventCause: 4 });
+        expectEvent(ev, { ctxId: 7, roomId: num(roomId), event: Event.MemberJoined, eventCause: 4 });
         expect(ev.body.member).toMatchObject({ npid: b.npid, memberId: 0x22, teamId: 3, isOwner: false, flagAttr: 0, platform: 3 });
         expect(ev.body.member.binAttrsInternal.map((x) => [x.attrId, [...x.data]])).toEqual([[0x59, [8]]]);
         await expectQuiet(b);
@@ -234,7 +244,7 @@ describe("leaving", () => {
         expect(num(left.roomId)).toBe(num(roomId));
         for (const peer of [b, c]) {
             const ev = await roomEvent(peer);
-            expectEvent(ev, { ctxId: 1, roomId: num(roomId), event: Event.MemberLeft, eventCause: 1 });
+            expectEvent(ev, { ctxId: peer.ctxId, roomId: num(roomId), event: Event.MemberLeft, eventCause: 1 });
             expect(ev.body.member).toMatchObject({ npid: a.npid, memberId: 0x11, isOwner: false, flagAttr: 0, platform: 3 });
             expect(num(ev.body.member.accountId)).toBe(0);
         }
@@ -259,7 +269,7 @@ describe("leaving", () => {
         await roomEvent(c);
 
         await leaveRoom(b, roomId);
-        expectEvent(await roomEvent(c), { event: Event.MemberLeft, ctxId: 2 });
+        expectEvent(await roomEvent(c), { event: Event.MemberLeft, ctxId: 3 });
         list = await members(roomId, c);
         expect(list.members.map((m) => [m.npid, m.role])).toEqual([[c.npid, 2]]);
 
@@ -288,7 +298,7 @@ describe("leaving", () => {
         a.close();
         for (const peer of [b, c]) {
             const ev = await roomEvent(peer);
-            expectEvent(ev, { ctxId: 4, event: Event.MemberLeft, eventCause: 5 });
+            expectEvent(ev, { ctxId: peer.ctxId, event: Event.MemberLeft, eventCause: 5 });
             expect(ev.body.member.npid).toBe(a.npid);
         }
         const list = await members(roomId, b);
@@ -347,11 +357,11 @@ describe("KickoutRoomMember", () => {
         const r = await kick(a, 0x22, 1);
         expect(r.error).toBe(ErrorType.NoError);
         const kicked = await roomEvent(b);
-        expectEvent(kicked, { ctxId: 11, roomId: num(roomId), event: Event.KickedOut, eventCause: 2, errorCode: 0xff000019 | 0 });
+        expectEvent(kicked, { ctxId: b.ctxId, roomId: num(roomId), event: Event.KickedOut, eventCause: 2, errorCode: 0xff000019 | 0 });
         expect(kicked.body.member).toBeNull();
         for (const peer of [a, c]) {
             const ev = await roomEvent(peer);
-            expectEvent(ev, { ctxId: 11, event: Event.MemberLeft, eventCause: 2 });
+            expectEvent(ev, { ctxId: peer.ctxId, event: Event.MemberLeft, eventCause: 2 });
             expect(ev.body.member).toMatchObject({ npid: b.npid, memberId: 0x22 });
             if (peer === a) expect(ev.seq).toBeGreaterThan(r.seq);
         }
@@ -401,7 +411,7 @@ describe("room data", () => {
         for (const peer of [b, c]) {
             const ev = await roomEvent(peer);
             // FULL is protected: the room is full and stays so.
-            expectEvent(ev, { ctxId: 21, event: Event.RoomDataInternal, eventCause: 4, flags: 0x2 | FULL, hasPasswdMask: true });
+            expectEvent(ev, { ctxId: peer.ctxId, event: Event.RoomDataInternal, eventCause: 4, flags: 0x2 | FULL, hasPasswdMask: true });
             expect(num(ev.body.passwdSlotMask)).toBe(4);
             expect(ev.body.binAttrs.map((x) => [x.attrId, [...x.data], x.updateMemberId])).toEqual([[0x58, [9, 9], 0x11]]);
         }
@@ -428,7 +438,7 @@ describe("room data", () => {
         });
         for (const peer of [a, c]) {
             const ev = await roomEvent(peer);
-            expectEvent(ev, { ctxId: 22, event: Event.MemberDataInternal, eventCause: 4 });
+            expectEvent(ev, { ctxId: peer.ctxId, event: Event.MemberDataInternal, eventCause: 4 });
             expect(ev.body.member).toMatchObject({ npid: b.npid, memberId: 0x22, teamId: 5, flagAttr: 0x10, isOwner: false });
             expect(ev.body.member.binAttrsInternal.map((x) => [x.attrId, [...x.data]])).toEqual([[0x59, [6]]]);
         }
@@ -473,7 +483,7 @@ describe("room data", () => {
         for (const peer of [b, c]) {
             const m = (await message(peer)).body;
             expect({ ...m, roomId: num(m.roomId), srcAccountId: num(m.srcAccountId), msg: [...m.msg] }).toMatchObject({
-                ctxId: 21,
+                ctxId: peer.ctxId,
                 roomId: num(roomId),
                 srcMemberId: 0x11,
                 event: 0x2102,

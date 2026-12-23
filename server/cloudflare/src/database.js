@@ -271,6 +271,8 @@ const MIGRATIONS = [
 // Tables shadNet does not have. Durable Object SQLite caps a row at 2 MB, so large values are
 // split over rows (see blobparts.js).
 const LOCAL_TABLES = [
+    // linkSecret().
+    "CREATE TABLE IF NOT EXISTS link_secret(id INTEGER PRIMARY KEY CHECK(id = 1), secret BLOB NOT NULL)",
     // Stands in for shadNet's score_data/<data_id>.sdt files.
     `CREATE TABLE IF NOT EXISTS score_data(
         data_id INTEGER NOT NULL,
@@ -314,6 +316,14 @@ const LOCAL_TABLES = [
         issued_at   INTEGER NOT NULL,
         expires_at  INTEGER NOT NULL)`,
 ];
+
+// Columns shadNet's tables do not have.
+const LOCAL_COLUMNS = [
+    // Not 0: the account is on no leaderboard (scores.js). The operator sets it on accounts whose
+    // experience and coins were given to them.
+    ["account", "leaderboard_hidden", "INTEGER NOT NULL DEFAULT 0"],
+];
+const LOCAL_INDEXES = ["CREATE INDEX IF NOT EXISTS account_leaderboard_hidden ON account(user_id) WHERE leaderboard_hidden<>0"];
 
 export const FriendFlag = Object.freeze({ Friend: 1, Blocked: 2 });
 
@@ -363,6 +373,15 @@ export class Database {
         this.migrate();
     }
 
+    // What the players' keys are made of (contacts.js). Made once, never told.
+    linkSecret() {
+        if (!this.secret) {
+            this.sql.exec("INSERT OR IGNORE INTO link_secret VALUES(1, ?)", crypto.getRandomValues(new Uint8Array(32)));
+            this.secret = new Uint8Array(this.sql.exec("SELECT secret FROM link_secret").one().secret);
+        }
+        return this.secret;
+    }
+
     migrate() {
         this.sql.exec(`CREATE TABLE IF NOT EXISTS migration(
             migration_id UNSIGNED INTEGER PRIMARY KEY,
@@ -382,6 +401,13 @@ export class Database {
         for (const s of LOCAL_TABLES) {
             this.sql.exec(s);
         }
+        for (const [table, column, type] of LOCAL_COLUMNS) {
+            const known = this.sql.exec("SELECT 1 FROM pragma_table_info(?) WHERE name=?", table, column).toArray().length > 0;
+            if (!known) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+        }
+        for (const s of LOCAL_INDEXES) {
+            this.sql.exec(s);
+        }
         this.knownTitleNames = new Set();
     }
 
@@ -393,6 +419,14 @@ export class Database {
         }
         this.sql.exec("INSERT OR IGNORE INTO title_name(communication_id, title_name) VALUES(?, ?)", comId, titleName);
         this.knownTitleNames.add(comId);
+    }
+
+    leaderboardHidden(userId) {
+        return this.sql.exec("SELECT 1 FROM account WHERE user_id=? AND leaderboard_hidden<>0", userId).toArray().length > 0;
+    }
+
+    setLeaderboardHidden(userId, hidden) {
+        this.sql.exec("UPDATE account SET leaderboard_hidden=? WHERE user_id=?", hidden ? 1 : 0, userId);
     }
 
     getToken(userId) {

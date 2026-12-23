@@ -10,7 +10,6 @@ import {
   install,
   checkUpdate,
   loadNat,
-  loadRelays,
   downloadUpdate,
   go,
   launch,
@@ -18,6 +17,7 @@ import {
   prepareShaders,
   recoverySaved,
   register,
+  requireUpdate,
   restartToUpdate,
   save,
   signOut,
@@ -75,10 +75,6 @@ async function onClick(e: MouseEvent): Promise<void> {
   const link = q("[data-link]");
   if (link) {
     await attempt(() => backend.openLink(link.dataset.link as ExternalLink));
-    return;
-  }
-  if (q("[data-relays]")) {
-    await loadRelays(0);
     return;
   }
   if (q("[data-nat]")) {
@@ -226,14 +222,19 @@ async function onClick(e: MouseEvent): Promise<void> {
     } else if (a === "check") {
       if (!b.disabled) await checkUpdate(false);
       return;
+    } else if (a === "require") {
+      await requireUpdate();
+      return;
     } else if (a === "notes") {
       ask(
         th("dialog.updateNotes.title", { version: UPD.next }),
         th("dialog.updateNotes.body", { current: UPD.cur }),
-        [
-          { label: th("dialog.updateNotes.later") },
-          { label: th("dialog.updateNotes.confirm"), cls: "fill", fn: () => void setTimeout(() => void downloadUpdate()) },
-        ],
+        UPD.phase === "available" && PR.outdated === null
+          ? [
+              { label: th("dialog.updateNotes.later") },
+              { label: th("dialog.updateNotes.confirm"), cls: "fill", fn: () => void setTimeout(() => void downloadUpdate()) },
+            ]
+          : [{ label: th("dialog.reportSaved.close") }],
         `<div class="b-notes">${UPD.notes
           .map((g) => `${g.heading ? `<h6>${esc(g.heading)}</h6>` : ""}<ul>${g.items.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`)
           .join("")}</div>`,

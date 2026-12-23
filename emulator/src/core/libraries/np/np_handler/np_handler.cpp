@@ -12,6 +12,7 @@
 #include "common/logging/log.h"
 #include "common/time_of_day.h"
 #include "core/emulator_settings.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/np/np_error.h"
@@ -24,6 +25,7 @@
 #include "imgui/invitation_prompt_layer.h"
 #include "imgui/shadnet_notifications_layer.h"
 #include "shadnet.pb.h"
+#include "shadnet/server_address.h"
 #include "shadnet/server_probe.h"
 
 namespace Libraries::Np {
@@ -82,30 +84,12 @@ void NpHandler::ResetMatching2Caches() {
 }
 
 std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
-    const std::string server_str = EmulatorSettings.GetShadNetServer();
-    // "ws://host[:port]" names a WebSocket server; the scheme stays in the returned host.
-    const size_t scheme_end = server_str.starts_with("ws://") ? 5 : 0;
-    u16 port = scheme_end != 0 ? 80 : 31313; // default port
-    if (server_str.empty()) {
-        LOG_ERROR(NpHandler,
-                  "shadNet server address is empty,set the shadNet server field in settings. "
-                  "Connection will fail.");
-        return {std::string{}, port};
+    const std::string address = EmulatorSettings.GetShadNetServer();
+    if (auto parsed = ShadNet::ParseServerAddress(address)) {
+        return *std::move(parsed);
     }
-    std::string host = server_str;
-    const auto colon = server_str.rfind(':');
-    if (colon != std::string::npos && colon >= scheme_end) {
-        host = server_str.substr(0, colon);
-        const std::string port_str = server_str.substr(colon + 1);
-        try {
-            port = static_cast<u16>(std::stoi(port_str));
-        } catch (const std::exception&) {
-            LOG_WARNING(NpHandler,
-                        "shadNet server port '{}' is not a valid number; using default {}",
-                        port_str, port);
-        }
-    }
-    return {host, port};
+    LOG_ERROR(NpHandler, "'{}' is not a server's address: the connection will fail", address);
+    return {std::string{}, 0};
 }
 
 bool NpHandler::ConnectUserById(s32 user_id) {
@@ -261,6 +245,19 @@ void NpHandler::Shutdown() {
     LOG_INFO(NpHandler, "Shutdown complete");
 }
 
+void NpHandler::SignOff() {
+    std::vector<std::shared_ptr<ShadNet::ShadNetClient>> clients;
+    {
+        std::lock_guard lock(m_mutex_clients);
+        for (const auto& [uid, client] : m_clients) {
+            clients.push_back(client);
+        }
+    }
+    for (const auto& client : clients) {
+        client->SignOff();
+    }
+}
+
 bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, const std::string& npid,
                             const std::string& password, const std::string& token) {
     LOG_INFO(NpHandler, "Connecting user_id={} npid='{}' to {}:{} (timeout {}s)", user_id, npid,
@@ -296,6 +293,15 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
     };
     client->onLoginResult = [this, user_id](const ShadNet::LoginResult& res) {
         OnLoginResult(user_id, res);
+    };
+    client->onConnectionLost = [] {
+        Net::GameConnection::NoteEvent("connection to the server lost, resuming it");
+    };
+    client->onResumed = [this, user_id, npid](const std::vector<ShadNet::RoomState>& rooms) {
+        Net::GameConnection::NoteEvent("connection to the server resumed");
+        NpMatching2::CatchUpWithRooms(rooms);
+        // One may have been sent over the connection that was already dead.
+        std::thread([this, user_id, npid] { FetchPendingInvitations(user_id, npid); }).detach();
     };
 
     // Seed the current Appear-Offline preference so the login packet carries it (the send
@@ -358,7 +364,7 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
         Net::UPnPClient::Instance().Start();
     }
 
-    NpMatching2::SetMmShadNetClient(client, host, port);
+    NpMatching2::SetMmShadNetClient(client);
 
     // Build OrbisNpId
     {
@@ -371,7 +377,9 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
 
     std::thread([this, user_id, npid] { FetchPendingInvitations(user_id, npid); }).detach();
 
+    NpMatching2::RestartContexts();
     FireStateCallback(user_id, NpManager::OrbisNpState::SignedIn);
+    NpMatching2::EndLostRooms();
     return true;
 }
 
@@ -489,6 +497,7 @@ void NpHandler::DisconnectUser(s32 user_id) {
     // The reader thread is joined, so no reply can race us: complete every
     // in-flight request now, or PollAsync spins and WaitAsync blocks forever.
     FailPendingRequests(user_id, ORBIS_NP_ERROR_SIGNED_OUT);
+    NpMatching2::FailPendingRequests();
     FireStateCallback(user_id, NpManager::OrbisNpState::SignedOut);
     LOG_INFO(NpHandler, "user_id={} disconnected", user_id);
 }
@@ -527,6 +536,8 @@ void NpHandler::WorkerThread() {
         for (s32 uid : dropped) {
             LOG_WARNING(NpHandler, "user_id={} connection dropped (network) at {}; will retry", uid,
                         Common::TimeOfDay());
+            Net::GameConnection::NoteEvent("connection to the server lost");
+            NpMatching2::NoteSignedOut();
             DisconnectUser(uid);   // reports SignedOut + stops/removes the dead client
             MarkForReconnect(uid); // schedule transparent reconnect (network drop, not logout)
         }
@@ -538,6 +549,8 @@ void NpHandler::WorkerThread() {
 void NpHandler::MarkForReconnect(s32 user_id) {
     if (!EmulatorSettings.IsShadNetEnabled())
         return; // offline mode: nothing to reconnect to
+    // Not sooner: another emulator with this account may have taken our place, and would lose it to
+    // us in turn. A connection that only dropped has been tried again at once by the client itself.
     constexpr auto kInitialBackoff = std::chrono::milliseconds(2000);
     std::lock_guard lock(m_mutex_clients);
     auto& st = m_reconnect[user_id];
@@ -572,6 +585,7 @@ void NpHandler::TryReconnect() {
         if (ok || m_clients.count(uid)) {
             m_reconnect.erase(uid);
             LOG_INFO(NpHandler, "user_id={} reconnected to shadNet at {}", uid, Common::TimeOfDay());
+            Net::GameConnection::NoteEvent("signed in to the server again");
         } else if (auto it = m_reconnect.find(uid); it != m_reconnect.end()) {
             it->second.backoff = std::min(it->second.backoff * 2, kMaxBackoff);
             it->second.next_attempt = std::chrono::steady_clock::now() + it->second.backoff;

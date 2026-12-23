@@ -6,10 +6,11 @@ export default defineConfig({
     plugins: [
         cloudflareTest({
             wrangler: { configPath: "./wrangler.toml" },
-            miniflare: { bindings: { REGISTRATION_SECRET_KEY: "" } },
+            miniflare: { bindings: { REGISTRATION_SECRET_KEY: "test-key" } },
         }),
     ],
     test: {
+        include: ["test/**/*.test.js"], // selfhost/test runs on Node itself
         testTimeout: 30000,
         provide: { hashFixture: hashFixture() },
     },

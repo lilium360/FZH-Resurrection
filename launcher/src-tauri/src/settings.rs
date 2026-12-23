@@ -14,14 +14,14 @@ pub fn default_server() -> &'static str {
 }
 
 /// The addresses the community server had before it moved, fixed at build time by
-/// `FZH_FORMER_SERVERS`: separated by commas, each without its relay part. An account kept for one
-/// of them follows to `default_server()` (`Account::carry_over`).
+/// `FZH_FORMER_SERVERS`: separated by commas. An account kept for one of them follows to
+/// `default_server()` (`Account::carry_over`).
 pub fn former_servers() -> Vec<&'static str> {
     former_list(option_env!("FZH_FORMER_SERVERS").unwrap_or_default())
 }
 
 fn former_list(list: &str) -> Vec<&str> {
-    list.split(',').map(str::trim).filter(|a| Server::services(a) == *a && Server::parse(a).is_some()).collect()
+    list.split(',').map(str::trim).filter(|a| Server::parse(a).is_some()).collect()
 }
 
 /// "community server" for the build-time default, else "private server <address>".
@@ -306,11 +306,12 @@ pub fn valid_host(s: &str) -> bool {
 impl Settings {
     /// Validates every field and returns the normalized settings.
     pub fn normalized(&self) -> Res<Settings> {
-        let private_server = self.private_server.trim().to_string();
-        if !private_server.is_empty() && Server::parse(&private_server).is_none() {
+        let private_server = self.private_server.trim();
+        let parsed = Server::parse(private_server);
+        if !private_server.is_empty() && parsed.is_none() {
             return Err(BackendError::invalid(
                 "backend.invalid_server_address",
-                "Private server: expected an IP address or a host name (letters, digits, dots, - and _), alone or followed by five ports (host:game:matching:webapi:backend:relay), then optionally /relayhost[:port] or a list of up to 8 different relays separated by commas without spaces (/relayA[:port],relayB[:port]).",
+                "Server address: a host name or IP (letters, digits, dots, - and _), alone or followed by : and the port its owner gave you.",
             ));
         }
         if self.use_private_server && private_server.is_empty() {
@@ -374,7 +375,7 @@ impl Settings {
             check_updates: self.check_updates,
             appear_offline: self.appear_offline,
             use_private_server: self.use_private_server,
-            private_server,
+            private_server: parsed.map(|s| s.address()).unwrap_or_default(),
         })
     }
 
@@ -556,10 +557,6 @@ impl Settings {
             if self.game_language == "default" { String::new() } else { self.game_language.clone() },
         ));
         env.push(("SHADPS4_FRAME_STATS", if self.frame_stats { "1" } else { "" }.into()));
-        let at = Server::of(&self.server());
-        let udp = if at.web || at.matching == crate::instance::SHADNET_PORT + 1 { String::new() } else { at.matching.to_string() };
-        env.push(("SHADPS4_SHADNET_UDP_PORT", udp));
-        env.push(("SHADPS4_P2P_RELAY", at.relay_override().unwrap_or_default()));
         env.push(("SHADPS4_VR_SHARPEN", fmt_g(self.sharpness)));
         env.push(("SHADPS4_VR_BRIGHTNESS", fmt_g(self.brightness)));
         env.push(("SHADPS4_VR_FOV_OF", if self.fov_source == "headset" { "headset" } else { "" }.into()));
@@ -691,9 +688,8 @@ impl Settings {
         if self.mod_controller_icons {
             v.push(format!("{}{}", crate::modpak::ICONS, self.icons_spec()));
         }
-        v.push(format!("{}5", crate::modpak::FIXES));
-        let address = self.server();
-        let server = Server::services(&address);
+        v.push(format!("{}{}", crate::modpak::FIXES, env!("CARGO_PKG_VERSION")));
+        let server = Server::of(&self.server()).address();
         if server != LOCAL_SERVER {
             v.push(format!("--server={server}"));
         }
@@ -810,21 +806,6 @@ mod tests {
         assert!(w.extra_args().is_empty());
         let e: std::collections::HashMap<_, _> = s.warmup_environment("C:\\w.txt").into_iter().collect();
         assert_eq!(e["SHADPS4_FRAME_STATS"], "");
-        assert_eq!((e["SHADPS4_SHADNET_UDP_PORT"].as_str(), e["SHADPS4_P2P_RELAY"].as_str()), ("", ""));
-        let hosted = Settings { use_private_server: true, private_server: "box.example:40001:40002:40003:40004:40005".into(), ..Settings::default() };
-        let h = env_map(&hosted.normalized().unwrap());
-        assert_eq!((h["SHADPS4_SHADNET_UDP_PORT"].as_str(), h["SHADPS4_P2P_RELAY"].as_str()), ("40002", "box.example:40005"));
-        let apart = Settings { private_server: "play.example/relay.example:9000".into(), ..hosted.clone() };
-        let a = env_map(&apart.normalized().unwrap());
-        assert_eq!((a["SHADPS4_SHADNET_UDP_PORT"].as_str(), a["SHADPS4_P2P_RELAY"].as_str()), ("", "relay.example:9000"));
-        let several = Settings { private_server: "play.example/eu.example,us.example:9000".into(), ..hosted.clone() };
-        let r = env_map(&several.normalized().unwrap());
-        assert_eq!(r["SHADPS4_P2P_RELAY"], "eu.example:31316,us.example:9000");
-        assert_eq!(several.pak_inputs().last().unwrap(), "--server=play.example");
-        for bad in ["play.example/eu.example,", "play.example/eu.example, us.example", "play.example/eu.example,eu.example"] {
-            assert!(Settings { private_server: bad.into(), ..hosted.clone() }.normalized().is_err(), "{bad}");
-        }
-        assert_eq!(apart.pak_inputs().last().unwrap(), "--server=play.example");
         assert_eq!(e["SHADPS4_OPENXR"], "0");
         assert_eq!(e["SHADPS4_VR_DESKTOP_VIEW"], "");
         assert_eq!(env_map(&s)["SHADPS4_VR_DESKTOP_VIEW"], "spectator");
@@ -876,12 +857,12 @@ mod tests {
     }
 
     #[test]
-    fn former_servers_are_a_list_of_addresses_without_relays() {
+    fn former_servers_are_a_list_of_addresses() {
         assert!(former_list("").is_empty());
         assert_eq!(former_list("old.example"), vec!["old.example"]);
         assert_eq!(
-            former_list("old.example:40001:40002:40003:40004:40005, 203.0.113.7,,a b,old.example:1,older.example/relay.example"),
-            vec!["old.example:40001:40002:40003:40004:40005", "203.0.113.7"]
+            former_list("old.example:40001:40002:40003:40004:40005, 203.0.113.7,,a b,old.example:1:2,ws://older.example"),
+            vec!["old.example:40001:40002:40003:40004:40005", "203.0.113.7", "ws://older.example"]
         );
     }
 
@@ -984,7 +965,7 @@ mod tests {
                 "r.MaxAnisotropy=16",
                 "r.DefaultFeature.AntiAliasing=2",
                 "r.PostProcessAAQuality=3",
-                "--fixes=5",
+                concat!("--fixes=", env!("CARGO_PKG_VERSION")),
             ]
         );
         let s = Settings { frame_rate: "120".into(), clean_picture: false, ..Settings::default() };
@@ -1221,6 +1202,18 @@ mod tests {
             s.pak_inputs().iter().any(|v| v.starts_with("--server")),
             default_server() != LOCAL_SERVER
         );
+        // An address in use before it is saved again gives the pak it gives afterwards.
+        for (address, input) in [
+            ("ws://play.example", Some("--server=ws://play.example")),
+            ("ws://play.example:8787/relay.example", Some("--server=play.example:8787")),
+            ("play.example:31313", Some("--server=play.example")),
+            ("127.0.0.1:31313:31314:31315:1338:31316", None),
+        ] {
+            let s = Settings { use_private_server: true, private_server: address.into(), ..Settings::default() };
+            let given = s.pak_inputs().into_iter().find(|v| v.starts_with("--server"));
+            assert_eq!(given.as_deref(), input, "{address}");
+            assert_eq!(s.normalized().unwrap().pak_inputs(), s.pak_inputs(), "{address}");
+        }
     }
 
     #[test]
@@ -1240,6 +1233,10 @@ mod tests {
         }
         let ok = Settings { private_server: "  203.0.113.4 ".into(), ..Settings::default() }.normalized().unwrap();
         assert_eq!(ok.private_server, "203.0.113.4");
+        for bad in ["host:1:2", "host:0", "http://host", "wss://host", "ws://"] {
+            let e = Settings { private_server: bad.into(), ..Settings::default() }.normalized().unwrap_err();
+            assert_eq!(e.key, "backend.invalid_server_address", "{bad}");
+        }
     }
 
     #[test]
@@ -1269,6 +1266,27 @@ mod tests {
         let s = Settings::from_stored(&json!({"usePrivateServer": true, "privateServer": "10.0.0.2", "frameRate": "75"}));
         assert!(s.use_private_server);
         assert_eq!((s.server().as_str(), s.frame_rate.as_str()), ("10.0.0.2", "90"));
+    }
+
+    #[test]
+    fn an_address_of_an_older_launcher_is_simple_once_saved() {
+        let path = std::env::temp_dir().join(format!("fzh-old-address-{}", std::process::id())).join("settings.json");
+        for (stored, saved, key) in [
+            ("Box.Example:40001:40002:40003:40004:40005", "Box.Example:40001", "box.example:40001"),
+            ("box.example:31313:31314:31315:1338:31316/eu.example,us.example:9000", "box.example", "box.example:31313"),
+            ("play.example/relay.example", "play.example", "play.example:31313"),
+            ("ws://play.example:80", "ws://play.example", "play.example:80"),
+        ] {
+            crate::instance::write_json(&path, &json!({"usePrivateServer": true, "privateServer": stored, "sharpness": 0.5})).unwrap();
+            let loaded = crate::store::load_settings(&path);
+            assert_eq!((loaded.use_private_server, loaded.sharpness, loaded.server().as_str()), (true, 0.5, saved), "{stored}");
+            // The Credential Manager and accounts.json know the server by the same name as before.
+            assert_eq!(crate::vault::server_key(stored), key);
+            assert_eq!(crate::vault::server_key(&loaded.server()), key);
+            crate::store::save_settings(&path, &loaded).unwrap();
+            assert_eq!(crate::instance::read_json(&path)["privateServer"], saved, "{stored}");
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

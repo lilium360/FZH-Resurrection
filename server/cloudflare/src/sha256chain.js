@@ -60,6 +60,26 @@ function sha256Words(bytes) {
     return state;
 }
 
+function sha256(bytes) {
+    const out = new Uint8Array(32);
+    const view = new DataView(out.buffer);
+    sha256Words(bytes).forEach((word, i) => view.setInt32(i * 4, word));
+    return out;
+}
+
+// For keys of up to 64 bytes. WebCrypto's is asynchronous, which a command's handler is not.
+export function hmacSha256(key, message) {
+    const block = new Uint8Array(64);
+    block.set(key);
+    const inner = new Uint8Array(64 + message.length);
+    inner.set(block.map((b) => b ^ 0x36));
+    inner.set(message, 64);
+    const outer = new Uint8Array(96);
+    outer.set(block.map((b) => b ^ 0x5c));
+    outer.set(sha256(inner), 64);
+    return sha256(outer);
+}
+
 // `iterations` SHA-256 rounds over password + salt, as shadNet stores it.
 export function hashPassword(passwordUtf8, salt, iterations) {
     const first = new Uint8Array(passwordUtf8.length + salt.length);

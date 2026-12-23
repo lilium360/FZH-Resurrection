@@ -56,7 +56,7 @@ describe("owner leaving, with clients that handle the room lifecycle events", ()
         await leaveRoom(a, roomId);
         for (const peer of [b, c]) {
             const ev = await roomEvent(peer);
-            expectEvent(ev, { ctxId: 1, roomId: num(roomId), event: Event.RoomDestroyed, eventCause: 1 });
+            expectEvent(ev, { ctxId: peer.ctxId, roomId: num(roomId), event: Event.RoomDestroyed, eventCause: 1 });
             expect(ev.body.member ?? null).toBeNull();
             await expectQuiet(peer);
         }
@@ -90,7 +90,7 @@ describe("owner leaving, with clients that handle the room lifecycle events", ()
         for (const peer of [b, c]) {
             expectEvent(await roomEvent(peer), { event: Event.MemberLeft, eventCause: 1 });
             const ev = await roomEvent(peer);
-            expectEvent(ev, { ctxId: 1, roomId: num(roomId), event: Event.OwnerChanged, eventCause: 1, prevOwnerMemberId: 0x11 });
+            expectEvent(ev, { ctxId: peer.ctxId, roomId: num(roomId), event: Event.OwnerChanged, eventCause: 1, prevOwnerMemberId: 0x11 });
             expect(ev.body.member).toMatchObject({ npid: b.npid, memberId: 0x22, isOwner: true, flagAttr: OWNER });
         }
         expect((await members(roomId, c)).members.map((m) => [m.npid, m.role])).toEqual([

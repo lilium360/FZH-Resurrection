@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include <SDL3/SDL_events.h>
 #include <imgui.h>
 
 #include "common/logging/log.h"
@@ -27,6 +28,9 @@
 #include "imgui/renderer/imgui_core.h"
 #include "imgui/shadnet_notifications_layer.h"
 #include "input/controller.h"
+#ifdef ENABLE_OPENXR_HOST
+#include "core/vr/openxr_host.h"
+#endif
 
 namespace ImGui::InvitationPrompt {
 
@@ -140,6 +144,11 @@ struct MessageOnShow {
     u32 pad_held = 0;
 };
 std::optional<MessageOnShow> g_message;
+// Whether to quit: goes before g_message, which comes back after it.
+std::optional<MessageOnShow> g_question;
+std::chrono::steady_clock::time_point g_question_since;
+constexpr auto QuestionButtonsAfter = std::chrono::milliseconds{1500};
+constexpr auto QuestionFor = std::chrono::seconds{20};
 u64 g_message_ended = 0;
 struct MessageAnswer {
     u64 id = 0;
@@ -151,13 +160,22 @@ bool g_message_capture = false;
 // so that it never sees the rest of that press.
 u32 g_release_after = 0;
 
+constexpr double kNoticeSeconds = 12.0;
+struct Notice {
+    std::string text;
+    std::string key; // set once it is on show
+    double since = 0.0;
+};
+std::deque<Notice> g_notices;
+u64 g_notices_shown = 0;
+
 class InvitationPromptUI final : public ImGui::Layer {
 public:
     void Draw() override;
     bool ShouldKeepDrawing() override {
         std::lock_guard lock(g_mutex);
         return !g_prompts.empty() || g_offer.has_value() || g_message.has_value() ||
-               ImGui::InviteBanner::IsActive();
+               g_question.has_value() || !g_notices.empty() || ImGui::InviteBanner::IsActive();
     }
 };
 
@@ -294,8 +312,26 @@ u32 PadButtons() {
     return static_cast<u32>((*controllers)[0]->HeldButtons());
 }
 
-// Runs the game's message dialog while there is one, in place of everything else. True while
-// it runs.
+// SHADPS4_DBG_MSG_BANNER, for tests without a headset: 1 as with one, 2 as with its controllers.
+int PretendedHeadset() {
+    static const int pretended = [] {
+        const char* value = std::getenv("SHADPS4_DBG_MSG_BANNER");
+        return value != nullptr ? std::atoi(value) : 0;
+    }();
+    return pretended;
+}
+
+bool HeadsetShows() {
+#ifdef ENABLE_OPENXR_HOST
+    if (::Core::Vr::OpenXrHost::Instance().IsShowing()) {
+        return true;
+    }
+#endif
+    return PretendedHeadset() != 0;
+}
+
+// Runs the question whether to quit, or the game's message dialog, while there is one, in place of
+// everything else. True while it runs.
 bool DrawMessage() {
     namespace XrInput = ImGui::InviteXrInput;
     using Buttons = Libraries::Pad::OrbisPadButtonDataOffset;
@@ -306,14 +342,19 @@ bool DrawMessage() {
     if (g_release_after != 0 && (held & g_release_after) == 0) {
         g_release_after = 0;
     }
-    if (!g_message) {
+    if (!g_message && !g_question) {
         if (g_release_after == 0) {
             SetMessageCapture(false);
         }
         return false;
     }
-    MessageOnShow& m = *g_message;
-    const std::string key = "message:" + std::to_string(m.id);
+    const bool question = g_question.has_value();
+    const auto asked_for = std::chrono::steady_clock::now() - g_question_since;
+    // Whether the pad and the headset's controllers answer, rather than play.
+    const bool by_buttons = !question || (HeadsetShows() && asked_for >= QuestionButtonsAfter);
+    std::optional<MessageOnShow>& slot = question ? g_question : g_message;
+    MessageOnShow& m = *slot;
+    const std::string key = question ? "quit" : "message:" + std::to_string(m.id);
     const bool can_accept = !m.message.accept_label.empty();
     const bool can_decline = !m.message.decline_label.empty();
     const auto close = [&] {
@@ -322,11 +363,16 @@ bool DrawMessage() {
         }
         XrInput::Unfocus();
         XrInput::Publish(false, false);
-        g_message.reset();
+        slot.reset();
         if (g_release_after == 0) {
             SetMessageCapture(false);
         }
     };
+    if (question && asked_for >= QuestionFor) {
+        LOG_INFO(ImGui, "Asked whether to quit: no answer, the game goes on");
+        close();
+        return true;
+    }
     if (m.ended) {
         LOG_INFO(ImGui, "Message banner: closed by the game");
         close();
@@ -344,9 +390,9 @@ bool DrawMessage() {
                          p.from_npid);
             }
         }
-        if (can_accept || can_decline) {
-            SetMessageCapture(true);
-        }
+    }
+    if (by_buttons && (can_accept || can_decline)) {
+        SetMessageCapture(true);
     }
     if (ImGui::InviteBanner::OfferedKey() != key) {
         ImGui::InviteBanner::ShowMessage(key, m.message);
@@ -356,7 +402,7 @@ bool DrawMessage() {
         m.shown = m.message;
     }
     XrInput::Publish(false, false);
-    if (can_accept || can_decline) {
+    if (by_buttons && (can_accept || can_decline)) {
         // Also after a B where there is nothing to decline, which lets the banner go.
         XrInput::Focus();
     }
@@ -373,7 +419,9 @@ bool DrawMessage() {
     const u32 pressed = held & ~m.pad_held;
     m.pad_held = held;
     // The headset's controllers answer with A and B; their other buttons play the pad too.
-    if (answer == Answer::None && !XrInput::Active()) {
+    if (!by_buttons) {
+        answer = Answer::None;
+    } else if (answer == Answer::None && !XrInput::Active()) {
         if ((pressed & Cross) != 0) {
             answer = Answer::Accept;
             by_pad = Cross;
@@ -383,9 +431,16 @@ bool DrawMessage() {
         }
     }
     ImGui::InviteBanner::SetFocused(can_accept || can_decline);
-    ImGui::InviteBanner::SetXrHints(XrInput::Active());
+    ImGui::InviteBanner::SetXrHints(XrInput::Active() || PretendedHeadset() == 2);
     if (const Answer clicked = ImGui::InviteBanner::DrawDesktop(); clicked != Answer::None) {
         answer = clicked;
+        by_pad = 0;
+    }
+    if (question && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
+        answer = Answer::Accept;
+        by_pad = 0;
+    } else if (question && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        answer = Answer::Decline;
         by_pad = 0;
     }
     if ((answer == Answer::Accept && !can_accept) || (answer == Answer::Decline && !can_decline)) {
@@ -394,14 +449,48 @@ bool DrawMessage() {
     if (answer != Answer::None) {
         LOG_INFO(ImGui, "Message banner: answered {} ({})",
                  answer == Answer::Accept ? m.message.accept_label : m.message.decline_label,
-                 by_pad != 0 ? (by_pad == Cross ? "Cross" : "Circle")
+                 by_pad != 0         ? (by_pad == Cross ? "Cross" : "Circle")
                  : XrInput::Active() ? (answer == Answer::Accept ? "A" : "B")
-                                     : "clicked");
-        g_message_answer = MessageAnswer{m.id, answer};
-        g_message_ended = std::max(g_message_ended, m.id);
+                                     : "on the window");
+        if (!question) {
+            g_message_answer = MessageAnswer{m.id, answer};
+            g_message_ended = std::max(g_message_ended, m.id);
+        } else if (answer == Answer::Accept) {
+            SDL_Event event{};
+            event.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&event);
+        }
         g_release_after = by_pad;
         close();
     }
+    return true;
+}
+
+// The oldest notice, once the banner is free. True while it is on show: an invitation that comes
+// meanwhile is announced after it.
+bool DrawNotice() {
+    std::lock_guard lock(g_mutex);
+    if (g_notices.empty()) {
+        return false;
+    }
+    Notice& n = g_notices.front();
+    const std::string on_show = ImGui::InviteBanner::OfferedKey();
+    if (n.key.empty()) {
+        if (!on_show.empty() || ImGui::InviteBanner::IsActive()) {
+            return false;
+        }
+        n.key = "notice:" + std::to_string(++g_notices_shown);
+        n.since = ImGui::GetTime();
+        ImGui::InviteBanner::ShowMessage(n.key, {.text = n.text, .passing = true});
+    } else if (on_show != n.key) { // a message of the game took its place
+        g_notices.pop_front();
+        return false;
+    } else if (ImGui::GetTime() - n.since >= kNoticeSeconds) {
+        ImGui::InviteBanner::Leave();
+        g_notices.pop_front();
+        return false;
+    }
+    ImGui::InviteBanner::DrawDesktop();
     return true;
 }
 
@@ -614,6 +703,29 @@ bool DrawOffer() {
 
 } // namespace
 
+void ShowNotice(std::string text) {
+    Register();
+    std::lock_guard lock(g_mutex);
+    if (g_notices.size() < 3) {
+        g_notices.push_back({.text = std::move(text)});
+    }
+}
+
+void AskToQuit(std::string text) {
+    Register();
+    std::lock_guard lock(g_mutex);
+    g_question = MessageOnShow{.message = {.text = std::move(text),
+                                           .accept_label = "Quit",
+                                           .decline_label = "Keep playing",
+                                           .keys_on_window = true}};
+    g_question_since = std::chrono::steady_clock::now();
+}
+
+bool AsksToQuit() {
+    std::lock_guard lock(g_mutex);
+    return g_question.has_value();
+}
+
 void PresentMessage(u64 id, const ImGui::InviteBanner::Message& message) {
     Register();
     std::lock_guard lock(g_mutex);
@@ -702,6 +814,7 @@ void Unregister() {
     {
         std::lock_guard lock(g_mutex);
         g_message.reset();
+        g_question.reset();
         g_release_after = 0;
         SetMessageCapture(false);
     }
@@ -717,6 +830,9 @@ void InvitationPromptUI::Draw() {
         return;
     }
     if (DrawOffer()) {
+        return;
+    }
+    if (DrawNotice()) {
         return;
     }
     MaybeRaiseFake();

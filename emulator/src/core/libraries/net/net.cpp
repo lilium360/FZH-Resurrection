@@ -7,6 +7,7 @@
 #include <bit>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +32,7 @@
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net.h"
 #include "core/libraries/net/net_error.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "core/libraries/net/net_log.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_p2p_ioctl.h"
@@ -2013,6 +2015,9 @@ s32 PS4_SYSV_ABI sceNetRecvfrom(OrbisNetId s, void* buf, u64 len, s32 flags, Orb
         if (addr != nullptr && paddrlen != nullptr) {
             NoteP2PPeer(s, false, addr, *paddrlen);
             TraceP2PDatagram(s, false, buf, r, addr, *paddrlen);
+            if ((flags & ORBIS_NET_MSG_PEEK) == 0) {
+                GameConnection::NoteDatagram(s, false, buf, r, addr, *paddrlen);
+            }
         }
     }
     LOG_TRACE(Lib_Net, "s = {}, len = {}, flags = {:#x} -> {}{}", s, len, flags,
@@ -2311,6 +2316,10 @@ s32 PS4_SYSV_ABI sceNetSendto(OrbisNetId s, const void* buf, u64 len, s32 flags,
         CountTraffic(s, true, r);
         NoteP2PPeer(s, true, addr, addrlen);
         TraceP2PDatagram(s, true, buf, r, addr, addrlen);
+        if (const auto hold = GameConnection::NoteDatagram(s, true, buf, r, addr, addrlen);
+            hold.count() > 0) {
+            std::this_thread::sleep_for(hold);
+        }
     }
     LOG_TRACE(Lib_Net, "s = {}, len = {}, flags = {:#x}, to = {} -> {}", s, len, flags,
               addr != nullptr ? FormatSockaddr(addr, addrlen) : "connected peer",
@@ -2434,10 +2443,17 @@ s32 PS4_SYSV_ABI sceNetSetsockopt(OrbisNetId s, s32 level, s32 optname, const vo
             if (!has_int || value <= 0) {
                 return SetErrno(ORBIS_NET_EINVAL);
             }
+            if (info.p2p) {
+                LOG_INFO(Lib_Net, "P2P socket {}: the title asks for a {} buffer of {} bytes", s,
+                         optname == ORBIS_NET_SO_SNDBUF ? "send" : "receive", value);
+            }
             value = std::min(value, MaxSocketBuffer);
             Core::Net::SocketUpdateAttributes(s, [&](Core::Net::SocketAttributes& a) {
                 (optname == ORBIS_NET_SO_SNDBUF ? a.snd_buf : a.rcv_buf) = value;
             });
+            if (info.p2p && optname == ORBIS_NET_SO_RCVBUF) {
+                Core::Net::P2PSocketSetReceiveBuffer(s, static_cast<size_t>(value));
+            }
             if (info.p2p || KindBit(info) == KindRaw) {
                 return ORBIS_OK; // meaningless for RAW
             }
@@ -2695,9 +2711,10 @@ s32 PS4_SYSV_ABI sceNetSocketAbort(OrbisNetId s, s32 flags) {
 }
 
 s32 PS4_SYSV_ABI sceNetSocketClose(OrbisNetId s) {
+    const SocketCloseLog log{s};
     const auto r = Core::Net::SocketClose(s);
     if (r.error == Error::Ok) {
-        LogSocketClosed(s);
+        log.Closed();
     }
     return Return(r);
 }

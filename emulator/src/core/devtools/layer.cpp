@@ -3,6 +3,8 @@
 
 #include "layer.h"
 
+#include <chrono>
+#include <utility>
 #include <SDL3/SDL_events.h>
 #include <imgui.h>
 
@@ -12,7 +14,9 @@
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/emulator_state.h"
+#include "core/libraries/net/net_game_connection.h"
 #include "imgui/imgui_std.h"
+#include "imgui/invitation_prompt_layer.h"
 #include "imgui_internal.h"
 #include "options.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -525,8 +529,39 @@ void SetSimpleFps(bool enabled) {
     visibility_toggled = true;
 }
 
+// Names the players whose match would end. False when there are none.
+static bool AskHostToQuit() {
+    const size_t guests = Libraries::Net::GameConnection::Guests();
+    if (guests == 0) {
+        return false;
+    }
+    LOG_INFO(Frontend, "Asked to close with {} players in this one's match: the player is asked",
+             guests);
+    ImGui::InvitationPrompt::AskToQuit(
+        (guests == 1 ? std::string{"1 player is in the match you host."}
+                     : fmt::format("{} players are in the match you host.", guests)) +
+        "\nIf you quit, the match ends for them too.");
+    return true;
+}
+
 void ToggleQuitWindow() {
+    if (!show_quit_window && AskHostToQuit()) {
+        return;
+    }
     show_quit_window = !show_quit_window;
+}
+
+bool HoldQuit() {
+    using Clock = std::chrono::steady_clock;
+    // Of a key held down or a double click.
+    constexpr auto SameRequest = std::chrono::milliseconds{700};
+    static Clock::time_point last_request{}; // only the window's thread comes here
+    const auto now = Clock::now();
+    const bool same = now - std::exchange(last_request, now) < SameRequest;
+    if (ImGui::InvitationPrompt::AsksToQuit()) {
+        return same;
+    }
+    return AskHostToQuit();
 }
 
 void ShowVolume() {

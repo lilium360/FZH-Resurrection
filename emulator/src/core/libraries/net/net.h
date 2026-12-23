@@ -245,7 +245,6 @@ struct SystemHooks {
     std::function<u16()> p2p_port;
     std::function<void(u16 bound_port)> p2p_started;
     std::function<void(u16 bound_port)> p2p_stopped;
-    std::function<u32()> public_addr;
 };
 void SetSystemHooks(SystemHooks hooks);
 SystemHooks GetSystemHooks();

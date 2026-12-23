@@ -1,5 +1,5 @@
 import { buildNotification } from "./framing.js";
-import { socketOfNpid, socketsOfUser } from "./session.js";
+import { socketsOfUser } from "./session.js";
 
 function send(ws, packet) {
     try {
@@ -12,7 +12,8 @@ function send(ws, packet) {
 // shadNet queues a notification for another session on that session's event loop, so one aimed
 // at the socket whose request is being handled leaves after the reply. Only SendSelfNotification
 // (notifySelf) writes before the reply.
-export function deliver(hub, ws, packet) {
+export function deliver(hub, ws, notification) {
+    const packet = hub.connections.keep(ws, notification);
     if (ws === hub.replyingTo) {
         hub.afterReply.push(packet);
     } else if (hub.notifyDelayMs > 0) {
@@ -30,15 +31,7 @@ export function notifySelf(ws, type, payload) {
 // ClientSession::SendNotification: to a user by id, if online.
 export function notifyUser(hub, userId, type, payload) {
     const packet = buildNotification(type, payload);
-    for (const ws of socketsOfUser(hub.ctx, userId)) {
+    for (const ws of socketsOfUser(hub.connections, userId)) {
         deliver(hub, ws, packet);
-    }
-}
-
-// ClientSession::SendMatchingNotification: to a user by npid, if online.
-export function notifyNpid(hub, npid, type, payload) {
-    const ws = socketOfNpid(hub.ctx, npid);
-    if (ws) {
-        deliver(hub, ws, buildNotification(type, payload));
     }
 }

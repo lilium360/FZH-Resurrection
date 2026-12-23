@@ -31,8 +31,8 @@ const SCHEMA = [
 ];
 
 export class MatchingStore {
-    constructor(ctx) {
-        this.ctx = ctx;
+    constructor(ctx, connections) {
+        this.connections = connections;
         this.sql = ctx.storage.sql;
         for (const s of SCHEMA) this.sql.exec(s);
         this.rooms = null;
@@ -65,7 +65,7 @@ export class MatchingStore {
     load(stillOnline = null) {
         if (this.rooms) return;
         this.rooms = new Map();
-        const online = new Set(onlineSockets(this.ctx).keys());
+        const online = new Set(onlineSockets(this.connections).keys());
         if (stillOnline !== null) online.add(stillOnline);
         for (const row of this.sql.exec("SELECT room_id, key_id, world_id, lobby_id, data FROM matching_room ORDER BY room_id").toArray()) {
             const room = deserializeRoom(

@@ -1,299 +1,257 @@
 # Self-hosting a server
 
-Online play needs three services on one machine that every player can reach:
+One program does everything online play needs: accounts, friends, invitations and lobbies, player
+progress, avatars. It is the one the community server runs on Cloudflare (`server/cloudflare/`), started by
+`selfhost/serve.mjs` on a machine of your own with [workerd](https://github.com/cloudflare/workerd), the
+open-source program that Cloudflare runs such code with.
 
-| Service | Ports | Code |
-|---|---|---|
-| shadNet, the PSN replacement (accounts, friends, lobbies) | TCP 31313, UDP 31314, TCP 31315 | upstream shadNet, built by `server/shadnet/` |
-| Progression backend (player progress, avatars, account registration) | TCP 1338 | `server/backend/backend.py` |
-| P2P relay, for players who cannot connect directly | UDP 31316 | `server/relay/relay.py` |
+- **One TCP port, 31313 unless you choose another. No UDP port.**
+- One CPU core and 512 MB of memory are enough for a group of friends.
+- Matches run between the players' PCs. The server only introduces them.
+- Everybody who plays on it needs the same launcher version, 0.9.0 or later.
 
-Matches run between the players' PCs; the server only introduces them, plus the relay traffic of
-players behind strict NATs. One CPU and 1 GB of memory are enough for a group of friends (building
-shadNet once needs about 4 GB).
+Copy `server/cloudflare/` to the machine, with `git clone` or any other way, and pick one of the two set-ups.
+A server from before launcher 0.9.0 (shadNet, `backend.py` and `relay.py`, five ports) is replaced by this
+one: see [Moving from an older server](#moving-from-an-older-server).
 
-Two set-ups do the same thing: Docker (`server/docker/`) or plain processes (`server/bare/`).
-Copy the whole `server/` folder to the machine (`git clone`, or `scp -r server`).
-
-## Docker
-
-Ubuntu 22.04/24.04, Debian 13 or Oracle Linux 8/9, x86-64 or ARM64.
+## With Docker, on Linux
 
 ```
-cd server/docker
-sudo bash install.sh
+cd server/cloudflare/selfhost
+docker compose up -d --build
+docker compose ps          # "healthy" after half a minute
+docker compose logs -f
 ```
 
-It installs Docker if missing, creates `/srv/fzh` with a new registration key and `shadnet.cfg`,
-opens the five ports in the machine's firewall (ufw, firewalld or iptables), builds the images
-(the first shadNet build takes 5-15 minutes) and starts everything. Running it again is safe.
-The services restart by themselves after a reboot.
+Docker Compose 2.24 or later (`docker compose version`), as root or with `sudo`.
 
-| Command | What it does |
-|---|---|
-| `sudo bash status.sh` | services, listening ports, number of accounts, last log lines |
-| `sudo bash stop.sh` | stops the services; data stays (start again with `install.sh`) |
-| `sudo bash update.sh` | rebuilds and restarts after copying a new `server/` folder |
-| `sudo bash create-account.sh <OnlineID> <email>` | creates an account as admin (password asked without echo) |
+It starts again by itself after a crash or a reboot. The data is in the Docker volume `fzh_data`.
 
-Settings: `server/docker/.env.example` (copy to `.env`); the backend's are explained under
-"Backend settings" below.
+- Settings: copy `server.env.example` to `server.env`, change what you need, run `docker compose up -d` again.
+- Another port for the players: `PUBLIC_PORT=40001 docker compose up -d`, or a line `PUBLIC_PORT=40001` in a
+  file named `.env` next to `docker-compose.yml`.
+- A newer version: replace `server/cloudflare/`, then `docker compose up -d --build`.
+- Docker publishes the port past `ufw`: the provider's network firewall is the real gate.
 
-## Without Docker
+Docker Desktop on Windows or macOS is not for this: it hides the players' addresses, so all of them look like
+one and share its limits. Use the set-up below there.
 
-For a machine or sandbox where Docker or systemd is not available. Needs `python3` (3.9+), `git`,
-`cmake`, `ninja`, `g++` and `python3-venv` to build shadNet once.
+## Without Docker, on Linux or Windows
+
+Needs [Node.js](https://nodejs.org) 22.13 or later, and on Linux glibc 2.35 or later (Debian 12, Ubuntu 22.04).
 
 ```
-cd server/bare
-cp config.env.example config.env     # optional: install folder, ports, backend settings
-bash install.sh                      # builds shadNet with Qt 6.8 from aqtinstall, writes shadnet.cfg
-bash start.sh
-bash status.sh
-bash stop.sh
-bash create-account.sh <OnlineID> <email>
+cd server/cloudflare
+npm ci --omit=dev
+node selfhost/serve.mjs
 ```
 
-Processes are tracked by pid files in `$FZH_ROOT/run`; output goes to `$FZH_ROOT/logs`. Nothing
-restarts them after a reboot: run `start.sh` again (or from cron `@reboot`).
+It runs until Ctrl+C and starts the server again if that stops. Settings go in `selfhost/server.env`
+(`server.env.example` explains them), the data is in `selfhost/data/` unless `DATA_DIR` says otherwise. On
+Windows allow `workerd.exe` when the firewall asks.
 
-When the hosting provider assigns port numbers instead of letting you choose them, put the
-assigned numbers in `config.env`; players then enter the server as
-`host:game:matching:webapi:backend:relay` (for example `203.0.113.10:40001:40002:40003:40004:40005`).
-
-## Hosting only a relay
-
-Players who cannot reach each other directly talk through a relay, so a relay far from them adds
-lag. Volunteers in other regions can run just a relay: one small Python process (`python3`
-3.9+, standard library only, a few MB of memory), one inbound UDP port, nothing stored on disk.
-Copy `server/relay/relay.py` to the machine and start it:
+To have Linux run it, put the folder in `/opt/fzh/server/cloudflare`, make a user `fzh` who owns it, and use
+the unit that comes with it:
 
 ```
-python3 relay.py --host 0.0.0.0 --port 31316
+sudo useradd --system --create-home fzh
+sudo chown -R fzh:fzh /opt/fzh
+sudo cp selfhost/fzh-server.service /etc/systemd/system/
+sudo systemctl enable --now fzh-server
+journalctl -u fzh-server -f
 ```
 
-It prints, every 10 seconds when they change, how many players are registered and how many
-packets it forwarded per pair. Keep it running with whatever the machine offers (systemd, cron
-`@reboot`, a `screen` session). Open the UDP port inbound in the provider's firewall.
-
-The server operator then adds the relays to the address players type, after a `/`, separated by
-commas without spaces, with `:port` when it is not 31316:
-
-```
-play.example.org/play.example.org,relay-eu.example.org,relay-us.example.org:40000
-```
-
-The list replaces the relay of the main server, so name the main server too if its relay should
-stay in use. Up to 8 relays. Give every player the same list (the same address): the emulator
-registers with all of them and two players agree on one relay both registered with, preferring
-the shorter round trip. A relay that stops answering is dropped within a few seconds and new
-connections use another, but a match that was running through it has been lost in tests.
-
-### Adding your relay to the list
-
-The relays of the community server are listed in [`server/relay/relays.json`](../server/relay/relays.json).
-To add yours:
-
-1. Run the relay as above, on a machine that stays on, with an address that does not change (a host
-   name, or a fixed IP address) and the UDP port open inbound.
-2. Check that it answers from outside its own network:
-
-   ```
-   python tools/check-relays.py relay.example.org:31316
-   ```
-
-   It prints the round trip in milliseconds, or `no answer`.
-3. Fork the repository, add one entry at the end of `relays.json` and open a pull request:
-
-   ```json
-   {"address": "relay.example.org:31316", "region": "North America", "location": "Ashburn, United States", "operator": "your-github-name"}
-   ```
-
-   `address` is `host` or `host:port` (31316 when left out); `region` is one of Europe, North
-   America, South America, Asia, Oceania, Africa; `operator` is the GitHub account to contact when
-   the relay stops answering.
-
-What to know before you offer one:
-
-- A relay sees the IP addresses of the players it serves and carries their game traffic. Run
-  `relay.py` as it is in this repository: it logs counts only, never payloads or addresses beyond
-  the registrations it prints, and stores nothing.
-- Traffic is small: about 20 MB an hour for each pair of players that goes through the relay.
-- The list is compiled into the launcher when a release is built (`tools/release.ps1`), so a new
-  relay reaches players with the next launcher release, and a removed one stays in older launchers
-  until they update. A launcher uses up to 8 relays: the maintainers take them from the list in
-  order, aiming for one or two in each region, and may leave out or remove a relay that does not
-  answer (`python tools/check-relays.py` checks them all).
-- To stop, open a pull request that removes your entry, or an issue; then keep the relay running
-  until the next launcher release if you can.
-
-The services of the community server other than the relays are the build-time `FZH_DEFAULT_SERVER`
-of the launcher ([building.md](building.md#release-build)).
-
-### Relay status
-
-The launcher's Advanced screen lists the relays by region, with who hosts each one and whether
-it is online. Launchers never ask the relays: they ask the backend of the server they play on
-(`GET /status/v1/relays`), and the backend answers from what it found itself. It does that only
-when `FZH_RELAY_LIST` names a list file: every minute it sends each relay of the file one
-registration for an address that is not its own, which a relay confirms and does not keep, and
-keeps the result in memory. The file is the operator's own list, in the format of `relays.json`
-above; it is read again when it changes, so a new list needs no restart. The answer leaves the
-addresses out.
-
-The setting is empty after an installation, and the backend then has no such endpoint (`404`):
-the launcher says that the server publishes no relay list. To turn it on, copy your list
-next to the backend's data and name it in `config.env` or `.env`, then restart the backend:
-
-```
-cp relays.json "$FZH_ROOT/data/relays.json"        # without Docker
-FZH_RELAY_LIST="$FZH_ROOT/data/relays.json"        # in config.env
-
-sudo cp relays.json /srv/fzh/backend/relays.json   # Docker: the backend sees this folder as /data
-FZH_RELAY_LIST=/data/relays.json                   # in .env
-```
+The data is then readable by `fzh` alone: run the commands of this guide that touch it with `sudo`.
 
 ## Network
 
-Open inbound in the provider's network firewall (security list, security group): TCP 31313,
-UDP 31314, TCP 31315, TCP 1338, UDP 31316 (or the ports of `config.env`). Players need no open
-ports at home.
+Open the TCP port inbound: in the provider's network firewall, or on your router towards the machine. Check
+from outside with a browser: `http://<your address>:31313/status` answers `{"ok":true,...}`.
 
-## Accounts and players
+Players turn on "Use a private server" in the launcher's Advanced screen and enter the address: `play.example.org`,
+or `play.example.org:40001` when the port is not 31313. A server on a Cloudflare account of your own
+([releasing.md](releasing.md#the-community-server) has the commands), or behind a proxy on port 80, is
+`ws://play.example.org`.
 
-- Players create their account in the launcher: they choose an Online ID and get a recovery code,
-  nothing else. The launcher asks the backend (`POST /account/v1/register`), and the backend
-  creates the shadNet account with the registration key. The key (`registration-key.txt` in the
-  data folder) never leaves the server; the backend reads it at each registration.
-- The recovery code lets a player sign in from another PC. The server never sees it: the
-  launcher turns it into the account password, so a lost code cannot be recovered from the server
-  and a leaked one cannot be revoked (shadNet has no password change).
-  [launcher-contract.md](launcher-contract.md#backend-account-api), "Backend account API",
-  describes the scheme.
-- Before each game start the launcher gets a one-time code from shadNet and hands it to the
-  backend (`POST /account/v1/play`). Only then does the game's login work for that account, and
-  only from that player's address; the session lasts 12 hours (`FZH_SESSION_HOURS`).
-- `create-account.sh` creates accounts as admin (any password, no recovery code).
-  `server/account/create_account.py` also works from another PC, but the password and key then
-  travel unencrypted.
-- Players turn on "Use a private server" in the launcher's Advanced screen and enter the
-  server's address.
+Behind a reverse proxy the server sees the proxy's address instead of the players'. Name the header that holds
+theirs in `PROXY_HEADER`, and the proxy must pass WebSocket connections on `/shadnet` through. The header counts
+only from a proxy on 127.0.0.1 or ::1, or on an address in `TRUSTED_PROXIES`. With Docker the proxy's address is
+the one of the network's gateway, which this command tells:
 
-### Backend settings
+```
+docker network inspect fzh_default --format '{{(index .IPAM.Config 0).Gateway}}'
+```
 
-In `.env` (Docker) or `config.env` (without Docker); an empty value keeps the default.
+When the log says that the header "does not count", all players still look like one. There is no HTTPS: launcher
+and game speak plain HTTP and WebSocket.
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `FZH_GAME_LOGIN` | `grant` (`open` when the backend listens on loopback) | `grant`: the game's login works only for an account the launcher vouched for, from the same address. `open`: any login, for launchers that do not call `/account/v1/play` yet. |
-| `FZH_SESSION_HOURS` | `12` | Lifetime of a play grant and of a game session. |
-| `FZH_REGISTER_PER_DAY` | `3` | Accounts one address may register per 24 hours. |
-| `FZH_REGISTER_COOLDOWN` | `60` | Seconds between two registrations from one address. |
-| `FZH_REGISTER_GLOBAL_PER_HOUR` | `30` | Accounts registered per hour from all addresses together. |
-| `FZH_RESERVED_NAMES` | empty | Online IDs refused in addition to the built-in list (admin, moderator, system, the project's names...), comma-separated. |
-| `FZH_TRUSTED_PROXY_HEADER` | empty | Behind a reverse proxy: the header with the client address, e.g. `X-Forwarded-For`. |
-| `FZH_TRUSTED_PROXIES` | `127.0.0.1,::1` | Addresses whose `FZH_TRUSTED_PROXY_HEADER` is believed. |
-| `FZH_RELAY_LIST` | empty | A list of relays to check and publish with their status ("Relay status" above). Empty: off. |
+With Docker the server is reached over IPv4 only: give its name an A record and no AAAA record.
 
-Limits and sessions are per client address: the TCP peer, or the last entry of the proxy header
-when the request comes from a trusted proxy. Leave the header empty without a proxy, or anyone
-could choose their address. Players behind one public address (a household, carrier-grade NAT)
-share the registration limits. Besides the settings, every address may make 30 account requests,
-20 game logins and 60 relay status requests per 10 minutes. The limit counters are kept in memory and
-cleared by a restart; grants and sessions are kept in `backend-auth.json`.
+## Moving from an older server
 
-## Paid content
+Accounts, passwords, friends, progress, purchases and avatars move; players keep their recovery codes. Play
+grants and open sessions do not.
 
-Every account owns the paid content the game files can load: the DLC contractors, the Operation
-passes, the pre-order items and the skin packs, as PSN entitlements in shadNet's database. The
-game asks for them 64 at a time and shadNet answers only the first request, so this server gives
-the 63 that unlock the most; the Cloudflare server gives all of them. `server/shadnet/entitlements.sql`
-grants them to the accounts there and, through a trigger, to every account created later; it runs
-at each start (Docker: the shadNet container; without Docker: `start.sh`). A server set up before
-it picks it up with `update.sh` (Docker) or `install.sh`, `stop.sh`, `start.sh` (without Docker).
+1. Stop the old server, so that nothing changes meanwhile: `docker compose -p fzh down` with Docker,
+   `kill $(cat $FZH_ROOT/run/*.pid)` without. Keep a copy of its data folder: `/srv/fzh` with Docker,
+   `$FZH_ROOT/data` without.
+2. Start the new one as above. On port 31313 players keep the address they have; so they do if the new port is
+   the old server's first one, for an address with five ports. The ports and relays after it no longer count.
+3. Send it the old data at once, before anybody registers.
+
+   With Docker:
+
+   ```
+   sudo docker compose cp /srv/fzh/shadnet/db server:/tmp/old-db
+   sudo docker compose cp /srv/fzh/backend server:/tmp/old-backend
+   sudo docker compose exec -u root server node tools/import.mjs --url http://127.0.0.1:31313 \
+     --key-file /data/operator-key.txt --db /tmp/old-db/shadnet.db --backend /tmp/old-backend
+   ```
+
+   Without:
+
+   ```
+   node tools/import.mjs --url http://127.0.0.1:31313 --key-file selfhost/data/operator-key.txt \
+     --db <old data>/shadnet/db/shadnet.db --backend <old data>/backend
+   ```
+
+   It says how many rows it added. Sending them again adds nothing twice, and `--dry-run` only counts. When
+   somebody has registered on the new server first and took an old account's number or name, it sends nothing
+   and says so: delete the new server's data (`docker compose down -v`, or the `data` folder) and start it again.
+4. Close the ports the old server used (UDP 31314 and 31316, TCP 31315 and 1338) and tell your players to
+   update their launcher.
+
+## Accounts
+
+- Players create their account in the launcher: they choose an Online ID and get a recovery code, nothing
+  else. The launcher turns the code into the account's password; the server never sees the code, so a lost one
+  cannot be recovered and a leaked one cannot be revoked.
+- Before each game start the launcher gets a one-time code and hands it back to the server. Only then does the
+  game sign in for that account, and only from that player's address, for `SESSION_HOURS`.
+- Limits count per address. Players behind one public address (a household, a provider that shares addresses)
+  share those for registering: three accounts a day unless `REGISTER_PER_DAY` says otherwise.
+- With `REGISTRATION=closed` nobody registers, and who has an account plays on.
+- Every account owns the paid content the game files can load, as PSN entitlements.
+
+## When players cannot reach each other
+
+Each player's emulator looks for a direct way to the others. Two whose routers do not allow one go through a
+third player who can reach both. When nobody can, a server with a key for it opens a room for the two on
+PurrNet's hosted relay ([PurrRelay](https://github.com/PurrNet/PurrRelay)), which is free for registered projects
+under fair use. Without the key, two players with NAT Type 3 cannot play together while nobody else is online.
+
+It needs the project's **public** key, the one that starts with `pk_pub_`: `HOSTED_RELAY_KEY` in `server.env`, on
+Cloudflare `npx wrangler secret put HOSTED_RELAY_KEY`. The private key is not used. `HOSTED_RELAY_URL` names
+another PurrBalancer than PurrNet's, for instance your own.
+
+Rooms are opened only for players of one game room whose emulators found no other way, and left soon after
+there is a better one. In an hour there are at most 600, 60 for a player and 20 for the same two. What goes
+through is encrypted between the two players. With the operator flag `hostedRelay` off no more are opened;
+those in use go on until their players part.
 
 ## Backups
 
-Everything that matters is in the data folder (`/srv/fzh` with Docker, `$FZH_ROOT/data` without):
-`shadnet/` (`shadnet.cfg`, `db/` with accounts and friends), `backend/` (`backend-data.json`,
-`backend-auth.json` with the names registered through the backend and the open sessions,
-`avatars/`, the request log) and `registration-key.txt`.
+```
+docker compose exec server node selfhost/backup.mjs /data/backup.sqlite    # with Docker
+docker compose cp server:/data/backup.sqlite .
+docker compose exec server rm /data/backup.sqlite
+
+node selfhost/backup.mjs backup.sqlite                                     # without
+```
+
+One file with everything, made while the server runs. It holds password hashes and tokens: keep it private.
+
+To go back to it, on this machine or on another where the server is installed:
 
 ```
-sudo tar czf fzh-backup.tar.gz -C /srv fzh
+docker compose stop                                                        # with Docker
+docker compose cp backup.sqlite server:/data/backup.sqlite
+docker compose run --rm -u root server node selfhost/restore.mjs /data/backup.sqlite
+docker compose up -d
+
+node selfhost/restore.mjs backup.sqlite                                    # without, the server stopped
 ```
 
-Restore by extracting into the same place before running `install.sh`. The backup contains the
-key and shadNet's password hashes: keep it private.
+What was there before is kept in the data folder as `before-<time>`, until you delete it. Node.js may warn that
+SQLite is an experimental feature: that is expected.
 
-## Shared shader list
-
-The shared shader list (docs/launcher-contract.md, "Shared shader list") exists only on the
-Cloudflare server (`server/cloudflare/`). The Python backend of these set-ups does not have it and
-answers `404` to `/shaders/v1/`, which launchers take as "no shared list": they prepare the list
-they ship, and nothing waits.
-
-On a Cloudflare server it is on while the Worker secret `SHADER_LIST_KEY` is set
-(`node tools/shader-list-key.mjs` makes a pair; docs/releasing.md, "Shared shader list key"). The
-launcher accepts a list only when it is signed with the key the launcher was built with, so a
-self-hosted server's list is prepared only by launchers built with that server's public key
-(`PUBLIC_KEY` in `launcher/src-tauri/src/sharedlist.rs`); released launchers refuse it, log
-"the shared list was refused" and keep their own. Without the secret every `/shaders/` path answers
-`404`. With `IMPORT_KEY` set, `GET /admin/v1/shaders` counts what is stored, pending and published
-per game and cache format; `DELETE /admin/v1/shaders/<game>/<format>/<file>` removes a file and
-keeps it out; `PUT` and `DELETE /admin/v1/shaders/bans/<Online ID>` ban and unban an account's
-files.
+workerd's authors may change how it keeps data in a later version. The version used here is fixed in
+`package-lock.json`: make a backup before you change it.
 
 ## Operator flags
 
-A Cloudflare server keeps a few settings that its operator changes without a deploy, with the
-`IMPORT_KEY` as bearer: `GET /admin/v1/flags` answers all of them, `PUT /admin/v1/flags` with a JSON
-object of the ones to change answers all of them again, and the change applies from the next
-request on.
+The server keeps a few settings that its operator changes while it runs, with the operator's key as bearer
+(`operator-key.txt`; on Cloudflare the secret `IMPORT_KEY`): `GET /admin/v1/flags` answers all of them,
+`PUT /admin/v1/flags` with a JSON object of the ones to change answers all of them again, and the change applies
+from the next request on.
 
 | Flag | Value | What it does |
 | --- | --- | --- |
 | `doubleXp` | `true` or `false` (`false`) | Every player owns the game's double-XP entitlement `FWXP01`; the game doubles XP and shows it. |
 | `doubleCoins` | `true` or `false` (`false`) | The server doubles the Coins players gain; the game shows the normal amount. |
 | `privateRewards` | `0` to `1` (`1`) | Share of the XP and Coins of a private match that players keep: `0.5` halves them, `0` takes them away. Matches in a public session, as solo training is, keep all of it. |
+| `hostedRelay` | `true` or `false` (`true`) | Whether rooms are opened on the hosted relay, on a server that has a key for it. |
+| `minVersion` | `"x.y.z"` or `""` (`""`) | The oldest launcher that may sign in, and so the oldest game: a launcher starts the game with its own version. Anyone below it is told to update; a launcher that is connected is told at once, a match in progress goes on. Launchers up to 0.8.0 send no version and are below any minimum. Raise it only when the version it asks for can be downloaded. |
 
 `privateRewards` applies to the results a host posts while it belongs to a private match session
 (the game's NP session of type `owner-bind`; its squad session is always private and does not
 count). The game posts such results only with the launcher's mod pak, which turns on its
 `bEnableStatsInAllModes`. Fractions are rounded down, and `doubleCoins` doubles what the rate
-leaves. The Python backend has no flags: there every match gives what the game reports.
+leaves.
+
+## Accounts off the leaderboard
+
+An account that was given its experience and coins can be kept off the game's leaderboard, so that it shows real
+play only. With the operator's key as bearer: `PUT /admin/v1/accounts/<Online ID>/leaderboard` with
+`{"hidden": true}`. Those below move up, nobody else sees the account there, and it goes on seeing its own numbers
+with rank 0. A game that is running reads the leaderboard again only after a restart.
+
+`{"hidden": false}` lets it back on and drops the scores it had, since a board keeps the best score ever sent: set
+the profile right first (`PUT /admin/v1/accounts/<Online ID>/player`). The game sends its own scores again at the
+next lobby. `GET /admin/v1/accounts/<Online ID>` tells whether an account is hidden.
+
+The flag is the column `leaderboard_hidden` of the table `account`. On Cloudflare it can be set in the dashboard
+too (Durable Objects, `Hub`, Data Studio), and applies at once:
+
+```sql
+UPDATE account SET leaderboard_hidden=1 WHERE username='<Online ID>' COLLATE NOCASE;
+```
+
+To let an account back on from there, remove its scores as well:
+
+```sql
+DELETE FROM score WHERE user_id=(SELECT user_id FROM account WHERE username='<Online ID>' COLLATE NOCASE);
+UPDATE account SET leaderboard_hidden=0 WHERE username='<Online ID>' COLLATE NOCASE;
+```
+
+## Shared shader list
+
+The shared shader list (docs/launcher-contract.md, "Shared shader list") is on while `SHADER_LIST_KEY` is set
+(`node tools/shader-list-key.mjs` makes a pair; docs/releasing.md, "Shared shader list key"). The launcher
+accepts a list only when it is signed with the key the launcher was built with, so a server of your own has one
+only for launchers built with its public key (`PUBLIC_KEY` in `launcher/src-tauri/src/sharedlist.rs`). Released
+launchers prepare the list they ship, and nothing waits. Without the key every `/shaders/` path answers `404`.
+With it, `GET /admin/v1/shaders` counts what is stored, pending and published per game and cache format;
+`DELETE /admin/v1/shaders/<game>/<format>/<file>` removes a file and keeps it out; `PUT` and
+`DELETE /admin/v1/shaders/bans/<Online ID>` ban and unban an account's files. These take the operator's key.
 
 ## Security
 
-- Nothing is encrypted: shadNet and the backend speak plain TCP/HTTP. The account password
-  travels in clear once at registration and at each shadNet sign-in; the play code and avatar
-  tokens travel in clear too. Someone who can read a player's traffic can take over the account.
-- Stored secrets: shadNet keeps salted password hashes and, in clear, each account's WebAPI token
-  (`db/`); the backend keeps no password, recovery code or token. The request log leaves out
+- Nothing between players and server is encrypted: launcher and game speak plain HTTP and WebSocket. The
+  password travels in clear once at registration and at each sign-in. Someone who can read a player's traffic
+  can take over the account. What players send each other in a match is encrypted.
+- Stored secrets: salted password hashes and, in clear, each account's token. The request log leaves out
   passwords, codes, tokens and the game's keys, and every body of `/account/` requests.
-- The game sends nothing the backend can verify, so the backend relies on the launcher's play
-  grant: with `FZH_GAME_LOGIN=grant`, logging the game in as someone else needs that player's
-  shadNet password, or sharing a public address with them while their grant is active. Reading or writing a player's progress needs the
-  session of that player's game login, from the same address. Still open: the match host reports
-  every player's match result, so any player with a session can add bounded amounts (at most
-  100,000 per stat and report) to the stats of a player with an active session whose
-  `playerStatsId` they know, which every match partner learns; and anyone may read avatars and
-  the game's constant data (catalogue, tuning).
-- With `FZH_GAME_LOGIN=open` anyone who knows a player's shadNet account id (a small number) can
-  log in as that player and read or change their progress.
-- Avatar uploads need a valid shadNet token of the avatar's owner.
-- Shared shader list (Cloudflare server only): entries need a valid shadNet token; every check and
-  limit is the server's (names, sizes, counts, the cache format, the metas a key names, 24 lists per
-  account a day, 10,000 files per account). A file is published only when two accounts sent the
-  same bytes, so one account cannot publish alone; two accounts that agree can. The emulator checks
-  every key and meta before use and rebuilds the shaders from the player's own game files, the list
-  is signed and checked by the launcher, and an admin can remove a file or ban an account.
-- The relay forwards only between registered addresses and checks that a registration comes from
-  the address it claims, but anyone can register and use bandwidth.
-- shadNet's admin and member APIs are off.
-- Docker publishes its ports past `ufw`; the provider's network firewall is the real gate.
-
-To change the registration key, edit `RegistrationSecretKey=` in `shadnet/shadnet.cfg`, write the
-same value to `registration-key.txt` and restart the services (Docker: `stop.sh`, then
-`install.sh`; without Docker: `stop.sh`, then `start.sh`). `server/shadnet/shadnet.cfg.example`
-explains every setting.
+- `operator-key.txt` opens everything under `/admin/v1/`: import, flags, accounts, shaders. To change it, delete
+  the file and start the server again.
+- The game sends nothing the server can verify, so the server relies on the launcher's play grant: signing the
+  game in as someone else needs that player's password, or sharing a public address with them while their grant
+  is active. Still open: the match host reports every player's result, so any player with a session can add
+  bounded amounts (at most 100,000 per stat and report) to the stats of a player with an active session whose
+  `playerStatsId` they know, which every match partner learns; and anyone may read avatars and the game's
+  constant data (catalogue, tuning).
+- With `GAME_LOGIN=open` anyone who knows a player's account id (a small number) can sign in as that player and
+  change their progress.
+- Shared shader list: a file is published only when two accounts sent the same bytes, so one account cannot
+  publish alone; two that agree can. The emulator checks every key and rebuilds the shaders from the player's own
+  game files, and the launcher checks the list's signature.

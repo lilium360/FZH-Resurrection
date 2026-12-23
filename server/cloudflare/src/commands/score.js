@@ -143,29 +143,31 @@ export function getScoreRange({ hub, reader }) {
 }
 
 // ScoreCache::GetScoreByIds: one row per requested player, in request order.
-function scoresByIds(hub, comId, boardId, ids, withComment, withGameInfo) {
+function scoresByIds(hub, session, comId, boardId, ids, withComment, withGameInfo) {
     const board = hub.scores.ranked(comId, boardId);
-    const entries = ids.map(([userId, pcId]) => hub.scores.find(board, userId, pcId));
+    const entries = ids.map(
+        ([userId, pcId]) => hub.scores.find(board, userId, pcId) ?? (userId === session.userId ? hub.scores.hiddenEntry(comId, boardId, userId, pcId) : null),
+    );
     return reply(
         ErrorType.NoError,
         encodeProto(shadnet.GetScoreResponse, scoreResponse(board, entries, withComment, withGameInfo)),
     );
 }
 
-export function getScoreNpid({ hub, reader }) {
+export function getScoreNpid({ hub, session, reader }) {
     const comId = readComId(reader);
     const req = decodeProto(shadnet.GetScoreNpIdRequest, reader);
     if (!req || reader.error) return reply(ErrorType.Malformed);
     const ids = req.npids.map((e) => [hub.db.getUserId(e.npid) ?? 0, e.pcId]);
-    return scoresByIds(hub, comId, req.boardId, ids, req.withComment, req.withGameInfo);
+    return scoresByIds(hub, session, comId, req.boardId, ids, req.withComment, req.withGameInfo);
 }
 
-export function getScoreAccountId({ hub, reader }) {
+export function getScoreAccountId({ hub, session, reader }) {
     const comId = readComId(reader);
     const req = decodeProto(shadnet.GetScoreAccountIdRequest, reader);
     if (!req || reader.error) return reply(ErrorType.Malformed);
     const ids = req.ids.map((e) => [Number(s64(e.accountId)), e.pcId]);
-    return scoresByIds(hub, comId, req.boardId, ids, req.withComment, req.withGameInfo);
+    return scoresByIds(hub, session, comId, req.boardId, ids, req.withComment, req.withGameInfo);
 }
 
 // ScoreCache::GetScoreRanked: the caller (if asked) and their friends that have a score with

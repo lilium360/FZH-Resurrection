@@ -1,10 +1,11 @@
 import { BackendError, errorMessage, type Invite, type Msg, type PickKind, type Registration, type Session } from "../backend";
 import { t, th, tr } from "../i18n";
 import { avatarPng } from "./avatar";
-import { gb, natBox, recognised, relaysBox } from "./components";
+import { gb, natBox, recognised } from "./components";
 import { fileName, type ScreenId } from "./meta";
 import { ask, cancelAction, closeModal, confirmIt, refresh, render, root, toast } from "./overlay";
-import { DP, F, NAT, PR, REC, RELAYS, S, SAVED, SP, UPD, app, applyFiles, applySession, backend, dirty, dirtyP, installing, log, logMsg, needsInstall } from "./state";
+import { serverKey } from "./server";
+import { DP, F, NAT, PR, REC, S, SAVED, SP, UPD, app, applyFiles, applySession, backend, dirty, dirtyP, installing, log, logMsg, needsInstall } from "./state";
 
 export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -61,37 +62,6 @@ export async function stopGame(line: Msg = logMsg("log.event.gameClosed")): Prom
   }
 }
 
-/** Redraws only the relay list, so a field of the Advanced screen being typed in keeps the focus. */
-export function showRelays(): void {
-  const el = root.querySelector("[data-relays-box]");
-  if (el) el.innerHTML = relaysBox();
-}
-
-/** An answer younger than this is shown again when Advanced is opened: the server checks once a minute. */
-const RELAYS_FRESH = 60_000;
-/** While Advanced stays open the list is asked again this often. */
-export const RELAYS_STALE = 5 * 60_000;
-
-/** Asks the server in use for its relay list, unless the last request is younger than `maxAge` ms. */
-export async function loadRelays(maxAge = RELAYS_FRESH): Promise<void> {
-  const server = SAVED.usePrivateServer ? SAVED.privateServer : "";
-  if (server !== RELAYS.server) Object.assign(RELAYS, { server, data: undefined, failed: false, asked: 0 });
-  if (RELAYS.busy || Date.now() - RELAYS.asked < maxAge) return;
-  RELAYS.busy = true;
-  RELAYS.asked = Date.now();
-  let data: typeof RELAYS.data;
-  try {
-    data = await backend.getRelays();
-  } catch {
-    data = undefined;
-  }
-  RELAYS.busy = false;
-  if (server !== RELAYS.server) return;
-  RELAYS.failed = data === undefined;
-  if (data !== undefined) RELAYS.data = data;
-  showRelays();
-}
-
 /** Asks for the NAT type once; `again` asks anew. */
 export async function loadNat(again = false): Promise<void> {
   if (NAT.busy || (NAT.data && !again)) return;
@@ -113,10 +83,7 @@ export async function loadNat(again = false): Promise<void> {
 
 function open(to: ScreenId): void {
   app.scr = to;
-  if (to === "advanced") {
-    void loadRelays();
-    void loadNat();
-  }
+  if (to === "advanced") void loadNat();
 }
 
 export function go(to: ScreenId): void {
@@ -322,6 +289,7 @@ export function discard(): void {
 export function signedOut(): void {
   PR.in = false;
   PR.elsewhere = false;
+  PR.outdated = null;
   app.invites = [];
   app.friends = { friends: [], incoming: [], outgoing: [] };
   Object.assign(DP, { id: PR.id, av: PR.av, img: PR.img });
@@ -389,6 +357,7 @@ async function takeAccount(): Promise<void> {
   const a = await attempt(() => backend.getAccount());
   if (!a) return;
   PR.elsewhere = a.inUseElsewhere;
+  PR.outdated = a.updateRequired;
   if (!a.session) {
     signedOut();
     return;
@@ -397,12 +366,9 @@ async function takeAccount(): Promise<void> {
   toast(t("toast.signedInAs", { id: PR.id }));
 }
 
-/** An address without its relay part: the relays do not make it another server. */
-const services = (address: string): string => address.trim().replace(/\/.*$/, "").toLowerCase();
-
 /** The edited settings name another server than the saved ones. */
 const serverEdited = (): boolean =>
-  S.usePrivateServer !== SAVED.usePrivateServer || (S.usePrivateServer && services(S.privateServer) !== services(SAVED.privateServer));
+  S.usePrivateServer !== SAVED.usePrivateServer || (S.usePrivateServer && serverKey(S.privateServer) !== serverKey(SAVED.privateServer));
 
 /** Saves the server choice alone, as the Advanced screen does, and leaves other unsaved edits as they are. */
 export async function chooseServer(usePrivateServer: boolean, address: string = SAVED.privateServer): Promise<boolean> {
@@ -474,7 +440,6 @@ export async function save(): Promise<void> {
     } catch (e) {
       toast(errorMessage(e), true);
     }
-    if (app.scr === "advanced") void loadRelays();
     render();
   };
   if (PR.in && DP.id.trim() !== PR.id)
@@ -497,10 +462,17 @@ export async function save(): Promise<void> {
   else await commit(serverEdited());
 }
 
+/** The server takes no launcher this old: the update is looked for and downloaded, also with the updates switched off. */
+export async function requireUpdate(): Promise<void> {
+  if (PR.outdated === null || app.run) return;
+  if (UPD.phase === "available") await downloadUpdate();
+  else await checkUpdate(true);
+}
+
 /** `quiet`: the check at start, which shows nothing when it fails (the back end logs why). */
 export async function checkUpdate(quiet: boolean): Promise<void> {
   // Updates are looked for only with the switch on (Settings), so a test build is not replaced.
-  if (!SAVED.checkUpdates) {
+  if (!SAVED.checkUpdates && PR.outdated === null) {
     UPD.phase = "idle";
     if (!quiet) toast(t("meta.checkUpdates.note"));
     render();
@@ -517,17 +489,19 @@ export async function checkUpdate(quiet: boolean): Promise<void> {
     UPD.phase = u.available ? "available" : "latest";
     if (!quiet && !u.available) toast(t("toast.latestVersion"));
   } catch (e) {
-    UPD.phase = quiet ? "idle" : "failed";
+    UPD.phase = quiet && PR.outdated === null ? "idle" : "failed";
     UPD.err = failure(e);
   }
   render();
+  // The server may have asked for it while the check was under way.
+  if (UPD.phase === "available") await requireUpdate();
 }
 
 /** A refusal (game running, warm-up, installation) leaves the update as it was. */
 const refused = (e: unknown): boolean => e instanceof BackendError && (e.code === "game_running" || e.code === "busy");
 
 export async function downloadUpdate(): Promise<void> {
-  if (!SAVED.checkUpdates) return;
+  if (!SAVED.checkUpdates && PR.outdated === null) return;
   if (app.run) {
     toast(t("toast.closeBeforeUpdate"), true);
     return;
@@ -535,7 +509,7 @@ export async function downloadUpdate(): Promise<void> {
   UPD.phase = "downloading";
   UPD.prog = null;
   render();
-  toast(t("toast.downloading", { version: UPD.next }));
+  if (PR.outdated === null) toast(t("toast.downloading", { version: UPD.next }));
   try {
     await backend.downloadUpdate();
     UPD.phase = "ready";

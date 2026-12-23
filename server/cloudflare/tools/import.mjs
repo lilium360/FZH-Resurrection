@@ -1,10 +1,12 @@
-// Sends the data of a former server to a deployed one (POST /admin/v1/import, src/http/import.js):
+// Sends the data of a server from before launcher 0.9 (POST /admin/v1/import, src/http/import.js):
 // shadNet's database and what backend.py kept in files. Rows already there are left alone.
 //
-//   set IMPORT_KEY=<the secret set with `wrangler secret put IMPORT_KEY`>
-//   node tools/import.mjs --url https://<worker host> [--db shadnet.db] [--backend <folder>] [--dry-run]
-//                         [--replace <table>]
+//   node tools/import.mjs --url http://127.0.0.1:31313 --key-file <data>/operator-key.txt
+//                         [--db shadnet.db] [--backend <folder>] [--dry-run] [--replace <table>]
 //
+// --url       the server the data goes to: one's own, or https://<worker host> on Cloudflare
+// --key-file  the file selfhost/serve.mjs made at its first start. On Cloudflare set IMPORT_KEY in the
+//             environment to the secret set with `wrangler secret put IMPORT_KEY` instead
 // --db       shadNet's database (db/shadnet.db; a -wal file next to it is read too)
 // --backend  the folder with backend-auth.json, backend-data.json and avatars/
 // --dry-run  only counts what would be sent
@@ -12,7 +14,8 @@
 //
 // Columns the new server does not have are left out. Play grants, game sessions, authorization
 // codes and game statistics are not carried over.
-// Remove the secret afterwards (`wrangler secret delete IMPORT_KEY`): the endpoint then no longer exists.
+// On Cloudflare remove the secret afterwards (`wrangler secret delete IMPORT_KEY`): the endpoint then no
+// longer exists.
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -95,6 +98,13 @@ async function send(url, key, name, rows, replace = false) {
     return reply.tables[name];
 }
 
+// Old accounts whose number or name another account has on the new server, made before the data came.
+function taken(rows, there) {
+    const names = new Map(there.map(([id, name]) => [id, name.toLowerCase()]));
+    const ids = new Map(there.map(([id, name]) => [name.toLowerCase(), id]));
+    return rows.filter(({ user_id: id, username }) => (names.get(id) ?? username.toLowerCase()) !== username.toLowerCase() || (ids.get(username.toLowerCase()) ?? id) !== id);
+}
+
 const url = option("url");
 const tables = { ...(option("db") ? shadnetTables(option("db")) : {}), ...(option("backend") ? backendTables(option("backend")) : {}) };
 if (!Object.keys(tables).length) {
@@ -105,9 +115,9 @@ if (process.argv.includes("--dry-run")) {
     for (const [name, rows] of Object.entries(tables)) console.log(`${name}: ${rows.length}`);
     process.exit(0);
 }
-const key = process.env.IMPORT_KEY ?? "";
+const key = option("key-file") ? readFileSync(option("key-file"), "utf8").trim() : (process.env.IMPORT_KEY ?? "");
 if (!url || key.length < 32) {
-    console.error("Give --url and set IMPORT_KEY (at least 32 characters).");
+    console.error("Give --url, and --key-file or IMPORT_KEY in the environment (at least 32 characters).");
     process.exit(2);
 }
 
@@ -119,7 +129,7 @@ const addedPlayers = new Set();
 try {
     const known = await fetch(new URL("/admin/v1/import", url), { headers: { Authorization: `Bearer ${key}` } });
     if (known.status !== 200) throw new Error(`HTTP ${known.status}: is IMPORT_KEY the one set on the server?`);
-    const columns = (await known.json()).tables;
+    const { tables: columns, accounts = [] } = await known.json();
     for (const [name, rows] of Object.entries(tables)) {
         const keep = new Set(columns[name] ?? []);
         tables[name] = rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => keep.has(k))));
@@ -131,6 +141,12 @@ try {
         for (let at = 0; at < rows.length; at += BATCH) await send(url, key, replace, rows.slice(at, at + BATCH), true);
         console.log(`${replace}: ${rows.length} written`);
         process.exit(0);
+    }
+    const strangers = taken(tables.account ?? [], accounts).map((a) => a.username);
+    if (strangers.length) {
+        throw new Error(
+            `Nothing sent. Accounts made on the new server before now have the number or the name of ${strangers.length} old ones (${strangers.slice(0, 10).join(", ")}${strangers.length > 10 ? ", ..." : ""}), and would get what is theirs. Delete the new server's data, start it, and send again before anybody registers.`,
+        );
     }
     for (const [name, rows] of Object.entries(tables)) {
         let added = 0;

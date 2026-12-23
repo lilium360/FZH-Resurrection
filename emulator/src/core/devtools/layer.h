@@ -30,6 +30,9 @@ namespace Overlay {
 void ToggleSimpleFps();
 void SetSimpleFps(bool enabled);
 void ToggleQuitWindow();
+// The window was asked to close. False when it may; else the players whose match would end are named
+// first, and closing it again a moment later does close it.
+bool HoldQuit();
 void ShowVolume();
 
 void TextCentered(const std::string& text);

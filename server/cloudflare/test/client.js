@@ -65,6 +65,7 @@ export class Client {
         this.waiters = [];
         this.notifications = [];
         this.notificationWaiters = [];
+        this.texts = [];
         this.seq = 0;
         this.nextId = 1;
         this.closeEvent = null;
@@ -77,6 +78,10 @@ export class Client {
             });
         });
         ws.addEventListener("message", (e) => {
+            if (typeof e.data === "string") {
+                this.texts.push(e.data);
+                return;
+            }
             const p = { ...parse(new Uint8Array(e.data)), seq: this.seq++ };
             const [queue, waiters] =
                 p.type === PacketType.Notification ? [this.notifications, this.notificationWaiters] : [this.inbox, this.waiters];

@@ -74,10 +74,14 @@ export const Command = Object.freeze({
     SetSignalingAddr: 1000,
     // Not in shadNet: the relays served by the players themselves (see commands/signaling.js).
     GetRelays: 1001,
+    // Not in shadNet: how a join went, for the statistics (see joinreport.js).
+    ReportJoin: 1002,
+    // Not in shadNet: a room on the hosted relay for the caller and a player nothing leads to.
+    AskHostedRoom: 1003,
 });
 
 // LoginRequest.features bits.
-export const ClientFeature = Object.freeze({ RoomLifecycleEvents: 1 });
+export const ClientFeature = Object.freeze({ RoomLifecycleEvents: 1, Resume: 2, Links: 4 });
 
 export const Notification = Object.freeze({
     FriendQuery: 5,
@@ -89,6 +93,11 @@ export const Notification = Object.freeze({
     WebApiPushEvent: 17,
     ServiceUnavailable: 18,
     ClientRejected: 19,
+    // Not in shadNet: how to reach a player of one of our rooms, and somebody about to use the relay
+    // that the player serves.
+    PeerAddress: 1000,
+    RelayClient: 1001,
+    HostedRoom: 1002,
 });
 
 export const ErrorType = Object.freeze({
@@ -127,4 +136,6 @@ export const ErrorType = Object.freeze({
     CondFail: 32,
     Unsupported: 33,
     TooLarge: 34,
+    // Not in shadNet: the launcher has to be updated first (see clientversion.js).
+    ClientTooOld: 35,
 });

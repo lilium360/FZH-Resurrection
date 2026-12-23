@@ -7,6 +7,8 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/net/net_game_connection.h"
+#include "core/libraries/np/np_matching2/np_matching2_mm.h"
 #include "core/libraries/system/msgdialog.h"
 #include "imgui_internal.h"
 #include "msgdialog_ui.h"
@@ -90,6 +92,8 @@ Error PS4_SYSV_ABI sceMsgDialogOpen(const OrbisParam* param) {
     if (param->mode == MsgDialogMode::USER_MSG) {
         const auto& user = g_state.GetState<MsgDialogState::UserState>();
         LOG_INFO(Lib_MsgDlg, "user message ({}): '{}'", magic_enum::enum_name(user.type), user.msg);
+        Net::GameConnection::NoteEvent(fmt::format("the game shows '{}'", user.msg));
+        Np::NpMatching2::NoteGameMessage();
     } else if (param->mode == MsgDialogMode::PROGRESS_BAR) {
         const auto& progress = g_state.GetState<MsgDialogState::ProgressState>();
         LOG_INFO(Lib_MsgDlg, "progress bar ({}): '{}'", magic_enum::enum_name(progress.type),

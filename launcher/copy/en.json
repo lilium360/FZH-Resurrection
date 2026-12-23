@@ -96,6 +96,10 @@
       "ready": "Ready to play",
       "accountInUse": "Account in use elsewhere",
       "accountInUseNote": "{id} is signed in from another launcher, a running game or another PC. Close it there, then press PLAY.",
+      "updateRequired": "Update required",
+      "updateRequiredNote": "The server needs version {version} or later, you have {current}. Your account and settings are kept.",
+      "updateRequiredWait": "Version {version} is not out yet.",
+      "updateRequiredGame": "Close the game to update to version {version}.",
       "shaders": {
         "pending": "Shaders to prepare",
         "preparing": "Preparing the shaders · {percent}%",
@@ -197,16 +201,13 @@
       "hostLabel": "Host on this PC",
       "hostNote": "Not available yet.",
       "hostUnavailable": "Not available yet.",
-      "runningOnThisPc": "Running on this PC",
-      "stopped": "Stopped",
       "online": "Online",
       "onlineWithPlayers": "Online · {count} players",
-      "networkOnly": "Online · progress not syncing",
       "offline": "Offline",
       "nothingToSetUp": "Nothing to set up: sign in and play.",
       "cannotReachOfficial": "Cannot reach the community server. Check your connection.",
       "freeHostTitle": "The community server runs on a free hosting service",
-      "freeHostNote": "It can stay offline for hours or days, and its working is not guaranteed. We are looking for volunteers to host the server and relays on a stable VPS.",
+      "freeHostNote": "It can stay offline for hours or days, and its working is not guaranteed. We are looking for volunteers to host the server on a stable VPS.",
       "freeHostLink": "Find out how to help",
       "privateEnterAddress": "Type the address and save. The launcher checks whether the server responds.",
       "privateAskOwner": "{address} — ask the owner if it stays offline.",
@@ -322,6 +323,7 @@
     "tipChooseFolder": "Choose the game folder first: open {screen}",
     "tipSignIn": "Sign in first: open {screen}",
     "tipAccountInUse": "Your account is in use elsewhere: close the other launcher or game first",
+    "tipUpdateRequired": "Update the launcher first: open {screen}",
     "tipShaders": "Preparing the shaders from your game files: PLAY is available when it ends",
     "tipShadersPending": "The shaders are not prepared yet: PLAY prepares them first",
     "shadersBusy": "SHADERS {percent}%",
@@ -412,35 +414,6 @@
     "pt-PT": "Português", "ru-RU": "Русский", "pl-PL": "Polski"
   },
 
-  "service": {
-    "network": { "label": "Network", "note": "Sign-in, matchmaking and friends." },
-    "progression": { "label": "Progress", "note": "Your level, credits and unlocks." },
-    "relay": { "label": "Connection relay", "note": "Helps friends connect when the direct route fails." }
-  },
-
-  "relays": {
-    "title": "Connection relays",
-    "intro": "When two players cannot connect directly, their traffic goes through a relay. Volunteers of the community host them.",
-    "region": {
-      "europe": "Europe", "northAmerica": "North America", "southAmerica": "South America",
-      "asia": "Asia", "oceania": "Oceania", "africa": "Africa", "unnamed": "Other"
-    },
-    "hostedBy": "Hosted by {operator}",
-    "online": "Online",
-    "offline": "Offline",
-    "unknown": "Unknown",
-    "updatedNow": "Status updated just now.",
-    "updatedMinutes": { "one": "Status updated a minute ago.", "other": "Status updated {count} minutes ago." },
-    "updatedHours": { "one": "Status updated an hour ago.", "other": "Status updated {count} hours ago." },
-    "notChecked": "The server has not checked the relays yet.",
-    "hostQuestion": "Want to host a relay in your region?",
-    "hostLink": "Here is how",
-    "loading": "Asking the server…",
-    "noList": "This server does not publish a list of relays.",
-    "unavailable": "Relay status not available right now.",
-    "retry": "Try again"
-  },
-
   "nat": {
     "title": "NAT type",
     "checking": "Checking your connection…",
@@ -451,8 +424,18 @@
     "type3": "Type 3",
     "note1": "This computer is connected directly to the internet. You can play with everyone.",
     "note2": "You are behind a router that other players can reach. You can play with everyone.",
-    "note3": "Your router gives every connection a different port, so other players cannot reach you directly. You connect through another player acting as a relay, and a match may fail to start when none is available.",
-    "open": "To get Type 2: turn on UPnP in the router settings, or forward UDP port 3658 to this computer. If your provider shares one public address among several customers (CG-NAT), ask it for a public IP address."
+    "note3": "Your router gives every connection a different port, so other players cannot reach you directly. They connect through a connection relay, with a little more delay.",
+    "open": "To get Type 2: turn on UPnP in the router settings, or forward UDP port 3658 to this computer. If your provider shares one public address among several customers (CG-NAT), ask it for a public IP address.",
+    "hosting": {
+      "good": {
+        "title": "Good for hosting",
+        "note": "Other players reach you directly, so you can open the match they join."
+      },
+      "relayed": {
+        "title": "Hosting via relay",
+        "note": "You can open a match, but most players who join go through a connection relay with more delay. If someone in your group has Type 1 or Type 2, let them host."
+      }
+    }
   },
 
   "memory": {
@@ -482,6 +465,8 @@
     ["Farpoint PC VR fork of shadPS4 (github.com/evertec82/Farpoint)", "GPL-2.0-or-later"],
     ["Our fork of shadPS4, commit {commit} (github.com/lilium360/FZH-Resurrection)", "GPL-2.0-or-later"],
     ["shadNet (github.com/shadps4-emu/shadNet)", "GPL-2.0-or-later"],
+    ["PurrRelay by PurrNet (github.com/PurrNet/PurrRelay)", "MIT"],
+    ["LiteNetLib (github.com/RevenantX/LiteNetLib)", "MIT"],
     ["Tauri", "MIT OR Apache-2.0"],
     ["Dear ImGui", "MIT"],
     ["SDL3", "zlib"],
@@ -931,6 +916,7 @@
     "login_token": "This server requires a token the launcher does not have.",
     "login_already": "Already signed in elsewhere — in a running game or on another PC.",
     "account_in_use": "This account is in use in another launcher, a running game or another PC. Close it there first, then try again.",
+    "update_required": "This launcher is too old. The server needs version {version} or later.",
     "login_banned": "This account is blocked on this server.",
     "register_id_taken": "That Online ID is taken.",
     "register_name_reserved": "That Online ID is reserved. Choose another one.",
@@ -941,7 +927,6 @@
     "account_rate_limited": "Too many attempts from this network. Try again in {seconds}.",
     "account_shadnet_down": "The server cannot handle accounts right now. Try again later.",
     "account_unreachable": "Cannot reach the account service of the {server}.",
-    "relays_unavailable": "Cannot get the relay status from the {server}.",
     "account_bad_reply": "The account service gave an unexpected answer.",
     "account_server_error": "The account service failed (HTTP {code}).",
     "play_code_refused": "The server did not accept the launcher's confirmation.",
@@ -971,13 +956,12 @@
     "folder_problem": "{path}: {error}",
     "files_missing": "A required file is missing. Reinstall the launcher.",
     "invalid_setting": "{setting}: invalid value.",
-    "invalid_server_address": "Server address: a host name or IP (letters, digits, dots, - and _), alone or followed by the five ports its owner gave you, then optionally / and the address of the connection relay.",
+    "invalid_server_address": "Server address: a host name or IP (letters, digits, dots, - and _), alone or followed by : and the port its owner gave you.",
     "install_target_file": "{path} is a file. Choose another install location.",
     "install_target_foreign": "{path} already has other files in it. Choose another install location.",
     "link_foreign": "{path} already exists and was not made by the launcher. Move it and try again.",
     "friend_blocked": "One of you has blocked the other.",
-    "friend_already": "Already your friend, or your request is still waiting.",
-    "progress_unreachable": "The server is online but progress is not syncing. Try again later."
+    "friend_already": "Already your friend, or your request is still waiting."
   },
 
   "dump": {

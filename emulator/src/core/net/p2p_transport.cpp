@@ -26,12 +26,23 @@ struct DatagramBinding {
         std::vector<u8> payload;
         Endpoint from;
         u16 src_vport;
+        Clock::time_point arrived;
     };
     u16 vport = 0;
+    // Of what follows. Taken after the transport's, which reading does not need.
+    std::mutex mutex;
     std::shared_ptr<Readiness> readiness;
     std::optional<std::pair<Endpoint, u16>> peer; // set by SetPeer
     std::deque<Packet> queue;
     size_t bytes = 0;
+    size_t capacity = 0;
+    ReceiveStats total;
+    ReceiveStats recent; // since the last report
+
+    void NoteWait(Clock::duration wait) {
+        total.longest_wait = std::max(total.longest_wait, wait);
+        recent.longest_wait = std::max(recent.longest_wait, wait);
+    }
 };
 
 struct Connection {
@@ -57,105 +68,12 @@ struct ListenerState {
 
 namespace {
 
-auto Canonical(const Endpoint& e) {
-    std::array<u8, 16> address{};
-    u16 port = 0;
-    u32 scope = 0;
-    if (e.Family() == AF_INET) {
-        const auto* in = reinterpret_cast<const sockaddr_in*>(&e.addr);
-        std::memcpy(address.data(), &in->sin_addr, 4);
-        port = in->sin_port;
-    } else if (e.Family() == AF_INET6) {
-        const auto* in6 = reinterpret_cast<const sockaddr_in6*>(&e.addr);
-        std::memcpy(address.data(), &in6->sin6_addr, 16);
-        port = in6->sin6_port;
-        scope = in6->sin6_scope_id;
-    }
-    return std::tuple{e.Family(), address, port, scope};
-}
-
-// Relay protocol. Every packet starts with the magic and a kind;
-// addresses are IPv4, 4 bytes + 2 bytes port, network order.
-//   Register:    count, count addresses we are known by      (to the relay)
-//   RegisterAck: accepted count, our address as the relay sees it
-//   Send:        destination address, our address, payload   (to the relay)
-//   Receive:     sender address, payload                     (from the relay)
-constexpr std::array<u8, 4> RelayMagic{'F', 'Z', 'R', '1'};
-enum RelayKind : u8 { RelayRegister = 1, RelayRegisterAck = 2, RelaySend = 3, RelayReceive = 4 };
-constexpr size_t RelayHeaderSize = RelayMagic.size() + 1;
-constexpr size_t RelayAddressSize = 6;
-constexpr size_t RelayMaxIdentities = 4;
-// The signaling handshake retries every 500 ms and gives up after 30 s.
-constexpr auto RelayDirectTimeout = std::chrono::seconds(3);     // no direct answer: add the relay
-constexpr auto RelayDirectFresh = std::chrono::seconds(15);      // direct traffic this recent wins
-constexpr auto RelayConfirmed = std::chrono::seconds(15);        // relayed traffic this recent
-constexpr auto RelayProbeInterval = std::chrono::seconds(5);     // direct copy while on the relay
-constexpr auto RelayRegisterInterval = std::chrono::seconds(10); // the relay forgets after 30 s
-constexpr auto RelayRegisterRetry = std::chrono::seconds(2);
-constexpr auto RelayAckLifetime = std::chrono::seconds(30);
-// A relay carrying peers is asked more often, so a dead one is left within a few seconds.
-constexpr auto RelayInUseInterval = std::chrono::seconds(2);
-constexpr auto RelayAckTimeout = std::chrono::seconds(3); // registers unanswered: relay is down
-// A peer that sends through several relays delivers each packet through all of them within
-// milliseconds; one that has settled on a relay goes quiet on the others.
-constexpr auto RelaySettledWindow = std::chrono::seconds(1);
-constexpr auto RelayRttSlack = std::chrono::milliseconds(5); // closer than this: list order wins
-constexpr size_t RelayMaxUnconfirmed = 3;
-constexpr size_t RelayMaxPaths = 256;
 constexpr size_t MaxPlainQueue = 8;
-// The relay served to other players, with the limits of the standalone one.
-constexpr auto ServedLifetime = std::chrono::seconds(30);
-constexpr size_t ServedMaxClients = 64;
-constexpr size_t ServedMaxPacket = 2048;
-
-constexpr u32 Bit(size_t i) {
-    return 1u << i;
-}
-
-void PutRelayAddress(std::vector<u8>& out, const Endpoint& e) {
-    const auto* in = reinterpret_cast<const sockaddr_in*>(&e.addr);
-    const auto* ip = reinterpret_cast<const u8*>(&in->sin_addr);
-    const auto* port = reinterpret_cast<const u8*>(&in->sin_port);
-    out.insert(out.end(), ip, ip + 4);
-    out.insert(out.end(), port, port + 2);
-}
-
-Endpoint GetRelayAddress(const u8* bytes) {
-    Endpoint e;
-    auto* in = reinterpret_cast<sockaddr_in*>(&e.addr);
-    in->sin_family = AF_INET;
-    std::memcpy(&in->sin_addr, bytes, 4);
-    std::memcpy(&in->sin_port, bytes + 4, 2);
-    return e;
-}
-
-bool SameIPv4(const Endpoint& a, const Endpoint& b) {
-    return a.Family() == AF_INET && b.Family() == AF_INET &&
-           reinterpret_cast<const sockaddr_in*>(&a.addr)->sin_addr.s_addr ==
-               reinterpret_cast<const sockaddr_in*>(&b.addr)->sin_addr.s_addr;
-}
-
-bool IsRelayPacket(std::span<const u8> packet) {
-    return packet.size() >= RelayHeaderSize &&
-           std::memcmp(packet.data(), RelayMagic.data(), RelayMagic.size()) == 0;
-}
-
-std::string Describe(const Endpoint& e) {
-    char address[INET6_ADDRSTRLEN] = "?";
-    if (e.Family() == AF_INET) {
-        inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&e.addr)->sin_addr, address,
-                  sizeof(address));
-    } else if (e.Family() == AF_INET6) {
-        inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(&e.addr)->sin6_addr, address,
-                  sizeof(address));
-    }
-    return fmt::format("{}:{}", address, e.Port());
-}
-
-bool Within(const std::optional<Clock::time_point>& since, Clock::time_point now,
-            Clock::duration window) {
-    return since && now - *since < window;
-}
+constexpr size_t MaxPlainPeers = 2;
+constexpr size_t MaxQueuedDatagrams = 16384; // tiny ones would cost far more than their bytes
+// IPv4's 4, or 6; the address; the port.
+constexpr std::array<u8, 4> TestNetMagic{'S', 'I', 'M', '1'};
+constexpr size_t TestNetHeader = TestNetMagic.size() + 1 + 16 + 2;
 
 constexpr auto TrafficReportInterval = std::chrono::seconds(10);
 
@@ -165,38 +83,45 @@ long long Milliseconds(Clock::duration d) {
 
 using Common::TimeOfDay;
 
+std::vector<u8> WrapTestNet(std::span<const u8> packet, const Endpoint& to) {
+    std::vector<u8> out(TestNetHeader);
+    std::ranges::copy(TestNetMagic, out.begin());
+    if (to.Family() == AF_INET6) {
+        const auto* in6 = reinterpret_cast<const sockaddr_in6*>(&to.addr);
+        out[4] = 6;
+        std::memcpy(out.data() + 5, &in6->sin6_addr, 16);
+        std::memcpy(out.data() + 21, &in6->sin6_port, 2);
+    } else {
+        const auto* in = reinterpret_cast<const sockaddr_in*>(&to.addr);
+        out[4] = 4;
+        std::memcpy(out.data() + 5, &in->sin_addr, 4);
+        std::memcpy(out.data() + 21, &in->sin_port, 2);
+    }
+    out.insert(out.end(), packet.begin(), packet.end());
+    return out;
+}
+
+std::optional<Endpoint> UnwrapTestNet(std::span<const u8> packet) {
+    if (packet.size() < TestNetHeader ||
+        !std::equal(TestNetMagic.begin(), TestNetMagic.end(), packet.begin())) {
+        return std::nullopt;
+    }
+    Endpoint from;
+    if (packet[4] == 6) {
+        auto* in6 = reinterpret_cast<sockaddr_in6*>(&from.addr);
+        in6->sin6_family = AF_INET6;
+        std::memcpy(&in6->sin6_addr, packet.data() + 5, 16);
+        std::memcpy(&in6->sin6_port, packet.data() + 21, 2);
+    } else {
+        auto* in = reinterpret_cast<sockaddr_in*>(&from.addr);
+        in->sin_family = AF_INET;
+        std::memcpy(&in->sin_addr, packet.data() + 5, 4);
+        std::memcpy(&in->sin_port, packet.data() + 21, 2);
+    }
+    return from;
+}
+
 } // namespace
-
-Endpoint Endpoint::FromSockaddr(const sockaddr* sa, socklen_t len) {
-    Endpoint e;
-    std::memcpy(&e.addr, sa, std::min<size_t>(static_cast<size_t>(len), sizeof(e.addr)));
-    return e;
-}
-
-Endpoint Endpoint::IPv4(const char* dotted, u16 port) {
-    Endpoint e;
-    auto* in = reinterpret_cast<sockaddr_in*>(&e.addr);
-    in->sin_family = AF_INET;
-    in->sin_port = htons(port);
-    inet_pton(AF_INET, dotted, &in->sin_addr);
-    return e;
-}
-
-socklen_t Endpoint::Length() const {
-    return Family() == AF_INET6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
-}
-
-u16 Endpoint::Port() const {
-    return ntohs(std::get<2>(Canonical(*this)));
-}
-
-bool Endpoint::operator<(const Endpoint& other) const {
-    return Canonical(*this) < Canonical(other);
-}
-
-bool Endpoint::operator==(const Endpoint& other) const {
-    return Canonical(*this) == Canonical(other);
-}
 
 bool ConnectionKey::operator<(const ConnectionKey& other) const {
     if (!(peer == other.peer)) {
@@ -219,6 +144,19 @@ void ReadinessFlag::Set(bool ready) {
 
 Transport::Transport(int family, std::unique_ptr<Codec> codec, const TransportConfig& config)
     : family_(family), codec_(std::move(codec)), config_(config),
+      links_({.send = [this](std::span<const u8> packet,
+                             const Endpoint& to) { SendDirect(packet, to); },
+              .deliver =
+                  [this](std::span<const u8> packet, PlayerId from) {
+                      HandlePacket(packet, VirtualAddress(from), Clock::now());
+                  },
+              .on_route = config.on_route,
+              .on_trouble = config.on_trouble,
+              .unix_time = [] { return static_cast<u32>(std::time(nullptr)); },
+              .open_room = [this](PlayerId id, const Endpoint& relay) { OpenRoom(id, relay); },
+              .send_room = [this](PlayerId id,
+                                  std::span<const u8> packet) { SendRoom(id, packet); },
+              .close_room = [this](PlayerId id) { CloseRoom(id); }}),
       signaling_(std::max<size_t>(config.signaling_channels, 1)),
       iss_state_(static_cast<u64>(Clock::now().time_since_epoch().count()) ^
                  reinterpret_cast<uintptr_t>(this)),
@@ -242,6 +180,7 @@ std::shared_ptr<Transport> Transport::Create(int family, const Endpoint& bind_ad
             Error::Ok) {
         return nullptr;
     }
+    t->bound_address_ = bind_address;
     const int buffer = 1 << 20; // absorb bursts
     setsockopt(t->socket_, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer),
                sizeof(buffer));
@@ -250,18 +189,61 @@ std::shared_ptr<Transport> Transport::Create(int family, const Endpoint& bind_ad
     getsockname(t->socket_, reinterpret_cast<sockaddr*>(&actual), &actual_len);
     t->bound_port_ =
         Endpoint::FromSockaddr(reinterpret_cast<sockaddr*>(&actual), actual_len).Port();
+    if (config.ipv6 && family == AF_INET && !config.test_net) {
+        const auto* in = reinterpret_cast<const sockaddr_in*>(&bind_address.addr);
+        t->OpenIPv6((ntohl(in->sin_addr.s_addr) >> 24) == 127);
+    }
     t->thread_ = std::thread([raw = t.get()] { raw->ThreadMain(); });
     *error = Error::Ok;
     return t;
 }
 
+// Players without IPv6 lose nothing if this fails.
+void Transport::OpenIPv6(bool loopback) {
+    Error error;
+    const Host::NativeSocket socket = Host::CreateSocket(AF_INET6, SOCK_DGRAM, 0, &error);
+    if (socket == Host::InvalidSocket) {
+        return;
+    }
+    const int only = 1;
+    setsockopt(socket, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&only),
+               sizeof(only));
+    sockaddr_in6 address{};
+    address.sin6_family = AF_INET6;
+    address.sin6_port = htons(bound_port_);
+    address.sin6_addr = loopback ? in6addr_loopback : in6addr_any;
+    if (!kick6_.Valid() || Host::PrepareBind(socket, false, false) != Error::Ok ||
+        Host::Bind(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) !=
+            Error::Ok) {
+        Host::CloseSocket(socket);
+        LOG_INFO(Lib_Net, "P2P: no IPv6 on UDP port {}", bound_port_);
+        return;
+    }
+    socket6_ = socket;
+    thread6_ = std::thread([this] { ThreadMain6(); });
+}
+
 Transport::~Transport() {
+    std::vector<std::unique_ptr<RoomSocket>> rooms;
+    {
+        std::scoped_lock lock{mutex_};
+        links_.LeaveRooms();
+        rooms = std::move(closed_rooms_);
+    }
+    rooms.clear();
     stop_.store(true);
     kick_.Signal();
-    if (thread_.joinable()) {
-        thread_.join();
+    kick6_.Signal();
+    for (std::thread* thread : {&thread_, &thread6_}) {
+        if (thread->joinable()) {
+            thread->join();
+        }
     }
-    Host::CloseSocket(socket_); // thread is stopped by now
+    for (const Host::NativeSocket socket : {socket_, socket6_}) { // the threads are stopped by now
+        if (socket != Host::InvalidSocket) {
+            Host::CloseSocket(socket);
+        }
+    }
 }
 
 void Transport::SetOutgoingLossForTesting(double probability) {
@@ -279,7 +261,7 @@ std::shared_ptr<StreamSocket> Transport::CreateStream() {
 
 Error Transport::SendSignaling(std::span<const u8> data, const Endpoint& to) {
     std::scoped_lock lock{mutex_};
-    return SendPacket(codec_->EncodeSignaling(data, to), to);
+    return SendPacket(codec_->EncodeSignaling(data, to), to, false);
 }
 
 bool Transport::RecvSignaling(size_t channel, std::vector<u8>* data, Endpoint* from) {
@@ -296,7 +278,12 @@ bool Transport::RecvSignaling(size_t channel, std::vector<u8>* data, Endpoint* f
 
 Error Transport::SendPlain(std::span<const u8> data, const Endpoint& to) {
     std::scoped_lock lock{mutex_};
-    plain_peer_ = to;
+    if (std::ranges::find(plain_peers_, to) == plain_peers_.end()) {
+        if (plain_peers_.size() == MaxPlainPeers) {
+            plain_peers_.erase(plain_peers_.begin());
+        }
+        plain_peers_.push_back(to);
+    }
     return SendDirect(data, to);
 }
 
@@ -326,37 +313,160 @@ void Transport::ThreadMain() {
             kick_.Drain();
         }
 
-        std::scoped_lock lock{mutex_};
-        sleeping_until_ = Clock::time_point::min();
-        const auto now = Clock::now();
-        for (int i = 0; i < 1024; ++i) { // don't starve timers
-            sockaddr_storage from{};
-            socklen_t from_len = sizeof(from);
-            const auto r = Host::RecvFrom(socket_, receive_buffer_.data(), receive_buffer_.size(),
-                                          0, reinterpret_cast<sockaddr*>(&from), &from_len);
-            if (r.error != Error::Ok) {
-                break;
-            }
-            OnReceive({receive_buffer_.data(), static_cast<size_t>(r.value)},
-                      Endpoint::FromSockaddr(reinterpret_cast<sockaddr*>(&from), from_len), now);
+        std::vector<std::unique_ptr<RoomSocket>> closed; // waited for without the lock
+        {
+            std::scoped_lock lock{mutex_};
+            sleeping_until_ = Clock::time_point::min();
+            const auto now = Clock::now();
+            ReceiveAll(socket_, now, [&](std::span<const u8> packet, const Endpoint& from) {
+                OnReceive(packet, from, now);
+            });
+            RunTimers(now);
+            closed = std::exchange(closed_rooms_, {});
         }
-        RunTimers(now);
+    }
+}
+
+// The IPv6 socket's packets; the other thread keeps the time.
+void Transport::ThreadMain6() {
+    while (!stop_.load()) {
+        const auto result = Host::WaitOne(socket6_, Host::Readable, kick6_, std::nullopt);
+        if (stop_.load()) {
+            return;
+        }
+        if (result == Host::WaitResult::Woken) {
+            kick6_.Drain();
+        }
+        std::scoped_lock lock{mutex_};
+        const auto now = Clock::now();
+        ReceiveAll(socket6_, now, [&](std::span<const u8> packet, const Endpoint& from) {
+            OnReceive(packet, from, now);
+        });
+        KickLinks();
+    }
+}
+
+// ---- rooms on the hosted relay -------------------------------------------------------------------
+
+Transport::RoomSocket::~RoomSocket() {
+    stop.store(true);
+    wake.Signal();
+    if (thread.joinable()) {
+        thread.join();
+    }
+    if (socket != Host::InvalidSocket) {
+        Host::CloseSocket(socket);
+    }
+}
+
+void Transport::OpenRoom(PlayerId id, const Endpoint& relay) {
+    CloseRoom(id);
+    auto room = std::make_unique<RoomSocket>();
+    room->relay = relay;
+    const int family = config_.test_net ? family_ : relay.Family();
+    Error error;
+    room->socket = Host::CreateSocket(family, SOCK_DGRAM, 0, &error);
+    Endpoint any; // the first packet sent chooses the port
+    if (config_.test_net) {
+        any = bound_address_; // the simulated internet goes by it
+        reinterpret_cast<sockaddr_in*>(&any.addr)->sin_port = 0;
+    } else {
+        any.addr.ss_family = static_cast<decltype(any.addr.ss_family)>(family);
+    }
+    if (room->socket == Host::InvalidSocket || !room->wake.Valid() ||
+        Host::PrepareBind(room->socket, false, false) != Error::Ok ||
+        Host::Bind(room->socket, any.Sockaddr(), any.Length()) != Error::Ok) {
+        LOG_ERROR(Lib_Net, "P2P: no socket for a room on the hosted relay");
+        return; // nobody answers, and it is given up
+    }
+    RoomSocket& ref = *room;
+    room->thread = std::thread([this, id, &ref] { RoomMain(id, ref); });
+    rooms_[id] = std::move(room);
+}
+
+void Transport::CloseRoom(PlayerId id) {
+    if (const auto it = rooms_.find(id); it != rooms_.end()) {
+        it->second->stop.store(true);
+        it->second->wake.Signal();
+        closed_rooms_.push_back(std::move(it->second));
+        rooms_.erase(it);
+        kick_.Signal();
+    }
+}
+
+void Transport::RoomMain(PlayerId id, RoomSocket& room) {
+    while (!room.stop.load()) {
+        const auto result = Host::WaitOne(room.socket, Host::Readable, room.wake, std::nullopt);
+        if (result == Host::WaitResult::Woken) {
+            room.wake.Drain();
+        }
+        std::scoped_lock lock{mutex_};
+        if (room.stop.load()) {
+            return;
+        }
+        const auto now = Clock::now();
+        ReceiveAll(room.socket, now, [&](std::span<const u8> packet, const Endpoint& from) {
+            if (from == room.relay) {
+                links_.ReceiveRoom(id, packet, now);
+            }
+        });
+        KickLinks();
+    }
+}
+
+void Transport::SendRoom(PlayerId id, std::span<const u8> packet) {
+    if (const auto it = rooms_.find(id); it != rooms_.end()) {
+        SendFrom(it->second->socket, packet, it->second->relay);
+    }
+}
+
+std::vector<Links::WantedRoom> Transport::TakeWantedRooms() {
+    std::scoped_lock lock{mutex_};
+    return links_.TakeWantedRooms(Clock::now());
+}
+
+void Transport::SetRoom(PlayerId id, const RoomOffer& offer) {
+    std::scoped_lock lock{mutex_};
+    links_.SetRoom(id, offer, Clock::now());
+    KickLinks();
+}
+
+void Transport::LeaveRooms() {
+    std::scoped_lock lock{mutex_};
+    links_.LeaveRooms();
+}
+
+void Transport::ReceiveAll(Host::NativeSocket socket, Clock::time_point now,
+                           const std::function<void(std::span<const u8>, const Endpoint&)>& take) {
+    for (int i = 0; i < 1024; ++i) { // don't starve timers
+        sockaddr_storage address{};
+        socklen_t address_len = sizeof(address);
+        const auto r = Host::RecvFrom(socket, receive_buffer_.data(), receive_buffer_.size(), 0,
+                                      reinterpret_cast<sockaddr*>(&address), &address_len);
+        if (r.error != Error::Ok) {
+            break;
+        }
+        std::span<const u8> packet{receive_buffer_.data(), static_cast<size_t>(r.value)};
+        auto from = Endpoint::FromSockaddr(reinterpret_cast<sockaddr*>(&address), address_len);
+        if (config_.test_net) {
+            const auto source = UnwrapTestNet(packet);
+            if (!source) {
+                continue;
+            }
+            from = *source;
+            packet = packet.subspan(TestNetHeader);
+        }
+        take(packet, from);
+        links_due_ = Clock::time_point::min();
     }
 }
 
 std::optional<Clock::time_point> Transport::EarliestDeadline() const {
-    std::optional<Clock::time_point> earliest;
+    std::optional<Clock::time_point> earliest = links_due_;
     for (const auto& [_, connection] : connections_) {
         const auto d = connection->tcp->NextDeadline();
         if (d && (!earliest || *d < *earliest)) {
             earliest = d;
-        }
-    }
-    if (relay_ && !relay_identity_.empty()) {
-        for (const RelayServer& relay : relays_) {
-            if (relay.address.Family() != 0 && (!earliest || relay.next_register < *earliest)) {
-                earliest = relay.next_register;
-            }
         }
     }
     if (!traffic_.empty() && (!earliest || traffic_report_ < *earliest)) {
@@ -370,7 +480,9 @@ std::optional<Clock::time_point> Transport::EarliestDeadline() const {
 
 void Transport::RunTimers(Clock::time_point now) {
     SendDelayed(Clock::now());
-    RelayTimer(now);
+    if (now >= links_due_) {
+        links_due_ = links_.Tick(now);
+    }
     if (!traffic_.empty() && now >= traffic_report_) {
         ReportTraffic(now);
     }
@@ -426,20 +538,9 @@ void Transport::NoteSignalingRtt(const Endpoint& peer, Clock::duration rtt) {
 }
 
 std::string Transport::RouteName(const Endpoint& peer) const {
-    if (!relay_) {
-        return "direct";
-    }
-    const auto it = relay_paths_.find(peer);
-    if (it == relay_paths_.end() || it->second.route == 0) {
-        return "direct";
-    }
-    std::string through;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (it->second.route & Bit(i)) {
-            through += (through.empty() ? "" : ", ") + Describe(relays_[i].address);
-        }
-    }
-    return "relay via " + through;
+    const auto id = PlayerAt(peer);
+    const auto state = id ? links_.GetState(*id, Clock::now()) : std::nullopt;
+    return state ? state->route : "direct";
 }
 
 void Transport::ReportTraffic(Clock::time_point now) {
@@ -472,17 +573,61 @@ void Transport::ReportTraffic(Clock::time_point now) {
                               Milliseconds(t.rtt_total / t.rtt_samples), Milliseconds(t.rtt_max),
                               t.rtt_samples);
         }
+        const auto id = PlayerAt(it->first);
+        const InOrder::Counts line = id ? links_.TakeLine(*id) : InOrder::Counts{};
         LOG_INFO(Lib_Net,
                  "{} P2P peer {} ({}): sent {} packets / {} bytes, received {} / {}, {}, {}, "
-                 "{} datagrams dropped unread, {} stream retransmissions, over {} ms",
-                 time, Describe(it->first), RouteName(it->first), t.sent_packets, t.sent_bytes,
+                 "{} datagrams dropped unread, {} stream retransmissions, over {} ms; on the way "
+                 "{} lost, {} put back in order, {} too late for it",
+                 time, it->first.Text(), RouteName(it->first), t.sent_packets, t.sent_bytes,
                  t.received_packets, t.received_bytes, gap, rtt, t.dropped, t.retransmissions,
-                 Milliseconds(now - traffic_since_));
+                 Milliseconds(now - traffic_since_), line.missing, line.put_right, line.late);
         t = PeerTraffic{.last_received = t.last_received};
         ++it;
     }
+    ReportQueues(now, time);
     traffic_since_ = now;
     traffic_report_ = now + TrafficReportInterval;
+}
+
+void Transport::ReportQueues(Clock::time_point now, const std::string& time) {
+    for (auto& [vport, binding] : datagram_bindings_) {
+        std::scoped_lock lock{binding->mutex};
+        if (!binding->queue.empty()) {
+            binding->NoteWait(now - binding->queue.front().arrived);
+        }
+        const ReceiveStats& r = binding->recent;
+        if (r.peak_bytes != 0 || r.dropped != 0) {
+            LOG_INFO(Lib_Net,
+                     "{} P2P port {}: receive queue held up to {} of {} bytes, {} datagrams / {} "
+                     "bytes dropped, longest wait to be read {} ms",
+                     time, vport, r.peak_bytes, binding->capacity, r.dropped,
+                     r.dropped_bytes, Milliseconds(r.longest_wait));
+        }
+        binding->recent = {};
+    }
+    const auto list = [](const std::map<u16, u64>& counts) {
+        std::string text;
+        for (const auto& [vport, count] : counts) {
+            fmt::format_to(std::back_inserter(text), "{}{} to port {}", text.empty() ? "" : ", ",
+                           count, vport);
+        }
+        return text;
+    };
+    if (!unbound_.empty()) {
+        LOG_INFO(Lib_Net, "{} P2P datagrams with no socket to take them: {}", time, list(unbound_));
+        unbound_.clear();
+    }
+    if (!foreign_.empty()) {
+        LOG_INFO(Lib_Net, "{} P2P datagrams from another peer than the socket's: {}", time,
+                 list(foreign_));
+        foreign_.clear();
+    }
+    if (signaling_dropped_ != 0) {
+        LOG_WARNING(Lib_Net, "{} P2P signaling packets dropped unread: {}", time,
+                    signaling_dropped_);
+        signaling_dropped_ = 0;
+    }
 }
 
 void Transport::Reschedule(const Connection& connection) {
@@ -492,7 +637,7 @@ void Transport::Reschedule(const Connection& connection) {
     }
 }
 
-Error Transport::SendPacket(std::span<const u8> packet, const Endpoint& to) {
+Error Transport::SendPacket(std::span<const u8> packet, const Endpoint& to, bool busy) {
     if (loss_for_testing_ > 0) {
         loss_rng_ ^= loss_rng_ << 13;
         loss_rng_ ^= loss_rng_ >> 7;
@@ -502,23 +647,17 @@ Error Transport::SendPacket(std::span<const u8> packet, const Endpoint& to) {
             return Error::Ok;
         }
     }
-    bool direct = true;
-    u32 relays = 0;
-    const auto now = Clock::now();
-    if (relay_) {
-        ChooseRoute(to, now, &direct, &relays);
-    }
-    Error error = Error::Ok;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (relays & Bit(i)) {
-            relays_[i].last_forward = now;
-            error = SendViaRelay(packet, to, relays_[i].address);
+    if (const auto id = PlayerAt(to); id && links_.HasContact(*id)) {
+        links_.Send(*id, packet, busy, Clock::now());
+        if (links_.NeedsTick()) {
+            KickLinks();
         }
+        return Error::Ok;
     }
-    if (direct) {
-        error = SendDirect(packet, to);
+    if (config_.only_players) {
+        return Error::Ok; // nobody we know: lost, as it would be on the way
     }
-    return error;
+    return SendDirect(packet, to);
 }
 
 void Transport::SetOutgoingDelayForTesting(Clock::duration delay, Clock::duration jitter) {
@@ -556,549 +695,101 @@ void Transport::SendDelayed(Clock::time_point now) {
 }
 
 Error Transport::SendNow(std::span<const u8> packet, const Endpoint& to) {
-    const auto r =
-        Host::SendTo(socket_, packet.data(), packet.size(), 0, to.Sockaddr(), to.Length());
-    return r.error;
+    return SendFrom(config_.test_net || to.Family() == family_ ? socket_ : socket6_, packet, to);
 }
 
-Error Transport::SendViaRelay(std::span<const u8> packet, const Endpoint& to,
-                              const Endpoint& relay) {
-    std::vector<u8> wrapped;
-    wrapped.reserve(RelayHeaderSize + 2 * RelayAddressSize + packet.size());
-    wrapped.insert(wrapped.end(), RelayMagic.begin(), RelayMagic.end());
-    wrapped.push_back(RelaySend);
-    PutRelayAddress(wrapped, to);
-    PutRelayAddress(wrapped, relay_identity_.front());
-    wrapped.insert(wrapped.end(), packet.begin(), packet.end());
-    return SendDirect(wrapped, relay);
-}
-
-void Transport::SetRelay(const std::optional<RelayConfig>& config) {
-    std::scoped_lock lock{mutex_};
-    relay_ = config;
-    relays_.clear();
-    if (relay_) {
-        for (const Endpoint& address : relay_->relays) {
-            if (relays_.size() < MaxRelays && !RelayIndex(address)) {
-                relays_.push_back({.address = address, .next_register = Clock::now()});
-            }
-        }
+Error Transport::SendFrom(Host::NativeSocket socket, std::span<const u8> packet,
+                          const Endpoint& to) {
+    if (socket == Host::InvalidSocket) {
+        return Error::Ok;
     }
-    relay_paths_.clear();
+    if (config_.test_net) {
+        const std::vector<u8> wrapped = WrapTestNet(packet, to);
+        return Host::SendTo(socket, wrapped.data(), wrapped.size(), 0,
+                            config_.test_net->Sockaddr(), config_.test_net->Length())
+            .error;
+    }
+    return Host::SendTo(socket, packet.data(), packet.size(), 0, to.Sockaddr(), to.Length()).error;
+}
+
+void Transport::KickLinks() {
+    links_due_ = Clock::time_point::min();
+    sleeping_until_ = Clock::time_point::min();
     kick_.Signal();
 }
 
-void Transport::UpdateRelays(const std::vector<Endpoint>& relays) {
+void Transport::SetSelf(PlayerId id) {
     std::scoped_lock lock{mutex_};
-    if (!relay_) {
-        return;
-    }
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        const Endpoint& address = relays_[i].address;
-        if (address.Family() == 0 || std::ranges::find(relays, address) != relays.end()) {
-            continue;
-        }
-        LOG_INFO(Lib_Net, "P2P relay {}: no longer listed", Describe(address));
-        relays_[i] = RelayServer{};
-        for (auto& [_, path] : relay_paths_) {
-            path.relay_rx[i].reset();
-            if (path.relay == i) {
-                path.relay.reset();
-            }
-        }
-    }
-    for (const Endpoint& address : relays) {
-        if (address.Family() != AF_INET || RelayIndex(address)) {
-            continue;
-        }
-        const RelayServer added{.address = address, .next_register = Clock::now()};
-        const auto vacant = std::ranges::find_if(
-            relays_, [](const RelayServer& relay) { return relay.address.Family() == 0; });
-        if (vacant != relays_.end()) {
-            *vacant = added;
-        } else if (relays_.size() < MaxRelays) {
-            relays_.push_back(added);
-        }
-    }
-    relay_->relays.clear();
-    for (const RelayServer& relay : relays_) {
-        if (relay.address.Family() != 0) {
-            relay_->relays.push_back(relay.address);
-        }
-    }
-    kick_.Signal();
+    links_.SetSelf(id);
 }
 
-std::vector<Endpoint> Transport::ReachableRelays() const {
+void Transport::SetContact(const Contact& contact) {
     std::scoped_lock lock{mutex_};
-    const u32 usable = UsableRelays(Clock::now());
-    std::vector<Endpoint> reachable;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (usable & Bit(i)) {
-            reachable.push_back(relays_[i].address);
-        }
-    }
-    return reachable;
+    links_.SetContact(contact, Clock::now());
+    KickLinks();
 }
 
-void Transport::ServeRelay(bool on) {
+bool Transport::HasContact(PlayerId id) const {
     std::scoped_lock lock{mutex_};
-    serve_relay_ = on;
-    if (!on) {
-        relay_clients_.clear();
-        relay_client_addresses_.clear();
-        relay_client_names_.clear();
-    }
+    return links_.HasContact(id);
 }
 
-void Transport::SetRelayIdentity(std::vector<Endpoint> addresses) {
-    std::erase_if(addresses, [](const Endpoint& e) { return e.Family() != AF_INET; });
-    if (addresses.size() > RelayMaxIdentities) {
-        addresses.resize(RelayMaxIdentities);
-    }
+void Transport::OpenPlayer(PlayerId id) {
     std::scoped_lock lock{mutex_};
-    if (addresses == relay_identity_) {
-        return;
-    }
-    relay_identity_ = std::move(addresses);
-    for (RelayServer& relay : relays_) {
-        relay.announced = false;
-        relay.next_register = Clock::now();
-    }
-    kick_.Signal();
+    links_.Open(id, Clock::now());
+    KickLinks();
 }
 
-bool Transport::RelayUsable(const RelayServer& relay, Clock::time_point now) const {
-    return Within(relay.last_ack, now, RelayAckLifetime) &&
-           !(relay.unanswered_since && now - *relay.unanswered_since >= RelayAckTimeout);
+void Transport::ClosePlayer(PlayerId id) {
+    std::scoped_lock lock{mutex_};
+    links_.Close(id, Clock::now());
 }
 
-u32 Transport::UsableRelays(Clock::time_point now) const {
-    u32 usable = 0;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (RelayUsable(relays_[i], now)) {
-            usable |= Bit(i);
-        }
-    }
-    return usable;
+std::optional<Links::State> Transport::PlayerState(PlayerId id) const {
+    std::scoped_lock lock{mutex_};
+    return links_.GetState(id, Clock::now());
 }
 
-u32 Transport::ListedRelays() const {
-    u32 listed = 0;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (relays_[i].address.Family() != 0) {
-            listed |= Bit(i);
-        }
-    }
-    return listed;
+void Transport::SetRelays(const std::vector<RelayOffer>& relays) {
+    std::scoped_lock lock{mutex_};
+    links_.SetRelays(relays, Clock::now());
+    KickLinks();
 }
 
-// Lowest round trip first; relays never measured come last.
-u32 Transport::FastestRelays(u32 candidates, size_t count) const {
-    u32 chosen = 0;
-    for (size_t n = 0; n < count; ++n) {
-        std::optional<size_t> best;
-        for (size_t i = 0; i < relays_.size(); ++i) {
-            if (!(candidates & Bit(i)) || (chosen & Bit(i))) {
-                continue;
-            }
-            const auto& rtt = relays_[i].rtt;
-            const auto& best_rtt = best ? relays_[*best].rtt : std::nullopt;
-            if (!best || (rtt && (!best_rtt || *rtt + RelayRttSlack < *best_rtt))) {
-                best = i;
-            }
-        }
-        if (!best) {
-            break;
-        }
-        chosen |= Bit(*best);
-    }
-    return chosen;
+std::vector<PlayerId> Transport::ReachableRelays() const {
+    std::scoped_lock lock{mutex_};
+    return links_.ReachableRelays(Clock::now());
 }
 
-void Transport::RelayTimer(Clock::time_point now) {
-    if (!relay_ || relay_identity_.empty()) {
-        return;
-    }
-    for (RelayServer& relay : relays_) {
-        if (relay.address.Family() == 0) {
-            continue;
-        }
-        const bool usable = RelayUsable(relay, now);
-        if (relay.usable && !usable) {
-            LOG_WARNING(Lib_Net, "P2P relay {}: no answer, not used until it answers again",
-                        Describe(relay.address));
-            relay.announced = false;
-        }
-        relay.usable = usable;
-        if (now < relay.next_register) {
-            continue;
-        }
-        std::vector<u8> packet(RelayMagic.begin(), RelayMagic.end());
-        packet.push_back(RelayRegister);
-        packet.push_back(static_cast<u8>(relay_identity_.size()));
-        for (const Endpoint& address : relay_identity_) {
-            PutRelayAddress(packet, address);
-        }
-        SendDirect(packet, relay.address);
-        relay.last_register = now;
-        if (!relay.unanswered_since) {
-            relay.unanswered_since = now;
-        }
-        relay.next_register = now + RelayRegisterRetry; // pushed back by the answer
-    }
-    if (relay_paths_.size() > RelayMaxPaths) {
-        std::erase_if(relay_paths_, [now](const auto& entry) {
-            return now - entry.second.last_used > std::chrono::minutes(2);
-        });
-    }
+void Transport::ServeRelay(const std::optional<SecretKey>& key) {
+    std::scoped_lock lock{mutex_};
+    links_.ServeRelay(key);
 }
 
-std::optional<size_t> Transport::RelayIndex(const Endpoint& endpoint) const {
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (relays_[i].address == endpoint) {
-            return i;
-        }
-    }
-    return std::nullopt;
+void Transport::Punch(const Endpoint& to) {
+    std::scoped_lock lock{mutex_};
+    links_.Punch(to);
 }
 
-bool Transport::IsRelayablePeer(const Endpoint& endpoint) const {
-    // A relay address can be a peer too: players serve the relay from their P2P port.
-    if (endpoint.Family() != AF_INET) {
-        return false;
-    }
-    const u32 ip = ntohl(reinterpret_cast<const sockaddr_in*>(&endpoint.addr)->sin_addr.s_addr);
-    if (ip == 0 || ip == 0xffffffffu || (ip >> 28) == 0xe) {
-        return false; // unspecified, broadcast, multicast
-    }
-    return std::ranges::find(relay_->direct_only, endpoint) == relay_->direct_only.end();
-}
-
-void Transport::SetRoute(PeerPath& path, const Endpoint& peer, u32 relays, const char* reason) {
-    if (path.route == relays && (relays == 0 || path.route_reason == reason)) {
-        return;
-    }
-    path.route = relays;
-    path.route_reason = reason;
-    if (relays == 0) {
-        LOG_INFO(Lib_Net, "P2P peer {}: direct again ({})", Describe(peer), reason);
-        return;
-    }
-    std::string through;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (relays & Bit(i)) {
-            const auto& rtt = relays_[i].rtt;
-            fmt::format_to(
-                std::back_inserter(through), "{}{} ({})", through.empty() ? "" : ", ",
-                Describe(relays_[i].address),
-                rtt ? fmt::format("{} ms",
-                                  std::chrono::duration_cast<std::chrono::milliseconds>(*rtt).count())
-                    : std::string{"no round trip yet"});
-        }
-    }
-    LOG_INFO(Lib_Net, "P2P peer {}: through relay{} {} ({})", Describe(peer),
-             std::popcount(relays) > 1 ? "s" : "", through, reason);
-}
-
-// Both ends of a pair must settle on the same relay, but neither knows the other's round trips.
-// So only one end picks: the one whose address sorts first (both compare the same two
-// addresses). The other sends through every relay the peer reaches it by until the peer has
-// settled, then uses the relay the peer uses.
-u32 Transport::ChooseRelays(PeerPath& path, const Endpoint& peer, Clock::time_point now,
-                            u32 usable) {
-    u32 confirmed = 0;
-    std::optional<size_t> newest;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if ((usable & Bit(i)) && Within(path.relay_rx[i], now, RelayConfirmed)) {
-            confirmed |= Bit(i);
-            if (!newest || *path.relay_rx[i] > *path.relay_rx[*newest]) {
-                newest = i;
-            }
-        }
-    }
-    if (confirmed == 0) {
-        path.relay.reset();
-        const u32 relays = FastestRelays(usable, RelayMaxUnconfirmed);
-        SetRoute(path, peer, relays, "trying, no answer through a relay yet");
-        return relays;
-    }
-    const bool kept = path.relay && (confirmed & Bit(*path.relay));
-    if (relay_identity_.front() < peer) {
-        if (!kept) {
-            path.relay = std::countr_zero(FastestRelays(confirmed, 1));
-        }
-        SetRoute(path, peer, Bit(*path.relay), "lowest round trip, chosen by us");
-        return Bit(*path.relay);
-    }
-    bool settled = true;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        if (i != *newest && path.relay_rx[i] &&
-            *path.relay_rx[*newest] - *path.relay_rx[i] < RelaySettledWindow) {
-            settled = false;
-        }
-    }
-    if (settled) {
-        path.relay = *newest;
-    } else if (!kept) {
-        path.relay.reset();
-        SetRoute(path, peer, confirmed, "waiting for the peer to pick one");
-        return confirmed;
-    }
-    SetRoute(path, peer, Bit(*path.relay), "the relay the peer uses");
-    return Bit(*path.relay);
-}
-
-void Transport::ChooseRoute(const Endpoint& to, Clock::time_point now, bool* direct,
-                            u32* relays) {
-    if (!IsRelayablePeer(to)) {
-        return;
-    }
-    PeerPath& path = relay_paths_[to];
-    path.last_used = now;
-    u32 usable = UsableRelays(now);
-    u32 listed = ListedRelays();
-    if (const auto self = RelayIndex(to)) { // the peer's own relay does not lead to it
-        usable &= ~Bit(*self);
-        listed &= ~Bit(*self);
-    }
-    if (relay_->relay_only) {
-        // Before the server has told us our address there is nothing to send as.
-        *direct = false;
-        if (!relay_identity_.empty()) {
-            *relays = ChooseRelays(path, to, now, usable != 0 ? usable : listed);
-        }
-        return;
-    }
-    if (Within(path.last_direct_rx, now, RelayDirectFresh)) {
-        path.relay.reset();
-        SetRoute(path, to, 0, "direct traffic seen");
-        return;
-    }
-    if (!path.unanswered_since) {
-        path.unanswered_since = now;
-    }
-    if (relay_identity_.empty() || usable == 0) {
-        SetRoute(path, to, 0, "no relay reachable");
-        return;
-    }
-    // The peer reaching us through a relay means it is registered there, so that relay alone
-    // is enough. Until then the relays are a guess and the direct copy stays.
-    bool confirmed = false;
-    for (size_t i = 0; i < relays_.size(); ++i) {
-        confirmed |= (usable & Bit(i)) && Within(path.relay_rx[i], now, RelayConfirmed);
-    }
-    if (!confirmed && now - *path.unanswered_since < RelayDirectTimeout) {
-        return;
-    }
-    *relays = ChooseRelays(path, to, now, usable);
-    *direct = !confirmed;
-    if (confirmed && now - path.last_probe >= RelayProbeInterval) {
-        path.last_probe = now; // lets a direct path that starts working be noticed
-        *direct = true;
-    }
+void Transport::SetRelayOnlyForTesting(bool on) {
+    std::scoped_lock lock{mutex_};
+    links_.SetRelayOnly(on);
 }
 
 void Transport::OnReceive(std::span<const u8> packet, const Endpoint& from, Clock::time_point now) {
-    if (plain_peer_ && from == *plain_peer_) {
+    if (std::ranges::find(plain_peers_, from) != plain_peers_.end()) {
         if (plain_.size() < MaxPlainQueue) {
             plain_.emplace_back(packet.begin(), packet.end());
         }
         return;
     }
-    if (IsRelayPacket(packet)) {
-        const u8 kind = packet[RelayMagic.size()];
-        if (kind == RelayRegister || kind == RelaySend) {
-            if (serve_relay_) {
-                ServeRelayPacket(packet, from, now);
-            }
-        } else if (relay_) {
-            if (const auto relay = RelayIndex(from)) {
-                HandleRelayPacket(*relay, packet, now);
-            }
-        }
+    if (links_.Receive(packet, from, now)) {
         return;
     }
-    if (relay_ && IsRelayablePeer(from)) {
-        if (relay_->relay_only || relay_->block_direct) {
-            return;
-        }
-        if (const auto it = relay_paths_.find(from); it != relay_paths_.end()) {
-            it->second.last_direct_rx = now;
-            it->second.unanswered_since.reset();
-        }
+    if (config_.only_players) {
+        return;
     }
     HandlePacket(packet, from, now);
-}
-
-void Transport::SweepRelayClients(Clock::time_point now) {
-    relay_clients_swept_ = now;
-    for (auto it = relay_clients_.begin(); it != relay_clients_.end();) {
-        if (it->second.until >= now) {
-            ++it;
-            continue;
-        }
-        const Endpoint real = it->second.real;
-        if (const auto own = relay_client_addresses_.find(real);
-            own != relay_client_addresses_.end()) {
-            std::erase(own->second, it->first);
-            if (own->second.empty()) {
-                relay_client_addresses_.erase(own);
-                std::erase_if(relay_client_names_, [&](const auto& entry) {
-                    return entry.first.first == real || entry.first.second == real;
-                });
-            }
-        }
-        it = relay_clients_.erase(it);
-    }
-}
-
-// Same rules as the standalone relay: only registered senders reach registered addresses, and an
-// address can only be registered from its own IP.
-void Transport::ServeRelayPacket(std::span<const u8> packet, const Endpoint& from,
-                                 Clock::time_point now) {
-    if (from.Family() != AF_INET || packet.size() > ServedMaxPacket) {
-        return;
-    }
-    if (now - relay_clients_swept_ >= std::chrono::seconds(1)) {
-        SweepRelayClients(now);
-    }
-    const auto body = packet.subspan(RelayHeaderSize);
-    if (packet[RelayMagic.size()] == RelayRegister) {
-        if (body.empty()) {
-            return;
-        }
-        const size_t count = std::min<size_t>(body[0], RelayMaxIdentities);
-        if (body.size() < 1 + count * RelayAddressSize) {
-            return;
-        }
-        std::vector<Endpoint> accepted;
-        for (size_t i = 0; i < count; ++i) {
-            const Endpoint address = GetRelayAddress(body.data() + 1 + i * RelayAddressSize);
-            if (address.Port() == 0 || !SameIPv4(address, from) ||
-                std::ranges::find(accepted, address) != accepted.end()) {
-                continue;
-            }
-            const auto current = relay_clients_.find(address);
-            if (current == relay_clients_.end() && relay_clients_.size() >= ServedMaxClients) {
-                continue;
-            }
-            if (current == relay_clients_.end() || !(current->second.real == from)) {
-                LOG_INFO(Lib_Net, "P2P relay served: {} registered from {}", Describe(address),
-                         Describe(from));
-                if (current != relay_clients_.end()) {
-                    if (const auto old = relay_client_addresses_.find(current->second.real);
-                        old != relay_client_addresses_.end()) {
-                        std::erase(old->second, address);
-                    }
-                }
-            }
-            relay_clients_[address] = {from, now + ServedLifetime};
-            accepted.push_back(address);
-        }
-        if (!accepted.empty()) {
-            relay_client_addresses_[from] = accepted; // the first is the main one
-        }
-        std::vector<u8> reply(RelayMagic.begin(), RelayMagic.end());
-        reply.push_back(RelayRegisterAck);
-        reply.push_back(static_cast<u8>(accepted.size()));
-        PutRelayAddress(reply, from);
-        SendDirect(reply, from);
-        return;
-    }
-    if (body.size() < 2 * RelayAddressSize) {
-        return;
-    }
-    const auto own = relay_client_addresses_.find(from);
-    if (own == relay_client_addresses_.end() || own->second.empty()) {
-        return;
-    }
-    const Endpoint destination = GetRelayAddress(body.data());
-    const auto entry = relay_clients_.find(destination);
-    if (entry == relay_clients_.end() || entry->second.until < now) {
-        return;
-    }
-    const Endpoint destination_real = entry->second.real;
-    // The destination must see the sender under the address it knows it by: the one it writes
-    // to itself, if it already did; else the declared one, if it really is the sender's.
-    relay_client_names_[{from, destination_real}] = destination;
-    const auto is_own = [&](const Endpoint& address) {
-        return std::ranges::find(own->second, address) != own->second.end();
-    };
-    Endpoint sender = own->second.front();
-    if (const auto named = relay_client_names_.find({destination_real, from});
-        named != relay_client_names_.end() && is_own(named->second)) {
-        sender = named->second;
-    } else if (const Endpoint declared = GetRelayAddress(body.data() + RelayAddressSize);
-               is_own(declared)) {
-        sender = declared;
-    }
-    std::vector<u8> forwarded;
-    forwarded.reserve(packet.size());
-    forwarded.insert(forwarded.end(), RelayMagic.begin(), RelayMagic.end());
-    forwarded.push_back(RelayReceive);
-    PutRelayAddress(forwarded, sender);
-    const auto data = body.subspan(2 * RelayAddressSize);
-    forwarded.insert(forwarded.end(), data.begin(), data.end());
-    SendDirect(forwarded, destination_real);
-}
-
-void Transport::HandleRelayPacket(size_t index, std::span<const u8> packet,
-                                  Clock::time_point now) {
-    RelayServer& relay = relays_[index];
-    const auto body = packet.subspan(RelayHeaderSize);
-    switch (packet[RelayMagic.size()]) {
-    case RelayRegisterAck: {
-        if (body.size() < 1 + RelayAddressSize || relay_identity_.empty()) {
-            return;
-        }
-        const bool accepted = body[0] != 0;
-        relay.unanswered_since.reset();
-        if (accepted) {
-            const auto sample = now - relay.last_register;
-            relay.rtt = relay.rtt ? (*relay.rtt * 3 + sample) / 4 : sample;
-            relay.last_ack = now;
-            relay.next_register =
-                relay.last_register + (now - relay.last_forward < RelayConfirmed
-                                           ? RelayInUseInterval
-                                           : RelayRegisterInterval);
-        }
-        if (!relay.announced) {
-            relay.announced = true;
-            const std::string seen = Describe(GetRelayAddress(body.data() + 1));
-            if (accepted) {
-                LOG_INFO(Lib_Net,
-                         "P2P relay {}: registered as {} ({} of {} addresses), seen as {}, "
-                         "round trip {} ms",
-                         Describe(relay.address), Describe(relay_identity_.front()), body[0],
-                         relay_identity_.size(), seen,
-                         std::chrono::duration_cast<std::chrono::milliseconds>(
-                             relay.rtt.value_or(Clock::duration{}))
-                             .count());
-            } else {
-                LOG_WARNING(Lib_Net, "P2P relay {}: registration as {} refused, seen as {}",
-                            Describe(relay.address), Describe(relay_identity_.front()), seen);
-            }
-        }
-        break;
-    }
-    case RelayReceive: {
-        if (body.size() < RelayAddressSize) {
-            return;
-        }
-        const Endpoint peer = GetRelayAddress(body.data());
-        if (!IsRelayablePeer(peer)) {
-            return;
-        }
-        PeerPath& path = relay_paths_[peer];
-        path.relay_rx[index] = now;
-        path.last_used = now;
-        HandlePacket(body.subspan(RelayAddressSize), peer, now);
-        break;
-    }
-    default:
-        break;
-    }
 }
 
 u32 Transport::NewIss() {
@@ -1141,7 +832,7 @@ void Transport::HandlePacket(std::span<const u8> packet, const Endpoint& from,
         break;
     case Codec::Kind::Datagram:
         CountReceived(from, packet.size(), now);
-        HandleDatagram(decoded, from);
+        HandleDatagram(decoded, from, now);
         break;
     case Codec::Kind::Signaling: {
         const size_t channel =
@@ -1149,6 +840,8 @@ void Transport::HandlePacket(std::span<const u8> packet, const Endpoint& from,
         if (channel < signaling_.size() &&
             signaling_[channel].size() < config_.signaling_queue_packets) {
             signaling_[channel].emplace_back(std::move(decoded.payload), from);
+        } else {
+            ++signaling_dropped_;
         }
         break;
     }
@@ -1157,22 +850,33 @@ void Transport::HandlePacket(std::span<const u8> packet, const Endpoint& from,
     }
 }
 
-void Transport::HandleDatagram(Codec::Decoded& decoded, const Endpoint& from) {
+void Transport::HandleDatagram(Codec::Decoded& decoded, const Endpoint& from,
+                               Clock::time_point now) {
     const auto it = datagram_bindings_.find(decoded.dst_vport);
     if (it == datagram_bindings_.end()) {
+        ++unbound_[decoded.dst_vport];
         return;
     }
     DatagramBinding& binding = *it->second;
+    std::scoped_lock lock{binding.mutex};
     if (binding.peer &&
         !(binding.peer->first == from && binding.peer->second == decoded.src_vport)) {
+        ++foreign_[decoded.dst_vport];
         return; // not from the connected peer
     }
-    if (binding.bytes + decoded.payload.size() > config_.datagram_queue_bytes) {
+    if (binding.bytes + decoded.payload.size() > binding.capacity ||
+        binding.queue.size() >= MaxQueuedDatagrams) {
         ++traffic_[from].dropped;
+        for (ReceiveStats* stats : {&binding.total, &binding.recent}) {
+            ++stats->dropped;
+            stats->dropped_bytes += decoded.payload.size();
+        }
         return; // queue full, drop like UDP
     }
     binding.bytes += decoded.payload.size();
-    binding.queue.push_back({std::move(decoded.payload), from, decoded.src_vport});
+    binding.total.peak_bytes = std::max(binding.total.peak_bytes, binding.bytes);
+    binding.recent.peak_bytes = std::max(binding.recent.peak_bytes, binding.bytes);
+    binding.queue.push_back({std::move(decoded.payload), from, decoded.src_vport, now});
     binding.readiness->readable.Set(true);
 }
 
@@ -1301,12 +1005,20 @@ Error DatagramSocket::BindLocked(u16 vport) {
     if (transport_->datagram_bindings_.contains(vport)) {
         return Error::AddrInUse;
     }
-    binding_ = std::make_shared<DatagramBinding>();
-    binding_->vport = vport;
-    binding_->readiness = readiness_;
-    binding_->peer = peer_;
-    transport_->datagram_bindings_[vport] = binding_;
+    auto binding = std::make_shared<DatagramBinding>();
+    binding->vport = vport;
+    binding->readiness = readiness_;
+    binding->peer = peer_;
+    binding->capacity = std::max(receive_buffer_, transport_->config_.datagram_queue_bytes);
+    transport_->datagram_bindings_[vport] = binding;
+    std::scoped_lock lock{binding_mutex_};
+    binding_ = std::move(binding);
     return Error::Ok;
+}
+
+std::shared_ptr<DatagramBinding> DatagramSocket::Binding() const {
+    std::scoped_lock lock{binding_mutex_};
+    return binding_;
 }
 
 Error DatagramSocket::SetPeer(const Endpoint& peer, u16 vport) {
@@ -1316,6 +1028,7 @@ Error DatagramSocket::SetPeer(const Endpoint& peer, u16 vport) {
     }
     peer_ = std::pair{peer, vport};
     if (binding_) {
+        std::scoped_lock binding_lock{binding_->mutex};
         binding_->peer = peer_;
     }
     return Error::Ok;
@@ -1324,6 +1037,15 @@ Error DatagramSocket::SetPeer(const Endpoint& peer, u16 vport) {
 void DatagramSocket::SetProtection(Protection protection) {
     std::scoped_lock lock{transport_->mutex_};
     protection_ = protection;
+}
+
+void DatagramSocket::SetReceiveBuffer(size_t bytes) {
+    std::scoped_lock lock{transport_->mutex_};
+    receive_buffer_ = bytes;
+    if (binding_) {
+        std::scoped_lock binding_lock{binding_->mutex};
+        binding_->capacity = std::max(bytes, transport_->config_.datagram_queue_bytes);
+    }
 }
 
 IoResult DatagramSocket::SendTo(std::span<const u8> data, const Endpoint* to, u16 to_vport,
@@ -1356,11 +1078,15 @@ IoResult DatagramSocket::SendTo(std::span<const u8> data, const Endpoint* to, u1
 }
 
 IoResult DatagramSocket::RecvFrom(std::span<u8> out, bool peek, Endpoint* from, u16* from_vport) {
-    std::scoped_lock lock{transport_->mutex_};
-    if (!binding_ || binding_->queue.empty()) {
+    const auto binding = Binding();
+    if (!binding) {
         return {0, Error::WouldBlock};
     }
-    auto& packet = binding_->queue.front();
+    std::scoped_lock lock{binding->mutex};
+    if (binding->queue.empty()) {
+        return {0, Error::WouldBlock};
+    }
+    auto& packet = binding->queue.front();
     const size_t n = std::min(out.size(), packet.payload.size()); // rest is discarded
     std::copy_n(packet.payload.begin(), n, out.begin());
     if (from) {
@@ -1370,9 +1096,10 @@ IoResult DatagramSocket::RecvFrom(std::span<u8> out, bool peek, Endpoint* from, 
         *from_vport = packet.src_vport;
     }
     if (!peek) {
-        binding_->bytes -= packet.payload.size();
-        binding_->queue.pop_front();
-        if (binding_->queue.empty()) {
+        binding->NoteWait(Clock::now() - packet.arrived);
+        binding->bytes -= packet.payload.size();
+        binding->queue.pop_front();
+        if (binding->queue.empty()) {
             readiness_->readable.Set(false);
         }
     }
@@ -1380,8 +1107,12 @@ IoResult DatagramSocket::RecvFrom(std::span<u8> out, bool peek, Endpoint* from, 
 }
 
 u32 DatagramSocket::Events() const {
-    std::scoped_lock lock{transport_->mutex_};
-    return Host::EvOut | (binding_ && !binding_->queue.empty() ? static_cast<u32>(Host::EvIn) : 0u);
+    const auto binding = Binding();
+    if (!binding) {
+        return Host::EvOut;
+    }
+    std::scoped_lock lock{binding->mutex};
+    return Host::EvOut | (binding->queue.empty() ? 0u : static_cast<u32>(Host::EvIn));
 }
 
 u16 DatagramSocket::BoundVport() const {
@@ -1408,6 +1139,17 @@ Protection DatagramSocket::GetProtection() const {
     return protection_;
 }
 
+ReceiveStats DatagramSocket::Stats() const {
+    const auto binding = Binding();
+    if (!binding) {
+        return {};
+    }
+    std::scoped_lock lock{binding->mutex};
+    ReceiveStats stats = binding->total;
+    stats.queue_bytes = binding->capacity;
+    return stats;
+}
+
 void DatagramSocket::Close() {
     std::scoped_lock lock{transport_->mutex_};
     if (!binding_) {
@@ -1417,6 +1159,7 @@ void DatagramSocket::Close() {
     if (it != transport_->datagram_bindings_.end() && it->second == binding_) {
         transport_->datagram_bindings_.erase(it);
     }
+    std::scoped_lock binding_lock{binding_mutex_};
     binding_.reset();
 }
 

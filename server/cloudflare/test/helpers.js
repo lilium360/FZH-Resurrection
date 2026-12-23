@@ -12,7 +12,7 @@ export async function connect(headers = {}) {
 }
 
 export function createPayload(fields) {
-    return protoPayload(shadnet.RegistrationRequest, fields);
+    return protoPayload(shadnet.RegistrationRequest, { secretKey: "test-key", ...fields });
 }
 
 export function loginPayload(fields) {

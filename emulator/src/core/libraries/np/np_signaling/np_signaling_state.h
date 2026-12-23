@@ -17,6 +17,7 @@
 #include "common/types.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/np/np_common.h"
+#include "core/libraries/np/np_signaling/handshake_timer.h"
 #include "core/libraries/np/np_signaling/np_signaling.h"
 #include "core/libraries/np/np_types.h"
 
@@ -26,23 +27,6 @@ constexpr s64 kActivateCooldownUs = 6'000'000;
 constexpr s64 kActivateBudgetMaxUs = 600'000'000;
 constexpr u32 kSigRetryMs = 500;
 constexpr u32 kSigPingMs = 5'000;
-
-#pragma pack(push, 1)
-struct StunPing {
-    u8 cmd = 0x01;
-    u8 online_id[16]{};
-    u32 local_ip = 0;
-};
-static_assert(sizeof(StunPing) == 21, "StunPing must be exactly 21 bytes");
-#pragma pack(pop)
-
-#pragma pack(push, 1)
-struct StunEcho {
-    u32 ext_ip = 0;
-    u16 ext_port = 0;
-};
-static_assert(sizeof(StunEcho) == 6, "StunEcho must be exactly 6 bytes");
-#pragma pack(pop)
 
 inline constexpr u8 kSignalingMagic[4] = {'S', 'H', 'A', 'D'};
 
@@ -132,6 +116,7 @@ enum class ConnState : s32 {
 };
 
 struct PeerTransport {
+    u32 peer_transport_id = 0; // the other side's number for the same connection
     s32 transport_id = 0;
 
     u32 addr = 0;
@@ -158,7 +143,7 @@ struct PeerTransport {
 
     s64 last_echo_ping_us = 0;
     s64 last_peer_rx_us = 0;
-    s64 last_handshake_send_us = 0;
+    HandshakeTimer handshake;
 };
 
 struct ConnectionInfo {

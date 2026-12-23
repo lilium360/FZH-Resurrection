@@ -10,7 +10,7 @@ const KEY = "f".repeat(40);
 const flags = (method, body, key = KEY) => http(method, "/admin/v1/flags", { body, headers: { Authorization: `Bearer ${key}` } });
 const parse = (method, resource, body, ip) => http(method, `/parse/${resource}`, { body, ip });
 const gain = (amount) => ({ __op: "Increment", amount });
-const OFF = { doubleXp: false, doubleCoins: false, privateRewards: 1 };
+const OFF = { doubleXp: false, doubleCoins: false, privateRewards: 1, minVersion: "", hostedRelay: true };
 
 // A player signed in to the game from `ip`, as its stats id.
 async function player(ip) {

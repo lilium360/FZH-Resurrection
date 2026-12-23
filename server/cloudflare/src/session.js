@@ -19,8 +19,8 @@ export function setSession(ws, session) {
 }
 
 // `peerAddr` is the CF-Connecting-IP header captured when the socket was accepted.
-export function signedOutSession(peerAddr) {
-    return { authenticated: false, peerAddr };
+export function signedOutSession(peerAddr, place = null) {
+    return { authenticated: false, peerAddr, place };
 }
 
 // The title id and name a client reports at login are client-supplied and unbounded; one longer
@@ -31,7 +31,7 @@ const boundedTitle = (s) => (s.length <= MAX_TITLE_FIELD ? s : "");
 // `features` holds the ClientFeature bits of the login request.
 // `comId` is the communication id of the last score, TUS, TSS or trophy command (shadNet's
 // usageClientGame), "" until one arrives. `started` is the sign-in time for the session log.
-export function signedInSession(account, appearOffline, peerAddr, matching, { titleId = "", titleName = "", features = 0 } = {}) {
+export function signedInSession(account, appearOffline, peerAddr, matching, { titleId = "", titleName = "", features = 0, version = "" } = {}) {
     return {
         authenticated: true,
         userId: account.userId,
@@ -42,32 +42,40 @@ export function signedInSession(account, appearOffline, peerAddr, matching, { ti
         peerAddr,
         sigAddr: "",
         sigPort: 0,
+        homeAddrs: [],
+        publicAddrs: [],
+        natType: 0,
         relayServing: false,
         relayConfirmedAt: 0,
         matching,
         titleId: boundedTitle(titleId),
         titleName: boundedTitle(titleName),
         features: features >>> 0,
+        version,
         comId: "",
         started: unixSeconds(),
+        // When this connection took the session over: later than `started` once it was resumed.
+        connected: unixSeconds(),
     };
 }
 
 export function signOut(ws) {
-    ws.serializeAttachment(signedOutSession(getSession(ws).peerAddr ?? ""));
+    ws.serializeAttachment(signedOutSession(getSession(ws).peerAddr ?? "", getSession(ws).place));
 }
 
+// The functions below take the hub's Connections, whose list has the players that are away too.
+
 // Signed-in sockets of `userId`. A user is online while at least one is listed.
-export function socketsOfUser(ctx, userId) {
-    return ctx.getWebSockets().filter((ws) => {
+export function socketsOfUser(connections, userId) {
+    return connections.getWebSockets().filter((ws) => {
         const s = getSession(ws);
         return s.authenticated && s.userId === userId;
     });
 }
 
 // The signed-in socket of `npid` (exact case, as shadNet's npidToUserId map), or null.
-export function socketOfNpid(ctx, npid) {
-    for (const ws of ctx.getWebSockets()) {
+export function socketOfNpid(connections, npid) {
+    for (const ws of connections.getWebSockets()) {
         const s = getSession(ws);
         if (s.authenticated && s.npid === npid) {
             return ws;
@@ -77,9 +85,9 @@ export function socketOfNpid(ctx, npid) {
 }
 
 // npid -> socket for every signed-in socket.
-export function onlineSockets(ctx) {
+export function onlineSockets(connections) {
     const map = new Map();
-    for (const ws of ctx.getWebSockets()) {
+    for (const ws of connections.getWebSockets()) {
         const s = getSession(ws);
         if (s.authenticated) {
             map.set(s.npid, ws);

@@ -15,12 +15,12 @@ const isAdminShaders = (path) => path === ADMIN_SHADERS_PATH || path.startsWith(
 const isShaders = (path) => path.startsWith(SHADERS_PATH);
 
 // In the Worker: what it answers without the Hub, or null.
-export async function answerWithoutHub(request, url) {
+export async function answerWithoutHub(request, url, env) {
     if (url.pathname === IMPORT_PATH || url.pathname === ADMIN_FLAGS_PATH || isAdminAccounts(url.pathname) || isAdminShaders(url.pathname) || isShaders(url.pathname)) return null;
     if (isWebApiPath(request.method, url.pathname)) {
         return url.pathname === "/status" ? qtJson(200, { ok: true, service: "shadnet-webapi" }) : null;
     }
-    return statelessBackend(request, url);
+    return statelessBackend(request, url, env.PRINT_REQUESTS !== "no");
 }
 
 // In the Hub.

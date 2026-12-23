@@ -11,7 +11,7 @@ import "./styles.css";
 import { loadBackend, type Backend } from "./backend";
 import type { MockHooks } from "./backend.mock";
 import { setLang, t } from "./i18n";
-import { RELAYS_STALE, checkUpdate, loadPlan, loadRelays, prepare, showInvite, showRelays, signedOut, syncAvatar } from "./ui/actions";
+import { checkUpdate, loadPlan, prepare, requireUpdate, showInvite, signedOut, syncAvatar } from "./ui/actions";
 import { esc, updateProgress } from "./ui/components";
 import { bindEvents, initialScreen } from "./ui/events";
 import { initTips } from "./ui/tips";
@@ -48,6 +48,7 @@ async function subscribe(backend: Backend): Promise<void> {
       app.run = s.running;
       if (!s.running && !app.stopping) log(s.exitCode ? logMsg("log.event.gameExitedCode", { code: s.exitCode }) : logMsg("log.event.gameClosed"));
       render();
+      if (!s.running) void requireUpdate();
     }),
     backend.on("install-progress", (p) => {
       F.prog = p;
@@ -79,9 +80,12 @@ async function subscribe(backend: Backend): Promise<void> {
     }),
     backend.on("account", (a) => {
       if (a.session || !PR.in) {
-        if (PR.elsewhere === a.inUseElsewhere) return;
+        const asked = PR.outdated !== a.updateRequired;
+        if (PR.elsewhere === a.inUseElsewhere && !asked) return;
         PR.elsewhere = a.inUseElsewhere;
+        PR.outdated = a.updateRequired;
         render();
+        if (asked) void requireUpdate();
         return;
       }
       signedOut();
@@ -118,7 +122,7 @@ async function boot(): Promise<void> {
     backend.getAccount(),
     backend.getShaderCache(),
     backend.getShaderPack(),
-    backend.getServerStatus().catch(() => ({ online: false, players: null, region: "", network: false, progression: false })),
+    backend.getServerStatus().catch(() => ({ online: false, players: null, region: "" })),
     backend.getHosting(),
     backend.getAppInfo(),
     backend.getGameState(),
@@ -140,6 +144,7 @@ async function boot(): Promise<void> {
   PR.id = account.lastOnlineId;
   DP.id = account.lastOnlineId;
   PR.elsewhere = account.inUseElsewhere;
+  PR.outdated = account.updateRequired;
   if (account.session) {
     applySession(account.session);
     syncAvatar();
@@ -153,15 +158,7 @@ async function boot(): Promise<void> {
   if (F.base && F.update && needsInstall()) void loadPlan();
   else if (F.base && F.update && F.prep === 0 && !app.run && CACHE.status !== "warming") void prepare();
 
-  void checkUpdate(true);
-
-  if (app.scr === "advanced") void loadRelays();
-  // While Advanced stays open: the age of the relay status every minute, a new answer every few.
-  setInterval(() => {
-    if (app.scr !== "advanced") return;
-    showRelays();
-    void loadRelays(RELAYS_STALE);
-  }, 60_000);
+  void (PR.outdated === null ? checkUpdate(true) : requireUpdate());
 }
 
 initTips();

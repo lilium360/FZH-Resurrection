@@ -12,7 +12,6 @@ import {
   type InstallPlan,
   type InstallProgress,
   type NatType,
-  type RelayList,
   type Leftover,
   type Msg,
   type ServerStatus,
@@ -47,6 +46,8 @@ export const PR = {
   newf: "",
   /** Another launcher, a game or another PC holds the account: a launch is refused until it lets go. */
   elsewhere: false,
+  /** The oldest launcher the server takes, when this one is older: no game until it is updated. */
+  outdated: null as string | null,
 };
 
 export const DP = { id: "", av: 0 as AvatarChoice, img: null as string | null };
@@ -63,7 +64,7 @@ export const app = {
   host: false,
   info: { launcherVersion: "", emulatorCommit: "", defaultServer: "", updates: false, hosting: false } as AppInfo,
   devices: { inputs: [], outputs: [] } as AudioDevices,
-  pub: { online: false, players: null, region: "", network: false, progression: false } as ServerStatus,
+  pub: { online: false, players: null, region: "" } as ServerStatus,
   friends: { friends: [], incoming: [], outgoing: [] } as FriendsState,
   /** Who invited the player to a match since the game last started, newest first. */
   invites: [] as string[],
@@ -127,12 +128,10 @@ export const UPD = {
   err: null as Msg | null,
 };
 
-/** The relay list of `server` ("" for the community server). data: undefined until the first answer, null when the server has no list; failed: the last request got no answer; asked: when the last request started. */
 export const HW: Hardware = { ramMb: null, gpuName: null, vramMb: null };
 
 /** The NAT type, asked once per start. data: undefined until the first answer. */
 export const NAT = { data: undefined as NatType | undefined, busy: false };
-export const RELAYS = { server: "", data: undefined as RelayList | null | undefined, failed: false, asked: 0, busy: false };
 
 export const ts = (): string => new Date().toTimeString().slice(0, 8);
 
@@ -152,7 +151,7 @@ export const dirty = (): boolean => dirtyS() || dirtyP();
 export const srvName = (): Msg =>
   SAVED.usePrivateServer ? { key: "server.private", params: { address: SAVED.privateServer } } : { key: "server.official" };
 
-export const canPlay = (): boolean => F.prep === 2 && PR.in && CACHE.status !== "warming" && !installing() && !shadersBusy();
+export const canPlay = (): boolean => F.prep === 2 && PR.in && PR.outdated === null && CACHE.status !== "warming" && !installing() && !shadersBusy();
 
 export function applySession(s: Session): void {
   PR.in = true;

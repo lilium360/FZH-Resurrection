@@ -530,15 +530,20 @@ struct OrbisNpMatching2RoomMemberDataExternal {
     u8 padding[7];
 };
 
-// Room-external room member information (account-id variant)
+// Room-external room member information (account-id variant). The date comes before the user, as in
+// the room-internal one: Firewall Zero Hour reads the account id at 0x10 and the online id at 0x20.
 struct OrbisNpMatching2RoomMemberDataExternalA {
     OrbisNpMatching2RoomMemberDataExternalA* next;
+    Libraries::Rtc::OrbisRtcTick joinDate;
     Libraries::Np::OrbisNpPeerAddressA user;
     Libraries::Np::OrbisNpOnlineId onlineId;
-    Libraries::Rtc::OrbisRtcTick joinDate;
+    u8 pad[4];
     OrbisNpMatching2Role role;
     u8 padding[7];
 };
+static_assert(offsetof(OrbisNpMatching2RoomMemberDataExternalA, user) == 0x10);
+static_assert(offsetof(OrbisNpMatching2RoomMemberDataExternalA, onlineId) == 0x20);
+static_assert(sizeof(OrbisNpMatching2RoomMemberDataExternalA) == 0x40);
 
 // Initialization parameter
 struct OrbisNpMatching2InitializeParameter {

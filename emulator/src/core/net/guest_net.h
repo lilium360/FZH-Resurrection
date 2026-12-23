@@ -19,6 +19,7 @@ namespace Core::Net {
 namespace P2P {
 class Transport;
 struct Endpoint;
+struct ReceiveStats;
 } // namespace P2P
 
 struct NetResult {
@@ -129,6 +130,9 @@ NetResult P2PSocketSendTo(s32 id, const void* buf, size_t len, bool dontwait,
 NetResult P2PSocketRecvFrom(s32 id, void* buf, size_t len, bool peek, bool dontwait,
                             P2P::Endpoint* from, u16* from_vport, bool waitall = false);
 NetResult P2PSocketGetName(s32 id, u16* udp_port, u16* vport);
+// These two for datagram sockets only.
+NetResult P2PSocketSetReceiveBuffer(s32 id, size_t bytes);
+NetResult P2PSocketGetStats(s32 id, P2P::ReceiveStats* stats);
 NetResult P2PSocketGetPeerName(s32 id, P2P::Endpoint* peer, u16* peer_vport);
 
 enum class EpollOp { Add, Modify, Delete };

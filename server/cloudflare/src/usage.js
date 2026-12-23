@@ -15,7 +15,7 @@ const IN_GAME_PRESENCE = "inGamePresence";
 export function sameGameFriends(hub, session) {
     if (!session.comId) return [];
     return onlineFriends(hub, session.userId).filter((f) =>
-        socketsOfUser(hub.ctx, f.userId).some((ws) => getSession(ws).comId === session.comId),
+        socketsOfUser(hub.connections, f.userId).some((ws) => getSession(ws).comId === session.comId),
     );
 }
 

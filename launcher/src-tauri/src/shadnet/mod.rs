@@ -1,4 +1,4 @@
-//! shadNet client: framing (`packet`), messages (`proto`), the connection over TCP or WebSocket
+//! shadNet client: framing (`packet`), messages (`proto`), the connection over WebSocket
 //! (`connection`, `ws`), the friends list (`friends`) and the commands the launcher sends, with their
 //! errors as user messages.
 
@@ -33,10 +33,10 @@ pub fn net_error(host: &str, e: &NetError) -> BackendError {
         }
         NetError::Unreachable(_) | NetError::Timeout => err(
             "backend.net_private_unreachable",
-            format!("Cannot reach the private server {} (port {}). Check the address and your connection.", at.host, at.game),
+            format!("Cannot reach the private server {} (port {}). Check the address and your connection.", at.host, at.port),
         )
         .with("host", at.host.as_str())
-        .with("port", at.game),
+        .with("port", at.port),
         NetError::Protocol(_) if official => {
             err("backend.net_official_protocol", "The community server did not answer as expected. Try again later.".into())
         }
@@ -103,8 +103,25 @@ fn send(conn: &Connection, host: &str, command: u16, proto: &[u8]) -> Res<connec
     conn.request(command, &packet::blob(proto), REQUEST_TIMEOUT).map_err(|e| net_error(host, &e))
 }
 
-pub fn login(conn: &Connection, host: &str, npid: &str, password: &str, appear_offline: bool) -> Res<proto::LoginReply> {
-    let r = send(conn, host, packet::LOGIN, &proto::login_request(npid, password, appear_offline))?;
+/// The server does not take a launcher as old as this one (`ClientTooOld`).
+const CLIENT_TOO_OLD: u8 = 35;
+
+pub fn update_required(minimum: &str) -> BackendError {
+    BackendError::new(
+        "update_required",
+        "backend.update_required",
+        format!("This launcher is too old. The server needs version {minimum} or later."),
+    )
+    .with("version", minimum)
+}
+
+pub fn login(conn: &Connection, host: &str, login: &proto::Login) -> Res<proto::LoginReply> {
+    let r = send(conn, host, packet::LOGIN, &proto::login_request(login))?;
+    if r.error == CLIENT_TOO_OLD {
+        let rejection = packet::read_blob(&r.payload).and_then(|b| proto::Notification::decode(proto::CLIENT_REJECTED, b).ok().flatten());
+        let Some(proto::Notification::ClientRejected { minimum, .. }) = rejection else { return Err(update_required("?")) };
+        return Err(update_required(&minimum));
+    }
     if r.error != 0 {
         return Err(login_error(r.error));
     }
