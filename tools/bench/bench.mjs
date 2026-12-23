@@ -51,6 +51,9 @@
 //                          whose mod pak starts a match with two players (docs/testing.md)
 // --mode contracts         the lobby, by invitation or public, is one of CONTRACTS, players against
 //                          players, instead of TRAINING, all against the bots
+// --second <n>             another guest with the real game, instance n, is invited --second-after seconds
+//                          (20) after the first: the host counts who has a place as well as who is there.
+//                          With --second-again it leaves 26 s later and is invited once more
 // --versus                 once the guest is in the lobby it goes to the other side, and the host presses
 //                          START: one against one, with --mode contracts and a --data folder whose mod pak
 //                          starts a match with two players
@@ -101,14 +104,14 @@ const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", mode: "training", versus: false, friends: false, "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, moving: false, talking: false, rejoins: 0, record: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", mode: "training", versus: false, second: 0, "second-after": 20, "second-again": false, friends: false, "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, moving: false, talking: false, rejoins: 0, record: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
         if (!(name in o) && !["data", "out", "emulator", "server"].includes(name)) throw new Error(`unknown option ${args[i]}`);
         o[name] = typeof o[name] === "boolean" ? true : args[++i];
     }
-    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "cut-at", "mute-stun", "relays", "players", "break-for", "rejoins"]) o[k] = Number(o[k]);
+    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "cut-at", "mute-stun", "relays", "players", "break-for", "rejoins", "second", "second-after"]) o[k] = Number(o[k]);
     o["guest-loss"] = o["guest-loss"] === null ? 0 : Number(o["guest-loss"]);
     if (o.relay) Object.assign(o, { "host-router": "symmetric", "guest-router": "symmetric", relays: Math.max(1, o.relays) });
     if (![o["host-router"], o["guest-router"]].every((r) => ROUTERS.includes(r))) throw new Error(`a router is one of ${ROUTERS.join(", ")}`);
@@ -246,12 +249,13 @@ async function makeAccounts(more = 0) {
         accounts.push({ npid, password, email: `${npid.toLowerCase()}@users.invalid` });
     }
     accounts.splice(0, unused.length);
-    const [host, guest] = await Promise.all(accounts.slice(0, 2).map((a) => Bot.signIn(a)));
-    await host.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[1].npid });
-    await guest.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[0].npid });
+    const [host, guest, third] = await Promise.all(accounts.slice(0, 3).map((a) => Bot.signIn(a)));
+    for (const [i, friend] of [guest, third].entries()) {
+        await host.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[i + 1].npid });
+        await friend.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[0].npid });
+    }
     accounts[0].token = await host.token();
-    host.close();
-    guest.close();
+    for (const bot of [host, guest, third]) bot.close();
     return accounts;
 }
 
@@ -333,6 +337,7 @@ function startInstance(o, n, { script, live = "", invite = {} }) {
         ...o.network[n],
         SHADPS4_DBG_INVITE_AUTO: "2",
         FZH_LIVE_INPUT: live,
+        ...(o.second && { SHADPS4_DBG_LESS_MEMORY: "1" }), // three of them would not fit in 32 GB
         ...invite,
     };
     const starts = (o.starts ??= {});
@@ -500,6 +505,7 @@ function table(rows) {
         "report": (r) => r.report,
         ways: (r) => r.ways,
         "silence ms": (r) => r.silence,
+        ...(rows.some((r) => r.second) && { "second guest": (r) => r.second }),
         others: (r) => r.others,
         "resumed ms": (r) => [r.guest?.resumed, r.host?.resumed].filter(Boolean).join(" / "),
         "guest dropped": (r) => r.guest?.dropped,
@@ -557,7 +563,7 @@ async function main() {
     try {
         const lab = await Lab.start(repo, o);
         services.push(lab);
-        const homes = { [o.host]: home(1, o["host-router"], o.v6), [o.guest]: home(2, o["guest-router"], o.v6) };
+        const homes = { [o.host]: home(1, o["host-router"], o.v6), [o.guest]: home(2, o["guest-router"], o.v6), ...(o.second && { [o.second]: home(3, "port-restricted") }) };
         o.network = {};
         for (const [n, h] of Object.entries(homes)) {
             lab.addHome(h);
@@ -595,6 +601,7 @@ async function main() {
         }
         prepareInstance(o, o.host, hostAccount, PROXY_PORT);
         prepareInstance(o, o.guest, guestAccount, GUEST_PROXY_PORT);
+        if (o.second) prepareInstance(o, o.second, thirdAccount, SERVER_PORT);
         console.log(`local server ${SERVER}, accounts ${hostAccount.npid} and ${guestAccount.npid}, scenario ${o.scenario}, ${o["real-net"] ? "this PC's network" : `routers ${o["host-router"]} and ${o["guest-router"]}, ${o.relays} relays, link ${o.delay}+${o.jitter} ms ${o.loss}% loss`}, notifications ${o["notify-delay"]} ms late`);
 
         // The host's whole input is the live script: LOGIN, TRAINING > PRIVATE, then one INVITE
@@ -734,6 +741,13 @@ async function main() {
                 started.push(guest.pid);
                 guestInputs = [...guest.played];
             }
+            let second;
+            let firstTime = "";
+            if (o.second) {
+                second = await startPlayer(o, o.second, path.join(o.out, "second-input.txt"), [...LOGIN_INPUTS, "60 2 padrot=0,0,0"]);
+                started.push(second.pid);
+                if (!(await waitFor(second.log, /MmCreateJoinRoomA: ctx=/g, 1, 180))) console.log("the second guest did not reach its menu");
+            }
             let since = "";
             const inMenu = guestBefore > 0 || (await waitFor(guest.log, /MmCreateJoinRoomA: ctx=/g, 1, 180));
             const hostBefore = readLog(host.log).length;
@@ -756,6 +770,15 @@ async function main() {
                     since = new Date().toTimeString().slice(0, 8) + ".000";
                     return trouble(guest.log);
                 }]);
+                if (second) {
+                    const inviteSecond = () => invite(hostAccount.token, sessionsOf(readLog(host.log))[1], thirdAccount.npid);
+                    later.push([o["second-after"], inviteSecond]);
+                    if (o["second-again"]) later.push([o["second-after"] + 26, async () => {
+                        firstTime = outcome(readLog(second.log), 1).result;
+                        if (await leaveLobby(second, path.join(o.out, "second-input.txt"), [...second.played])) await inviteSecond();
+                        else console.log("the second guest did not leave the lobby");
+                    }]);
+                }
                 if (o.versus) {
                     later.push([22, () => pressButton(guest, guestLive, guestInputs, TEAM_POSE)]);
                     later.push([28, () => pressButton(host, live, base, START_POSE)]);
@@ -812,6 +835,12 @@ async function main() {
             const speaks = /TraceP2PDatagram: .*: to \S+ vport 12321/.test(joinedLog) || /P2P port 12321: receive queue held/.test(hostLog);
             if (row.result === "ok" && !speaks) row.result = "joined, no character";
             if (o.stay) row.left = left;
+            if (second) {
+                const log = readLog(second.log);
+                fs.writeFileSync(path.join(dir, "second.txt"), log, "latin1");
+                row.second = o["second-again"] ? `${firstTime}, then ${outcome(log, 2).result}` : outcome(log, 1).result;
+                killTree(second.pid);
+            }
             Object.assign(row, { guest: link(guestLog), host: link(hostLog), hostProcess, hostAge: cycle - hostSince + 1 });
             const [seen, back] = [ways(guestLog, hostAccount.id, since), ways(hostLog, guestAccount.id, since)];
             row.ways = seen.ways;
@@ -833,6 +862,7 @@ async function main() {
         for (const service of services.reverse()) service.close();
         restoreInstance(o, o.host);
         restoreInstance(o, o.guest);
+        if (o.second) restoreInstance(o, o.second);
         if (rows.length > 0) writeSummary(o, rows);
     }
 }

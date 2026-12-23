@@ -180,6 +180,10 @@ account number, and puts everybody else out with "Your connection to the host ha
 preference goes to the side with more players until that has four, so two are always on the same one: with
 `--versus` the guest changes side in the private lobby and the host presses START.
 
+`--second 5` invites another real guest, instance 5, after the first. The host counts the places that are
+asked for as well as the players that are there, which shows only as a lobby fills up. Three games need 24 GB
+of memory free, page file included.
+
 `--scenario match` plays a match instead: the two meet in a public lobby, and what goes wrong
 (`--break`, `--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
 title. It needs a `--data` folder whose mod pak starts a match with two players after a short
