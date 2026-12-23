@@ -36,6 +36,7 @@
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_trophy.h"
@@ -564,6 +565,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         window->WaitEvent();
     }
     Libraries::Np::NpHandler::GetInstance().SignOff();
+    Libraries::Net::LeaveP2PRooms();
     Libraries::Net::UPnPClient::Instance().Leave();
 
 #ifdef ENABLE_OPENXR_HOST

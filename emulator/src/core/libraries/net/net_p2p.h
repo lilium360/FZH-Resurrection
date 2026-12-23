@@ -49,6 +49,7 @@ void KeepP2PPlayers(const std::vector<P2PAddress>& players);
 struct P2PPlayerState {
     bool connected = false; // a way answers
     bool relayed = false;
+    bool hosted = false; // by the hosted relay
 };
 std::optional<P2PPlayerState> GetP2PPlayerState(P2PAddress player);
 
@@ -81,6 +82,19 @@ bool P2PRelayWanted();
 void ServeP2PRelay(std::span<const u8> key);
 // Opens our router for somebody about to use it. Network order.
 void PunchP2P(u32 addr, u16 port);
+
+// The hosted relay (core/net/p2p_room.h), for two players that nothing else brings together.
+struct P2PWantedRoom {
+    u64 account_id = 0;
+    std::string last_room;
+};
+// The players a room is wanted for since the last call. Call it often.
+std::vector<P2PWantedRoom> TakeP2PWantedRooms();
+// The room the server opened. Looks the relay's name up, which may take a moment.
+void SetP2PRoom(u64 account_id, const std::string& relay, u16 port, const std::string& room,
+                const std::string& secret, bool is_host);
+// The game ends: the relay need not wait for us.
+void LeaveP2PRooms();
 
 // Public STUN, for a signaling server that cannot see our UDP address itself. Call it often: it
 // sends a binding request from the P2P port when one is due and returns true when an answer has

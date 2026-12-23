@@ -52,6 +52,17 @@ constexpr auto DeafFor = seconds(30);
 constexpr size_t MaxContacts = 256;
 constexpr size_t RelaysTried = 3; // the fastest; and any the other player comes through
 
+// The hosted relay is a service for everybody, lent to us: only for want of anything else, and no
+// longer than that.
+constexpr auto HostedPenalty = seconds(2);
+constexpr auto RoomAfter = milliseconds(2500);      // of a first search in vain
+constexpr auto RoomAfterLoss = milliseconds(1500);  // once a way that worked is dead: most come back
+constexpr auto RoomSpareFor = seconds(20);          // something better has to last this long
+constexpr auto RoomUsedFor = seconds(5);
+constexpr auto RoomAlone = seconds(10);             // without a word of the other player in it
+constexpr seconds RoomRetries[] = {seconds(6),  seconds(6),   seconds(15),
+                                  seconds(30), seconds(120), seconds(300)};
+
 constexpr auto RelayInterval = seconds(10); // the relay forgets after 30 s
 constexpr auto RelayInUseInterval = seconds(2);
 constexpr auto RelayRetry = seconds(2);
@@ -103,6 +114,7 @@ void Links::SetSelf(PlayerId id) {
         return;
     }
     self_ = id;
+    LeaveRooms();
     links_.clear(); // sealed for somebody else
     sessions_.clear();
     relays_.clear();
@@ -132,6 +144,7 @@ void Links::SetContact(const Contact& contact, Clock::time_point now) {
                 return;
             }
             std::erase_if(sessions_, [&](const auto& s) { return s.second == idle->first; });
+            LeaveRoom(idle->first, idle->second, "room for another player");
             links_.erase(idle);
         }
         link = &links_[contact.id];
@@ -239,6 +252,12 @@ void Links::SendOn(const Path& path, PlayerId to, std::span<const u8> packet) {
     if (!path.IsRelay()) {
         if (!relay_only_) {
             config_.send(packet, path.address);
+        }
+        return;
+    }
+    if (path.IsHosted()) {
+        if (Link* const link = Find(to); link && link->room) {
+            link->room->Send(packet);
         }
         return;
     }
@@ -352,31 +371,28 @@ bool Links::Receive(std::span<const u8> packet, const Endpoint& from, Clock::tim
     return true;
 }
 
-void Links::Inner(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+bool Links::Inner(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                   Clock::time_point now) {
     switch (static_cast<PacketKind>(packet[0])) {
     case PacketKind::Probe:
-        OnProbe(packet, relay, from, now);
-        break;
+        return OnProbe(packet, relay, from, now);
     case PacketKind::Answer:
-        OnAnswer(packet, relay, from, now);
-        break;
+        return OnAnswer(packet, relay, from, now);
     case PacketKind::Data:
-        OnData(packet, relay, from, now);
-        break;
+        return OnData(packet, relay, from, now);
     default:
-        break;
+        return false;
     }
 }
 
-void Links::OnProbe(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+bool Links::OnProbe(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                     Clock::time_point now) {
     if (packet.size() < SealedHeader) {
-        return;
+        return false;
     }
     Link* const link = Find(Get32(packet.data() + 1));
     if (!link) {
-        return;
+        return false;
     }
     const u64 session = Get64(packet.data() + 5);
     const u32 counter = Get32(packet.data() + 13);
@@ -384,7 +400,7 @@ void Links::OnProbe(std::span<const u8> packet, PlayerId relay, const Endpoint& 
     if (!link->unseal.Open(session, counter, packet.first(SealedHeader),
                            packet.subspan(SealedHeader), body) ||
         body.size() < 16 || Get32(body.data()) != self_ || IsOld(*link, session)) {
-        return;
+        return false;
     }
     if (Get64(body.data() + 8) == link->session) {
         Prove(*link, session);
@@ -392,7 +408,7 @@ void Links::OnProbe(std::span<const u8> packet, PlayerId relay, const Endpoint& 
     // One of a session not proven yet is answered all the same: with the answer they can prove
     // theirs.
     if (link->peer_session == session && !link->window.Accept(counter)) {
-        return;
+        return false;
     }
     link->heard_session = session;
     // While a proven session lasts, another one has to prove itself before its word on where to find
@@ -418,16 +434,17 @@ void Links::OnProbe(std::span<const u8> packet, PlayerId relay, const Endpoint& 
         !(path.probed && now - *path.probed < milliseconds(20))) {
         SendProbe(*link, path, now);
     }
+    return true;
 }
 
-void Links::OnAnswer(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+bool Links::OnAnswer(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                      Clock::time_point now) {
     if (packet.size() < SealedHeader) {
-        return;
+        return false;
     }
     Link* const link = Find(Get32(packet.data() + 1));
     if (!link) {
-        return;
+        return false;
     }
     const u64 session = Get64(packet.data() + 5);
     const u32 counter = Get32(packet.data() + 13);
@@ -435,23 +452,23 @@ void Links::OnAnswer(std::span<const u8> packet, PlayerId relay, const Endpoint&
     if (!link->unseal.Open(session, counter, packet.first(SealedHeader),
                            packet.subspan(SealedHeader), body) ||
         body.size() < 16 || Get64(body.data() + 4) != link->session || IsOld(*link, session)) {
-        return;
+        return false;
     }
     const auto probe =
         std::ranges::find(link->probes, Get32(body.data()), &SentProbe::number);
     if (probe == link->probes.end()) {
-        return;
+        return false;
     }
     link->heard_session = session;
     Prove(*link, session);
     if (!link->window.Accept(counter)) {
-        return;
+        return false;
     }
     const SentProbe asked = *probe;
     link->probes.erase(probe);
     Path& path = Learn(*link, relay, from);
     if (asked.relay != relay || (relay == 0 && !(asked.address == from))) {
-        return; // it came another way than the question went: that one is asked itself now
+        return true; // it came another way than the question went: that one is asked itself now
     }
     const auto sample = now - asked.at;
     // A way may let the small packets of the asking through and lose the title's: a router with a
@@ -477,6 +494,7 @@ void Links::OnAnswer(std::span<const u8> packet, PlayerId relay, const Endpoint&
     if (!link->active || path.deaf_until) {
         Choose(*link, now);
     }
+    return true;
 }
 
 bool Links::IsOld(const Link& link, u64 session) {
@@ -500,30 +518,34 @@ void Links::Prove(Link& link, u64 session) {
     sessions_[static_cast<u32>(session)] = link.contact.id;
 }
 
-void Links::OnData(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+bool Links::OnData(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                    Clock::time_point now) {
     if (packet.size() < DataHeader) {
-        return;
+        return false;
     }
     const auto session = sessions_.find(Get32(packet.data() + 1));
     if (session == sessions_.end()) {
-        return;
+        return false;
     }
     Link* const link = Find(session->second);
     if (!link || !link->peer_session) {
-        return;
+        return false;
     }
     const u32 counter = Get32(packet.data() + 5);
     std::vector<u8> plain;
     if (!link->unseal.Open(*link->peer_session, counter, packet.first(DataHeader),
                            packet.subspan(DataHeader), plain) ||
         !link->window.Accept(counter)) {
-        return;
+        return false;
     }
     link->last_used = now;
     ++link->data_received;
+    if (relay == Hosted) {
+        link->room_used = now;
+    }
     Learn(*link, relay, from); // their router may have changed the port
     config_.deliver(plain, link->contact.id);
+    return true;
 }
 
 // ---- which way ---------------------------------------------------------------------------------
@@ -539,7 +561,9 @@ bool Links::Answers(const Path& path, Clock::duration base, Clock::time_point no
 
 Clock::duration Links::Cost(const Path& path) {
     return path.rtt.value_or(seconds(1)) +
-           (path.IsRelay() ? Clock::duration(RelayPenalty) : Clock::duration{});
+           (path.IsHosted()  ? Clock::duration(HostedPenalty)
+            : path.IsRelay() ? Clock::duration(RelayPenalty)
+                             : Clock::duration{});
 }
 
 Clock::duration Links::ProbeInterval(const Link& link, const Path& path,
@@ -575,6 +599,9 @@ std::string Links::Describe(const Path& path) const {
     const std::string rtt = path.rtt ? fmt::format("{} ms", Ms(*path.rtt)) : std::string{"?"};
     if (!path.IsRelay()) {
         return fmt::format("direct, {} ({})", path.address.Text(), rtt);
+    }
+    if (path.IsHosted()) {
+        return fmt::format("hosted relay, {} ({})", path.address.Text(), rtt);
     }
     const auto relay = relays_.find(path.relay);
     return fmt::format("relay of player {}{} ({})", path.relay,
@@ -668,6 +695,7 @@ std::optional<Links::State> Links::GetState(PlayerId id, Clock::time_point now) 
     const Link& link = it->second;
     State state;
     state.relayed = link.active && link.active->IsRelay(); // the last one, if none answers now
+    state.hosted = link.active && link.active->IsHosted();
     if (link.active && Answers(*link.active, DeadAfter, now)) {
         state.connected = true;
         state.rtt = link.active->rtt;
@@ -697,9 +725,12 @@ Clock::time_point Links::Tick(Clock::time_point now) {
                 }
             }
             link.searching_since = now;
+            link.lost_since.reset();
+            LeaveRoom(id, link, "not needed any more");
             continue;
         }
         UpdateRelayPaths(link, now);
+        TickRoom(id, link, now, next);
         Choose(link, now);
         for (size_t i = 0; i < link.paths.size(); ++i) {
             Path& path = *link.paths[i];
@@ -726,6 +757,143 @@ Clock::time_point Links::Tick(Clock::time_point now) {
         }
     }
     return next;
+}
+
+// ---- the room on the hosted relay ----------------------------------------------------------------
+
+void Links::TickRoom(PlayerId id, Link& link, Clock::time_point now, Clock::time_point& next) {
+    bool lost = true;
+    for (const auto& path : link.paths) {
+        const bool answers = Answers(*path, SpareDeadAfter, now);
+        if (path->IsHosted()) {
+            link.room_good = answers ? now : link.room_good;
+            link.rooms_asked = answers ? 0 : link.rooms_asked;
+            link.room_worked |= answers;
+        } else {
+            lost &= !answers;
+        }
+    }
+    if (!lost) {
+        link.lost_since.reset();
+    } else if (!link.lost_since) {
+        link.lost_since = now;
+        link.rooms_asked = 0;
+    }
+    if (!link.room) {
+        return;
+    }
+    // Theirs may be the side that needs it: then their title's packets still come this way.
+    if (lost || Within(link.room_used, now, RoomUsedFor)) {
+        link.spare_since.reset();
+    } else if (!link.spare_since) {
+        link.spare_since = now;
+    } else if (now - *link.spare_since > RoomSpareFor && link.active && !link.active->IsHosted()) {
+        LeaveRoom(id, link, "there is a better way");
+        return;
+    }
+    next = std::min(next, link.room->Tick(now));
+    if (link.room->Closed()) {
+        LOG_WARNING(Lib_Net, "P2P player {}: the room on the hosted relay is gone, {}", id,
+                    link.room->Reason());
+        if (link.room_worked) {
+            link.room_asked.reset(); // another at once
+        }
+        LeaveRoom(id, link, nullptr);
+        return;
+    }
+    if (now - link.room_good > RoomAlone) { // they may have been told of another, or of none
+        LeaveRoom(id, link, "the other player is not there");
+        return;
+    }
+    if (const bool open = link.room->Open(); std::exchange(link.room_open, open) != open) {
+        LOG_INFO(Lib_Net, "P2P player {}: {} the room on the hosted relay", id,
+                 open ? "is in" : "left");
+        if (open) {
+            Learn(link, Hosted, link.room->Offer().relay).offered = true;
+        }
+    }
+}
+
+void Links::LeaveRoom(PlayerId id, Link& link, const char* why) {
+    if (!link.room) {
+        return;
+    }
+    if (why) {
+        LOG_INFO(Lib_Net, "P2P player {}: leaving the room on the hosted relay, {}", id, why);
+    }
+    link.room->Leave();
+    link.room.reset();
+    link.room_open = false;
+    link.spare_since.reset();
+    link.room_used.reset();
+    link.room_worked = false;
+    config_.close_room(id);
+    Forget(link, [](const Path& path) { return path.IsHosted(); });
+}
+
+void Links::LeaveRooms() {
+    for (auto& [id, link] : links_) {
+        LeaveRoom(id, link, "the game ends or changes account");
+    }
+}
+
+std::vector<Links::WantedRoom> Links::TakeWantedRooms(Clock::time_point now) {
+    std::vector<WantedRoom> wanted;
+    if (!config_.open_room) {
+        return wanted;
+    }
+    for (auto& [id, link] : links_) {
+        if (!Wanted(link, now) || !link.lost_since || link.room) {
+            continue;
+        }
+        const auto after = link.connected_at ? Clock::duration(RoomAfterLoss) : RoomAfter;
+        const Clock::duration retry = RoomRetries[std::min<size_t>(
+            std::max(link.rooms_asked - 1, 0), std::size(RoomRetries) - 1)];
+        if (now - *link.lost_since < after || Within(link.room_asked, now, retry)) {
+            continue;
+        }
+        link.room_asked = now;
+        ++link.rooms_asked;
+        wanted.push_back({id, link.last_room});
+    }
+    return wanted;
+}
+
+void Links::SetRoom(PlayerId id, const RoomOffer& offer, Clock::time_point now) {
+    Link* const link = Find(id);
+    if (!link || !Wanted(*link, now) || !config_.open_room || !Usable(offer) ||
+        (link->room && link->room->Offer().name == offer.name)) {
+        return;
+    }
+    LeaveRoom(id, *link, "there is a newer one");
+    LOG_INFO(Lib_Net, "P2P player {}: a room on the hosted relay at {}", id, offer.relay.Text());
+    config_.open_room(id, offer.relay);
+    link->last_room = offer.name;
+    link->room_good = now;
+    // .NET's clock: tenths of a microsecond since the year 1.
+    const s64 ticks = 621'355'968'000'000'000 +
+                      std::chrono::duration_cast<std::chrono::microseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                              .count() *
+                          10;
+    link->room = std::make_unique<Room>(
+        offer, ticks,
+        Room::Callbacks{
+            .send = [this, id](std::span<const u8> packet) { config_.send_room(id, packet); },
+            .deliver =
+                [this, id](std::span<const u8> packet) {
+                    const Link* const from = Find(id);
+                    return from && from->room && !packet.empty() &&
+                           Inner(packet, Hosted, from->room->Offer().relay, room_now_);
+                }});
+    needs_tick_ = true;
+}
+
+void Links::ReceiveRoom(PlayerId id, std::span<const u8> packet, Clock::time_point now) {
+    if (Link* const link = Find(id); link && link->room) {
+        room_now_ = now;
+        link->room->Receive(packet, now);
+    }
 }
 
 // ---- relays ------------------------------------------------------------------------------------

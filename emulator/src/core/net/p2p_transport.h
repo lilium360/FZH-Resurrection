@@ -247,6 +247,10 @@ public:
     // Makes this socket a relay for other players, who show tickets made with this key.
     void ServeRelay(const std::optional<SecretKey>& key);
     void Punch(const Endpoint& to);
+    // The rooms on the hosted relay: see Links.
+    std::vector<Links::WantedRoom> TakeWantedRooms();
+    void SetRoom(PlayerId id, const RoomOffer& offer);
+    void LeaveRooms();
     void SetRelayOnlyForTesting(bool on);
     // A service that speaks our framing from its real address: the signaling server.
     void SetServer(const std::optional<Endpoint>& server);
@@ -263,11 +267,26 @@ private:
     void ThreadMain();
     void ThreadMain6();
     void OpenIPv6(bool loopback);
-    void ReceiveAll(Host::NativeSocket socket, Clock::time_point now);
+    void ReceiveAll(Host::NativeSocket socket, Clock::time_point now,
+                    const std::function<void(std::span<const u8>, const Endpoint&)>& take);
+    // The socket of a room on the hosted relay, with a thread that waits on it.
+    struct RoomSocket {
+        Host::NativeSocket socket = Host::InvalidSocket;
+        Endpoint relay;
+        Host::WakeHandle wake;
+        std::atomic<bool> stop{false};
+        std::thread thread;
+        ~RoomSocket();
+    };
+    void OpenRoom(PlayerId id, const Endpoint& relay);
+    void RoomMain(PlayerId id, RoomSocket& room);
+    void SendRoom(PlayerId id, std::span<const u8> packet);
+    void CloseRoom(PlayerId id);
     void KickLinks();
     void OnReceive(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
     Error SendDirect(std::span<const u8> packet, const Endpoint& to);
     Error SendNow(std::span<const u8> packet, const Endpoint& to);
+    Error SendFrom(Host::NativeSocket socket, std::span<const u8> packet, const Endpoint& to);
     void SendDelayed(Clock::time_point now);
     void HandlePacket(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
     void HandleStreamSegment(std::span<const u8> bytes, const Endpoint& from,
@@ -311,6 +330,7 @@ private:
     const TransportConfig config_;
     Host::NativeSocket socket_ = Host::InvalidSocket;
     Host::NativeSocket socket6_ = Host::InvalidSocket;
+    Endpoint bound_address_;
     u16 bound_port_ = 0;
 
     mutable std::mutex mutex_;
@@ -336,6 +356,8 @@ private:
     std::deque<DelayedPacket> delayed_; // by due time
 
     Links links_;
+    std::map<PlayerId, std::unique_ptr<RoomSocket>> rooms_;
+    std::vector<std::unique_ptr<RoomSocket>> closed_rooms_; // their threads are still to end
     std::optional<Endpoint> server_;
     Clock::time_point links_due_ = Clock::time_point::min();
 

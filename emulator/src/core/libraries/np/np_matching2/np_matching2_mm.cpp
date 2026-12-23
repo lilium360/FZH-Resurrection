@@ -129,7 +129,10 @@ void StepJoinReport(ShadNet::ShadNetClient& client) {
         return;
     }
     const auto way = state ? Net::GetP2PPlayerState({state->addr, state->port}) : std::nullopt;
-    const char* route = outcome->connections == 0 || !way ? "" : way->relayed ? "relay" : "direct";
+    const char* route = outcome->connections == 0 || !way ? ""
+                        : way->hosted                     ? "hosted"
+                        : way->relayed                    ? "relay"
+                                                          : "direct";
     shadnet::ReportJoinRequest report;
     report.set_result(outcome->result);
     report.set_closed_by(outcome->closed_by);
@@ -167,6 +170,14 @@ u32 NatType() {
 }
 
 constexpr auto OwnAddressInterval = std::chrono::seconds{5};
+
+void StepHostedRooms(ShadNet::ShadNetClient& client) {
+    for (const auto& wanted : Net::TakeP2PWantedRooms()) {
+        LOG_INFO(Lib_NpMatching2, "Nothing leads to player {}: the server is asked for the hosted relay",
+                 wanted.account_id);
+        client.AskHostedRoom(wanted.account_id, wanted.last_room);
+    }
+}
 
 // A server reached over WebSocket has no UDP listener to see our address at: a public STUN
 // server is asked instead, from the P2P port, and the server is told the answer, with the other
@@ -221,6 +232,7 @@ void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
             }
             client->GetRelays(serving, reachable);
         }
+        StepHostedRooms(*client);
         StepJoinReport(*client);
         std::this_thread::sleep_for(std::chrono::milliseconds{100});
     }
@@ -1377,6 +1389,13 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
             Net::SetP2PRelays(list);
             Net::ServeP2PRelay(key);
         };
+        client->onHostedRoom = [](const ShadNet::HostedRoom& room) {
+            // Looking the relay's name up may take a while on a bad line.
+            std::thread([room] {
+                Net::SetP2PRoom(room.account_id, room.relay, room.port, room.room, room.secret,
+                                room.is_host);
+            }).detach();
+        };
         client->onRelayClient = [](const std::string& addr, u16 port) {
             Net::PunchP2P(IpStringToAddr(addr), Net::sceNetHtons(port));
         };
@@ -1405,6 +1424,7 @@ void ClearMmShadNetClient() {
         old_client->onRoomMessage = nullptr;
         old_client->onPlayerContact = nullptr;
         old_client->onRelayClient = nullptr;
+        old_client->onHostedRoom = nullptr;
     }
     NpSignaling::Transport::SetTransportHooks({});
     NpSignaling::Transport::SetPeerResolver(nullptr);

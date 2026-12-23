@@ -14,11 +14,13 @@
 //   cut <public address> <public address> <0|1>
 //   restart <public address>                    the router forgets everything and changes ports
 //   unplug <public address> <0|1>
+//   outside <public address> <port on 127.0.0.1> a real service of this PC, at that address
 //   mute <public address> <0|1>                 the STUN server does not answer that home
 //   player <number> <own address> <online id>
 //   contact <number> <other> <key, hex> <address,...|->
 //   open <number> <other> <online id>           connects as two emulators in a room do
 //   close <number> <other>
+//   room <number> <other> <relay's address> <name> <secret> <0|1>   on the hosted relay, as its host or not
 //   relays <number> <relay/address/expires/ticket,...|->
 //   serve <number> <key, hex>
 //   punch <number> <address>
@@ -26,7 +28,8 @@
 //   ready
 //   mapped <number> <public address> <same|varies|unknown>
 //   reached <number> <relay's address,...|->
-//   state <number> <other> <up|down> <direct|relay|-> <packets heard> <longest silence, ms>
+//   wanted <number> <other> <last room|->       nothing leads there: a room on the hosted relay would
+//   state <number> <other> <up|down> <direct|relay|hosted|-> <packets heard> <longest silence, ms>
 
 #include <atomic>
 #include <charconv>
@@ -111,6 +114,11 @@ public:
     std::mutex mutex;
     NetTest::SimulatedInternet net;
     std::map<u32, double> loss; // by the home's first three numbers
+    void AddOutside(const std::string& address, u16 real_port) {
+        std::scoped_lock lock{mutex};
+        net.AddOutside(address.c_str());
+        real_[NetTest::Ip4(address.c_str())] = Endpoint::IPv4("127.0.0.1", real_port);
+    }
 
 private:
     using Error = Host::Error;
@@ -121,6 +129,10 @@ private:
             auto wait = Host::Clock::now() + 5ms;
             {
                 std::scoped_lock lock{mutex};
+                if (!bridges_.empty()) {
+                    ReceiveOutside();
+                    wait = Host::Clock::now() + 1ms;
+                }
                 while (const auto flight = net.TakeDue(Host::Clock::now())) {
                     Deliver(*flight);
                 }
@@ -162,7 +174,40 @@ private:
             }
         }
     }
+    // Everybody who writes to a service has a socket there, so that it tells them apart.
+    void DeliverOutside(const NetTest::SimulatedInternet::Flight& flight) {
+        auto& socket = bridges_[{flight.source, flight.host}];
+        if (!socket) {
+            Error error;
+            const auto s = Host::CreateSocket(AF_INET, SOCK_DGRAM, 0, &error);
+            Host::ConfigureSocket(s, SOCK_DGRAM);
+            const auto any = Endpoint::IPv4("127.0.0.1", 0);
+            Host::Bind(s, any.Sockaddr(), any.Length());
+            socket = s;
+        }
+        const Endpoint& real = real_.at(NetTest::Ip4(flight.host));
+        Host::SendTo(*socket, flight.packet.data(), flight.packet.size(), 0, real.Sockaddr(),
+                     real.Length());
+    }
+    void ReceiveOutside() {
+        std::vector<u8> buffer(65536);
+        for (const auto& [ends, socket] : bridges_) {
+            for (;;) {
+                const auto r =
+                    Host::RecvFrom(*socket, buffer.data(), buffer.size(), 0, nullptr, nullptr);
+                if (r.error != Error::Ok) {
+                    break;
+                }
+                net.FromOutside(ends.second, ends.first,
+                                {buffer.data(), static_cast<size_t>(r.value)}, Host::Clock::now());
+            }
+        }
+    }
     void Deliver(const NetTest::SimulatedInternet::Flight& flight) {
+        if (net.IsOutside(flight.host)) {
+            DeliverOutside(flight);
+            return;
+        }
         std::vector<u8> out(Header);
         std::memcpy(out.data(), Magic, 4);
         if (flight.source.Family() == AF_INET6) {
@@ -181,6 +226,8 @@ private:
                      flight.host.Length());
     }
 
+    std::map<u32, Endpoint> real_;
+    std::map<std::pair<Endpoint, Endpoint>, std::optional<Host::NativeSocket>> bridges_;
     Host::NativeSocket socket_;
     Host::WakeHandle wake_;
     std::atomic<bool> stop_{false};
@@ -387,10 +434,18 @@ private:
                 other.last ? std::max(other.silence, now - *other.last) : Host::Clock::duration{};
             Say("state " + std::to_string(id_) + " " + std::to_string(id) +
                 (other.up ? " up " : " down ") +
-                (!state || !state->connected ? "-" : state->relayed ? "relay" : "direct") + " " +
+                (!state || !state->connected ? "-"
+                 : state->hosted             ? "hosted"
+                 : state->relayed            ? "relay"
+                                             : "direct") +
+                " " +
                 std::to_string(other.heard) + " " +
                 std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(silence).count()));
             other.silence = {};
+        }
+        for (const auto& room : transport_->TakeWantedRooms()) {
+            Say("wanted " + std::to_string(id_) + " " + std::to_string(room.id) + " " +
+                (room.last.empty() ? "-" : room.last));
         }
         std::string reached;
         {
@@ -480,6 +535,8 @@ int main(int argc, char** argv) {
                 } else if (what == "unplug") {
                     std::scoped_lock lock{internet.mutex};
                     internet.net.Unplug(a.c_str(), b == "1");
+                } else if (what == "outside") {
+                    internet.AddOutside(a, static_cast<u16>(std::stoi(b)));
                 } else if (what == "mute") {
                     std::scoped_lock lock{internet.mutex};
                     if (b == "1") {
@@ -502,6 +559,15 @@ int main(int argc, char** argv) {
                     player().Open(static_cast<PlayerId>(std::stoul(b)), c);
                 } else if (what == "close") {
                     player().Close(static_cast<PlayerId>(std::stoul(b)));
+                } else if (what == "room") {
+                    std::string host;
+                    std::string secret;
+                    in >> secret >> host;
+                    player().transport_->SetRoom(static_cast<PlayerId>(std::stoul(b)),
+                                                 {.relay = Endpoint::Parse(c).value(),
+                                                  .name = d,
+                                                  .secret = secret,
+                                                  .host = host == "1"});
                 } else if (what == "relays") {
                     std::vector<RelayOffer> list;
                     std::scoped_lock lock{player().relays_mutex};

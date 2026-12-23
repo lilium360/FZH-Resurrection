@@ -152,7 +152,11 @@ Transport::Transport(int family, std::unique_ptr<Codec> codec, const TransportCo
                   },
               .on_route = config.on_route,
               .on_trouble = config.on_trouble,
-              .unix_time = [] { return static_cast<u32>(std::time(nullptr)); }}),
+              .unix_time = [] { return static_cast<u32>(std::time(nullptr)); },
+              .open_room = [this](PlayerId id, const Endpoint& relay) { OpenRoom(id, relay); },
+              .send_room = [this](PlayerId id,
+                                  std::span<const u8> packet) { SendRoom(id, packet); },
+              .close_room = [this](PlayerId id) { CloseRoom(id); }}),
       signaling_(std::max<size_t>(config.signaling_channels, 1)),
       iss_state_(static_cast<u64>(Clock::now().time_since_epoch().count()) ^
                  reinterpret_cast<uintptr_t>(this)),
@@ -176,6 +180,7 @@ std::shared_ptr<Transport> Transport::Create(int family, const Endpoint& bind_ad
             Error::Ok) {
         return nullptr;
     }
+    t->bound_address_ = bind_address;
     const int buffer = 1 << 20; // absorb bursts
     setsockopt(t->socket_, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer),
                sizeof(buffer));
@@ -219,6 +224,13 @@ void Transport::OpenIPv6(bool loopback) {
 }
 
 Transport::~Transport() {
+    std::vector<std::unique_ptr<RoomSocket>> rooms;
+    {
+        std::scoped_lock lock{mutex_};
+        links_.LeaveRooms();
+        rooms = std::move(closed_rooms_);
+    }
+    rooms.clear();
     stop_.store(true);
     kick_.Signal();
     kick6_.Signal();
@@ -301,11 +313,17 @@ void Transport::ThreadMain() {
             kick_.Drain();
         }
 
-        std::scoped_lock lock{mutex_};
-        sleeping_until_ = Clock::time_point::min();
-        const auto now = Clock::now();
-        ReceiveAll(socket_, now);
-        RunTimers(now);
+        std::vector<std::unique_ptr<RoomSocket>> closed; // waited for without the lock
+        {
+            std::scoped_lock lock{mutex_};
+            sleeping_until_ = Clock::time_point::min();
+            const auto now = Clock::now();
+            ReceiveAll(socket_, now, [&](std::span<const u8> packet, const Endpoint& from) {
+                OnReceive(packet, from, now);
+            });
+            RunTimers(now);
+            closed = std::exchange(closed_rooms_, {});
+        }
     }
 }
 
@@ -320,12 +338,106 @@ void Transport::ThreadMain6() {
             kick6_.Drain();
         }
         std::scoped_lock lock{mutex_};
-        ReceiveAll(socket6_, Clock::now());
+        const auto now = Clock::now();
+        ReceiveAll(socket6_, now, [&](std::span<const u8> packet, const Endpoint& from) {
+            OnReceive(packet, from, now);
+        });
         KickLinks();
     }
 }
 
-void Transport::ReceiveAll(Host::NativeSocket socket, Clock::time_point now) {
+// ---- rooms on the hosted relay -------------------------------------------------------------------
+
+Transport::RoomSocket::~RoomSocket() {
+    stop.store(true);
+    wake.Signal();
+    if (thread.joinable()) {
+        thread.join();
+    }
+    if (socket != Host::InvalidSocket) {
+        Host::CloseSocket(socket);
+    }
+}
+
+void Transport::OpenRoom(PlayerId id, const Endpoint& relay) {
+    CloseRoom(id);
+    auto room = std::make_unique<RoomSocket>();
+    room->relay = relay;
+    const int family = config_.test_net ? family_ : relay.Family();
+    Error error;
+    room->socket = Host::CreateSocket(family, SOCK_DGRAM, 0, &error);
+    Endpoint any; // the first packet sent chooses the port
+    if (config_.test_net) {
+        any = bound_address_; // the simulated internet goes by it
+        reinterpret_cast<sockaddr_in*>(&any.addr)->sin_port = 0;
+    } else {
+        any.addr.ss_family = static_cast<decltype(any.addr.ss_family)>(family);
+    }
+    if (room->socket == Host::InvalidSocket || !room->wake.Valid() ||
+        Host::PrepareBind(room->socket, false, false) != Error::Ok ||
+        Host::Bind(room->socket, any.Sockaddr(), any.Length()) != Error::Ok) {
+        LOG_ERROR(Lib_Net, "P2P: no socket for a room on the hosted relay");
+        return; // nobody answers, and it is given up
+    }
+    RoomSocket& ref = *room;
+    room->thread = std::thread([this, id, &ref] { RoomMain(id, ref); });
+    rooms_[id] = std::move(room);
+}
+
+void Transport::CloseRoom(PlayerId id) {
+    if (const auto it = rooms_.find(id); it != rooms_.end()) {
+        it->second->stop.store(true);
+        it->second->wake.Signal();
+        closed_rooms_.push_back(std::move(it->second));
+        rooms_.erase(it);
+        kick_.Signal();
+    }
+}
+
+void Transport::RoomMain(PlayerId id, RoomSocket& room) {
+    while (!room.stop.load()) {
+        const auto result = Host::WaitOne(room.socket, Host::Readable, room.wake, std::nullopt);
+        if (result == Host::WaitResult::Woken) {
+            room.wake.Drain();
+        }
+        std::scoped_lock lock{mutex_};
+        if (room.stop.load()) {
+            return;
+        }
+        const auto now = Clock::now();
+        ReceiveAll(room.socket, now, [&](std::span<const u8> packet, const Endpoint& from) {
+            if (from == room.relay) {
+                links_.ReceiveRoom(id, packet, now);
+            }
+        });
+        KickLinks();
+    }
+}
+
+void Transport::SendRoom(PlayerId id, std::span<const u8> packet) {
+    if (const auto it = rooms_.find(id); it != rooms_.end()) {
+        SendFrom(it->second->socket, packet, it->second->relay);
+    }
+}
+
+std::vector<Links::WantedRoom> Transport::TakeWantedRooms() {
+    std::scoped_lock lock{mutex_};
+    return links_.TakeWantedRooms(Clock::now());
+}
+
+void Transport::SetRoom(PlayerId id, const RoomOffer& offer) {
+    std::scoped_lock lock{mutex_};
+    links_.SetRoom(id, offer, Clock::now());
+    KickLinks();
+}
+
+void Transport::LeaveRooms() {
+    std::scoped_lock lock{mutex_};
+    links_.LeaveRooms();
+}
+
+void Transport::ReceiveAll(Host::NativeSocket socket, Clock::time_point now,
+                           const std::function<void(std::span<const u8>, const Endpoint&)>& take) {
     for (int i = 0; i < 1024; ++i) { // don't starve timers
         sockaddr_storage address{};
         socklen_t address_len = sizeof(address);
@@ -344,7 +456,7 @@ void Transport::ReceiveAll(Host::NativeSocket socket, Clock::time_point now) {
             from = *source;
             packet = packet.subspan(TestNetHeader);
         }
-        OnReceive(packet, from, now);
+        take(packet, from);
         links_due_ = Clock::time_point::min();
     }
 }
@@ -580,15 +692,19 @@ void Transport::SendDelayed(Clock::time_point now) {
 }
 
 Error Transport::SendNow(std::span<const u8> packet, const Endpoint& to) {
-    if (config_.test_net) {
-        const std::vector<u8> wrapped = WrapTestNet(packet, to);
-        return Host::SendTo(socket_, wrapped.data(), wrapped.size(), 0,
-                            config_.test_net->Sockaddr(), config_.test_net->Length())
-            .error;
-    }
-    const Host::NativeSocket socket = to.Family() == family_ ? socket_ : socket6_;
+    return SendFrom(config_.test_net || to.Family() == family_ ? socket_ : socket6_, packet, to);
+}
+
+Error Transport::SendFrom(Host::NativeSocket socket, std::span<const u8> packet,
+                          const Endpoint& to) {
     if (socket == Host::InvalidSocket) {
         return Error::Ok;
+    }
+    if (config_.test_net) {
+        const std::vector<u8> wrapped = WrapTestNet(packet, to);
+        return Host::SendTo(socket, wrapped.data(), wrapped.size(), 0,
+                            config_.test_net->Sockaddr(), config_.test_net->Length())
+            .error;
     }
     return Host::SendTo(socket, packet.data(), packet.size(), 0, to.Sockaddr(), to.Length()).error;
 }

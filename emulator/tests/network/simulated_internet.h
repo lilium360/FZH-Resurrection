@@ -116,6 +116,24 @@ public:
             }
         }
     }
+    // Somebody who is no home and answers for himself: a service on the internet. Packets to the address
+    // come out as flights with it as `host`; the answers go in through FromOutside.
+    void AddOutside(const char* public_ip) {
+        outside_.insert(Ip4(public_ip));
+    }
+    bool IsOutside(const Endpoint& e) const {
+        return e.Family() == AF_INET && outside_.contains(Ip4(e));
+    }
+    void FromOutside(const Endpoint& service, const Endpoint& to, std::span<const u8> packet,
+                     Clock::time_point now) {
+        Home* const home = Public(Ip4(to));
+        if (!home || home->unplugged || cut_.contains({Ip4(service), home->public_ip})) {
+            return;
+        }
+        if (const auto inside = In(*home, to.Port(), service, now)) {
+            Deliver(*inside, service, packet, now, link.delay);
+        }
+    }
     // The home is off the net, or on it again.
     void Unplug(const char* public_ip, bool on) {
         Public(Ip4(public_ip))->unplugged = on;
@@ -161,6 +179,12 @@ public:
                                     : At(home->public_ip, Out(*home, host, to, now));
         if (Ip4(to) == Ip4(StunServer)) {
             Stun(host, source, to, packet, now);
+            return;
+        }
+        if (IsOutside(to)) {
+            if (!cut_.contains({home->public_ip, Ip4(to)})) {
+                Deliver(to, source, packet, now, link.delay);
+            }
             return;
         }
         Home* const other = Public(Ip4(to));
@@ -321,6 +345,7 @@ private:
     }
 
     std::vector<Home> homes_;
+    std::set<u32> outside_;
     std::set<std::pair<u32, u32>> cut_;
     std::map<std::pair<Clock::time_point, u64>, Flight> flights_;
     u64 order_ = 0;

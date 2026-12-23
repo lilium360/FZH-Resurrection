@@ -6,7 +6,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
+#include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -14,10 +18,14 @@
 #include <gtest/gtest.h>
 
 #include "core/net/p2p_links.h"
+#include "fake_room_relay.h"
 #include "simulated_internet.h"
 
 using namespace Core::Net::P2P;
 using namespace std::chrono_literals;
+using NetTest::At;
+using NetTest::FakeRoomRelay;
+using NetTest::Ip4;
 using NetTest::Router;
 using NetTest::SimulatedInternet;
 using Core::Net::Host::Clock;
@@ -57,6 +65,7 @@ struct Player {
     };
     std::vector<Arrival> got;
     int routes = 0;
+    std::map<PlayerId, u16> rooms; // the port of each room's socket
 };
 
 class World {
@@ -69,6 +78,22 @@ public:
     Clock::duration server_delay = 60ms;
     std::function<void(std::span<const u8>, const Endpoint&)> wire; // sees every packet sent
     std::function<bool(const Player&, std::span<const u8>)> lost;   // of what a player sends
+    // The hosted relay, once Host() is called, and the server that opens rooms there.
+    std::optional<FakeRoomRelay> hosted;
+    int rooms_opened = 0;
+    int rooms_asked = 0;
+    bool server_opens_rooms = true;
+    std::function<void(std::span<const u8>)> to_stranger;
+    Endpoint stranger;
+    const Endpoint hosted_at = Endpoint::IPv4("198.51.100.20", 7778);
+
+    void Host() {
+        net.AddOutside("198.51.100.20");
+        hosted.emplace();
+        hosted->send = [this](const Endpoint& to, std::span<const u8> packet) {
+            net.FromOutside(hosted_at, to, packet, now);
+        };
+    }
 
     Player& Add(PlayerId id, const char* lan_host, const char* home) {
         auto p = std::make_unique<Player>();
@@ -97,7 +122,15 @@ public:
                 },
             .on_route = [&p](const std::string&) { ++p.routes; },
             .on_trouble = [this, &p] { p.ask_stun = now; },
-            .unix_time = [] { return 1000u; }});
+            .unix_time = [] { return 1000u; },
+            .open_room = [this, &p](PlayerId id, const Endpoint&) { p.rooms[id] = next_socket_++; },
+            .send_room =
+                [this, &p](PlayerId id, std::span<const u8> packet) {
+                    Endpoint from = p.host;
+                    reinterpret_cast<sockaddr_in*>(&from.addr)->sin_port = htons(p.rooms.at(id));
+                    net.Send(from, hosted_at, packet, now);
+                },
+            .close_room = [&p](PlayerId id) { p.rooms.erase(id); }});
         p.links->SetSelf(p.id);
         if (std::ranges::find(relays, p.id) != relays.end()) {
             p.links->ServeRelay(RelayKey(p.id));
@@ -153,6 +186,11 @@ public:
                 }
                 due_[p->id] = p->links->Tick(now);
             }
+            if (hosted) {
+                hosted->Tick(now);
+                next = std::min(next, now + 50ms);
+                AskForRooms();
+            }
             if (now >= next_game_) {
                 next_game_ = now + 16ms;
             }
@@ -182,7 +220,22 @@ public:
                 what();
             }
             while (const auto flight = net.TakeDue(now)) {
+                if (net.IsOutside(flight->host)) {
+                    hosted->Receive(flight->source, flight->packet, now);
+                    continue;
+                }
+                if (to_stranger && flight->host == stranger) {
+                    to_stranger(flight->packet);
+                    continue;
+                }
                 for (auto& p : players) {
+                    for (const auto& [id, port] : p->rooms) {
+                        if (flight->host == At(Ip4(p->host), port)) {
+                            p->links->ReceiveRoom(id, flight->packet, now);
+                            due_[p->id] = now;
+                            break;
+                        }
+                    }
                     if (p->host == flight->host) {
                         Arrive(*p, *flight);
                     }
@@ -230,6 +283,46 @@ public:
     }
 
 private:
+    // As the server does (hostedrooms.js): one room for the two, whoever asks first; the other gets
+    // the same for a while; another once it is lost. The two hear of it at different times.
+    void AskForRooms() {
+        for (auto& p : players) {
+            for (const auto& wanted : p->links->TakeWantedRooms(now)) {
+                ++rooms_asked;
+                const std::pair<PlayerId, PlayerId> pair = std::minmax(p->id, wanted.id);
+                ServerRoom& room = asked_[pair];
+                if (!server_opens_rooms || room.opening) {
+                    continue;
+                }
+                const bool known = !room.name.empty() && now - room.at < 20s;
+                if (!known || room.name == wanted.last) {
+                    room.opening = true;
+                    news_.emplace(now + 200ms, [this, pair, &room] {
+                        room = {.name = "room-" + std::to_string(++rooms_opened), .at = now};
+                        hosted->AddRoom(room.name);
+                        TellOfRoom(pair, room.name);
+                    });
+                } else {
+                    news_.emplace(now + 30ms, [this, pair, name = room.name] {
+                        TellOfRoom(pair, name);
+                    });
+                }
+            }
+        }
+    }
+    void TellOfRoom(std::pair<PlayerId, PlayerId> pair, const std::string& name) {
+        const auto tell = [this, name](PlayerId me, PlayerId other, bool host) {
+            Of(me).links->SetRoom(other,
+                                  {hosted_at, name,
+                                   host ? FakeRoomRelay::HostSecret(name)
+                                        : FakeRoomRelay::ClientSecret(name),
+                                   host},
+                                  now);
+            due_[me] = now;
+        };
+        tell(pair.first, pair.second, true);
+        news_.emplace(now + 80ms, [=] { tell(pair.second, pair.first, false); });
+    }
     void Play(Player& p, PlayerId to) {
         std::vector<u8> packet(200, 0x5a);
         const u32 number = ++numbers_[{p.id, to}];
@@ -264,6 +357,13 @@ private:
         });
     }
 
+    struct ServerRoom {
+        std::string name;
+        Clock::time_point at{};
+        bool opening = false;
+    };
+    std::map<std::pair<PlayerId, PlayerId>, ServerRoom> asked_;
+    u16 next_socket_ = 6000;
     std::map<PlayerId, Clock::time_point> due_;
     std::multimap<Clock::time_point, std::function<void()>> news_;
     std::map<std::pair<PlayerId, PlayerId>, u32> numbers_;
@@ -697,6 +797,340 @@ TEST(Links, TheServersTicketsAreTheOnesARelayExpects) {
     };
     EXPECT_EQ(hex(key), "2b9cb50b917a6bca7075164528e598c43a277fb5e2e1e497f433bdf84e2bd931");
     EXPECT_EQ(hex(MakeRelayTicket(key, 70000, 1800000000)), "352553901b7e442ffa308e7b629ee0a1");
+}
+
+// ---- the room on the hosted relay ----------------------------------------------------------------
+
+TEST(HostedRoom, IsForWhoNothingElseBringsTogether) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.Host();
+    Both(w, true);
+    const auto met = w.now;
+    w.Meet(1, 2);
+    w.Run(8s);
+    for (const auto& [me, other] : {std::pair{1u, 2u}, std::pair{2u, 1u}}) {
+        const auto first = w.First(w.Of(me), other);
+        ASSERT_TRUE(first) << "player " << me;
+        EXPECT_GT(Ms(*first - met), 2500) << "asked for before the others had a chance";
+        EXPECT_LT(Ms(*first - met), 4000);
+        EXPECT_LT(Ms(w.Silence(w.Of(me), other, *first)), 60);
+        const auto state = w.Of(me).links->GetState(other, w.now);
+        EXPECT_TRUE(state->connected && state->relayed && state->hosted) << state->route;
+    }
+    EXPECT_EQ(w.rooms_opened, 1);
+    // Whoever is done leaves, and the relay need not wait for them.
+    w.together.clear();
+    Both(w, false);
+    w.Of(1).links->Close(2, w.now);
+    w.Of(2).links->Close(1, w.now);
+    w.Run(12s);
+    EXPECT_EQ(w.hosted->Connections(), 0u);
+    EXPECT_TRUE(w.Of(1).rooms.empty() && w.Of(2).rooms.empty());
+    w.Run(30s);
+    EXPECT_EQ(w.rooms_opened, 1);
+}
+
+TEST(HostedRoom, IsNotAskedForWhileAnythingElseDoes) {
+    for (const int relays : {0, 1}) {
+        World w;
+        const Router closed = relays == 0 ? Router::PortRestricted : Router::Symmetric;
+        TwoHomes(w, closed, closed, relays);
+        w.Host();
+        Both(w, true);
+        w.Meet(1, 2);
+        w.Run(20s);
+        // Nor for a pause of the line that is soon over.
+        for (const auto pause : {500ms, 1200ms, 1800ms}) {
+            w.net.Unplug(HomeA, true);
+            w.Run(pause);
+            w.net.Unplug(HomeA, false);
+            w.Run(10s);
+        }
+        EXPECT_EQ(w.rooms_opened, 0);
+        EXPECT_TRUE(w.Of(1).links->GetState(2, w.now)->connected);
+    }
+}
+
+TEST(HostedRoom, IsLeftOnceThereIsAPlayersRelay) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.Host();
+    Both(w, true);
+    w.Meet(1, 2);
+    w.Run(10s);
+    ASSERT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+    w.Add(3, "10.0.5.2", HomeR);
+    w.Relay(3);
+    const auto then = w.now;
+    w.Run(40s);
+    for (const auto& [me, other] : {std::pair{1u, 2u}, std::pair{2u, 1u}}) {
+        const auto state = w.Of(me).links->GetState(other, w.now);
+        EXPECT_TRUE(state->relayed && !state->hosted) << state->route;
+        EXPECT_LT(Ms(w.Silence(w.Of(me), other, then)), 100);
+    }
+    EXPECT_EQ(w.hosted->Connections(), 0u);
+    // The relay goes: the room is asked for again, and at once.
+    w.net.Unplug(HomeR, true);
+    const auto gone = w.now;
+    w.Run(15s);
+    EXPECT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+    EXPECT_LT(Ms(w.Silence(w.Of(1), 2, gone)), 4000);
+    EXPECT_LT(Ms(w.Silence(w.Of(2), 1, gone)), 4000);
+    EXPECT_EQ(w.rooms_opened, 2);
+}
+
+TEST(HostedRoom, CarriesTheLargestPacketsAndLosesNothingOfThem) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.Host();
+    w.hosted->merges = true;
+    w.Meet(1, 2);
+    w.Run(6s);
+    ASSERT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+    for (const PlayerId me : {1u, 2u}) {
+        for (size_t size = 1; size <= 1500; size += size < 940 ? 91 : 1) {
+            std::vector<u8> packet(size);
+            for (size_t i = 0; i < size; ++i) {
+                packet[i] = static_cast<u8>(i * 7 + size);
+            }
+            w.Of(me).links->Send(3 - me, packet, true, w.now);
+            w.Run(200ms);
+            const auto& got = w.Of(3 - me).got;
+            ASSERT_FALSE(got.empty()) << size;
+            ASSERT_EQ(got.back().packet, packet) << size << " bytes from player " << me;
+        }
+    }
+    EXPECT_EQ(w.hosted->refused_size, 0);
+    EXPECT_LE(w.hosted->largest, 1023u);
+}
+
+// As when the title sends again all that a pause of the line lost.
+TEST(HostedRoom, CarriesManyLargePacketsAtOnceThoughTheyOvertakeEachOther) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.net.link = {.delay = 28ms, .jitter = 15ms};
+    w.Host();
+    w.Meet(1, 2);
+    w.Run(6s);
+    for (const PlayerId me : {1u, 2u}) {
+        Player& to = w.Of(3 - me);
+        to.got.clear();
+        for (u8 n = 0; n < 12; ++n) {
+            w.Of(me).links->Send(3 - me, std::vector<u8>(1040, n), true, w.now);
+        }
+        w.Run(300ms);
+        std::set<u8> arrived;
+        for (const auto& g : to.got) {
+            ASSERT_EQ(g.packet.size(), 1040u);
+            EXPECT_TRUE(std::ranges::all_of(g.packet, [&](u8 b) { return b == g.packet[0]; }));
+            arrived.insert(g.packet[0]);
+        }
+        EXPECT_EQ(arrived.size(), 12u) << "from player " << me;
+    }
+}
+
+TEST(HostedRoom, HoldsOverABadLine) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.net.link = {.delay = 90ms, .jitter = 30ms, .loss = 0.1, .twice = 0.05};
+    w.Host();
+    Both(w, true);
+    const auto met = w.now;
+    w.Meet(1, 2);
+    w.Run(120s);
+    for (const auto& [me, other] : {std::pair{1u, 2u}, std::pair{2u, 1u}}) {
+        const auto first = w.First(w.Of(me), other);
+        ASSERT_TRUE(first);
+        EXPECT_LT(Ms(*first - met), 7000);
+        EXPECT_LT(Ms(w.Silence(w.Of(me), other, *first)), 400);
+    }
+    EXPECT_EQ(w.rooms_opened, 1);
+}
+
+TEST(HostedRoom, IsReplacedWhenTheRelayDies) {
+    for (const bool forgets : {true, false}) { // it starts again, or falls silent
+        World w;
+        TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+        w.Host();
+        Both(w, true);
+        w.Meet(1, 2);
+        w.Run(8s);
+        ASSERT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+        const auto then = w.now;
+        w.hosted->Restart();
+        if (!forgets) {
+            w.hosted->deaf = true;
+            w.Run(3s);
+            w.hosted->deaf = false;
+            w.hosted->mute_until = w.now + 1s; // those who ask it in time would hear that it forgot them
+            w.Run(1s);
+        }
+        w.Run(20s);
+        EXPECT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+        EXPECT_LT(Ms(w.Silence(w.Of(1), 2, then)), forgets ? 2500 : 6000);
+        EXPECT_LT(Ms(w.Silence(w.Of(2), 1, w.now - 3s)), 60);
+    }
+}
+
+TEST(HostedRoom, OfARelayThatDoesNotAnswerIsGivenUpWithoutHarm) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.Host();
+    w.hosted->deaf = true;
+    Both(w, true);
+    w.Meet(1, 2);
+    w.Run(120s);
+    EXPECT_FALSE(w.Of(1).links->GetState(2, w.now)->connected);
+    EXPECT_LT(w.rooms_opened, 20);
+    const int asked = w.rooms_asked;
+    w.Run(1800s);
+    EXPECT_LT(w.rooms_asked - asked, 20) << "it does not go on asking as if nothing were wrong";
+    w.hosted->deaf = false;
+    w.Run(310s);
+    EXPECT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+}
+
+TEST(HostedRoom, WithNobodyElseInItIsNotWaitedInForever) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.Host();
+    Both(w, true);
+    // Only one of the two hears of the first room.
+    w.server_opens_rooms = false;
+    w.hosted->AddRoom("half");
+    w.Meet(1, 2);
+    w.Run(1s);
+    w.Of(1).links->SetRoom(
+        2, {w.hosted_at, "half", FakeRoomRelay::HostSecret("half"), true}, w.now);
+    w.Run(5s);
+    EXPECT_EQ(w.hosted->Connections(), 1u);
+    w.Run(10s);
+    EXPECT_EQ(w.hosted->Connections(), 0u);
+    EXPECT_TRUE(w.Of(1).rooms.empty());
+    w.server_opens_rooms = true;
+    w.Run(35s);
+    EXPECT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+    EXPECT_TRUE(w.Of(2).links->GetState(1, w.now)->hosted);
+    EXPECT_LT(Ms(w.Silence(w.Of(1), 2, w.now - 5s)), 60);
+}
+
+// Whoever learns the room's name can come into it: the relay lets them.
+TEST(HostedRoom, AStrangerInItChangesNothing) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.net.AddHome("10.0.9", "203.0.113.99", Router::Open);
+    w.Host();
+    Both(w, true);
+    w.Meet(1, 2);
+    w.Run(2500ms);
+    // Before the player who is waited for, and louder.
+    const Endpoint stranger = Endpoint::IPv4("10.0.9.2", 4444);
+    const Endpoint seen_as = Endpoint::IPv4("203.0.113.99", 4444);
+    std::unique_ptr<Core::Net::LiteNetClient> client;
+    const auto then = w.now;
+    for (int i = 0; i < 1500; ++i) {
+        w.Run(10ms);
+        if (w.rooms_opened == 1 && !client) {
+            client = std::make_unique<Core::Net::LiteNetClient>(
+                w.hosted_at, "PurrNet", 77,
+                Core::Net::LiteNetClient::Callbacks{
+                    .send = [&](std::span<const u8> p) { w.net.Send(stranger, w.hosted_at, p, w.now); },
+                    .connected =
+                        [&] {
+                            const std::string who = "{\"roomName\":\"room-1\",\"clientSecret\":\"" +
+                                                    FakeRoomRelay::ClientSecret("room-1") + "\"}";
+                            client->SendReliable(
+                                {reinterpret_cast<const u8*>(who.data()), who.size()}, w.now);
+                        },
+                    .received = [](std::span<const u8>, bool) {}});
+        }
+        if (client) {
+            for (const u8 kind : {0xC0, 0xC1, 0xC2}) { // whole, and halves with the numbers in use
+                for (u8 number = 0; number < 3; ++number) {
+                    client->SendUnreliable(std::vector<u8>{4, kind, number, 0, 0xA1, 1, 2, 3, 4, 5});
+                }
+            }
+            client->Tick(w.now);
+        }
+        w.to_stranger = [&](std::span<const u8> p) { client->Receive(p, w.now); };
+        w.stranger = stranger;
+    }
+    EXPECT_NE(w.hosted->ConnectionOf(seen_as), 0u) << "they are in the room";
+    for (const auto& [me, other] : {std::pair{1u, 2u}, std::pair{2u, 1u}}) {
+        const auto first = w.First(w.Of(me), other);
+        ASSERT_TRUE(first);
+        EXPECT_LT(Ms(*first - then), 2500);
+        EXPECT_LT(Ms(w.Silence(w.Of(me), other, *first)), 60);
+        EXPECT_TRUE(w.Of(me).links->GetState(other, w.now)->hosted);
+        std::vector<u8> large(1400, 7);
+        w.Of(me).links->Send(other, large, true, w.now);
+        w.Run(300ms);
+        EXPECT_TRUE(std::ranges::any_of(w.Of(other).got,
+                                        [&](const auto& g) { return g.packet == large; }));
+    }
+    EXPECT_EQ(w.rooms_opened, 1);
+}
+
+// A router that loses the larger packets of one side only: the other sees nothing wrong.
+TEST(HostedRoom, IsNotLeftByOneWhileTheOtherNeedsIt) {
+    World w;
+    TwoHomes(w, Router::Open, Router::Open, 0);
+    w.Host();
+    Both(w, true);
+    w.Meet(1, 2);
+    w.Run(5s);
+    w.lost = [&](const Player& p, std::span<const u8> packet) {
+        return p.id == 1 && packet[0] == static_cast<u8>(PacketKind::Data);
+    };
+    const auto then = w.now;
+    w.Run(28s); // after 30 s it is tried again
+    EXPECT_EQ(w.rooms_opened, 1);
+    EXPECT_LT(Ms(w.Silence(w.Of(2), 1, then + 5s)), 60);
+    EXPECT_LT(Ms(w.Silence(w.Of(1), 2, then)), 100);
+}
+
+// Whoever is on the relay can put anything into the room.
+TEST(HostedRoom, TellsNobodyAnythingAndBelievesNothing) {
+    World w;
+    TwoHomes(w, Router::Symmetric, Router::Symmetric, 0);
+    w.Host();
+    std::vector<std::vector<u8>> seen;
+    const auto carry = w.hosted->send;
+    w.hosted->send = [&](const Endpoint& to, std::span<const u8> packet) {
+        std::vector<u8> copy(packet.begin(), packet.end());
+        carry(to, copy);
+        if (copy.size() > 40) {
+            seen.push_back(copy);
+            carry(to, copy); // once more
+            copy[copy.size() / 2] ^= 1;
+            carry(to, copy); // and changed
+        }
+    };
+    Both(w, true);
+    w.Meet(1, 2);
+    w.Run(10s);
+    ASSERT_TRUE(w.Of(1).links->GetState(2, w.now)->hosted);
+    std::set<u32> numbers;
+    for (const auto& g : w.Of(1).got) {
+        u32 number;
+        std::memcpy(&number, g.packet.data(), 4);
+        EXPECT_TRUE(numbers.insert(number).second) << "delivered twice";
+        EXPECT_TRUE(std::all_of(g.packet.begin() + 4, g.packet.end(), [](u8 b) { return b == 0x5a; }));
+    }
+    const std::vector<u8> title(16, 0x5a);
+    for (const auto& packet : seen) {
+        EXPECT_TRUE(std::ranges::search(packet, title).empty()) << "the relay reads the title's packets";
+    }
+}
+
+TEST(HostedRoom, IsOnlyOneThatCanBeNamedInItsMessage) {
+    const Endpoint relay = Endpoint::IPv4("198.51.100.20", 7778);
+    EXPECT_TRUE(Usable(RoomOffer{relay, "project.fzh-1", "abc", true}));
+    EXPECT_FALSE(Usable(RoomOffer{relay, "a\",\"clientSecret\":\"x", "abc", true}));
+    EXPECT_FALSE(Usable(RoomOffer{relay, "a", "b\\", true}));
+    EXPECT_FALSE(Usable(RoomOffer{relay, "", "b", true}));
+    EXPECT_FALSE(Usable(RoomOffer{Endpoint::IPv4("198.51.100.20", 0), "a", "b", true}));
 }
 
 TEST(Links, ARelayServesOnlyWhoShowsATicketAndOnlySoMany) {

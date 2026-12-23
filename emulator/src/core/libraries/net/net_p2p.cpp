@@ -662,7 +662,51 @@ std::optional<P2PPlayerState> GetP2PPlayerState(P2PAddress player) {
         return std::nullopt;
     }
     const auto link = state.transport->PlayerState(*id);
-    return link ? std::optional{P2PPlayerState{link->connected, link->relayed}} : std::nullopt;
+    return link ? std::optional{P2PPlayerState{link->connected, link->relayed, link->hosted}}
+                : std::nullopt;
+}
+
+std::vector<P2PWantedRoom> TakeP2PWantedRooms() {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    std::vector<P2PWantedRoom> wanted;
+    if (state.transport) {
+        for (auto& room : state.transport->TakeWantedRooms()) {
+            wanted.push_back({room.id, std::move(room.last)});
+        }
+    }
+    return wanted;
+}
+
+void SetP2PRoom(u64 account_id, const std::string& relay, u16 port, const std::string& room,
+                const std::string& secret, bool is_host) {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* found = nullptr;
+    if (!Host::Initialize() || getaddrinfo(relay.c_str(), nullptr, &hints, &found) != 0 ||
+        found == nullptr) {
+        LOG_ERROR(Lib_Net, "The hosted relay's name '{}' leads nowhere", relay);
+        return;
+    }
+    const u32 addr = reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(found);
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (state.transport) {
+        state.transport->SetRoom(Player(account_id), {.relay = MakeEndpoint(addr, sceNetHtons(port)),
+                                                      .name = room,
+                                                      .secret = secret,
+                                                      .host = is_host});
+    }
+}
+
+void LeaveP2PRooms() {
+    auto& state = P2PStateInstance();
+    std::scoped_lock lock{state.mutex};
+    if (state.transport) {
+        state.transport->LeaveRooms();
+    }
 }
 
 void SetP2PServer(u32 addr, u16 port) {

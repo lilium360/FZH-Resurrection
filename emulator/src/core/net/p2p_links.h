@@ -5,7 +5,8 @@
 // (PlayerId); here that becomes real addresses: the one inside the same home, the public one, an
 // IPv6 one, or a relay that a third player serves. All are tried at once and the best one that
 // answers is used. It is asked all along, and when it stops answering another takes its place within
-// a second, without the title noticing.
+// a second, without the title noticing. When none answers, a room on a hosted relay is asked for
+// (p2p_room.h) and left again once something better is there.
 //
 // No sockets and no clock of its own: the transport hands packets in and out and says what time it
 // is, under its lock.
@@ -24,6 +25,7 @@
 
 #include "core/net/p2p_endpoint.h"
 #include "core/net/p2p_relay.h"
+#include "core/net/p2p_room.h"
 #include "core/net/p2p_seal.h"
 
 namespace Core::Net::P2P {
@@ -50,6 +52,11 @@ struct LinksConfig {
     // The way in use stopped answering: our own public address may have changed.
     std::function<void()> on_trouble;
     std::function<u32()> unix_time;
+    // A room has a socket of its own, for as long as it lasts: the relay tells rooms apart by where
+    // the packets come from. Without them there are no rooms.
+    std::function<void(PlayerId, const Endpoint& relay)> open_room = {};
+    std::function<void(PlayerId, std::span<const u8>)> send_room = {};
+    std::function<void(PlayerId)> close_room = {};
 };
 
 class Links {
@@ -86,12 +93,24 @@ public:
     void SetRelays(const std::vector<RelayOffer>& relays, Clock::time_point now);
     std::vector<PlayerId> ReachableRelays(Clock::time_point now) const;
     void ServeRelay(const std::optional<SecretKey>& key);
+    // The players that nothing leads to: the server is to open a room on the hosted relay for each.
+    // One is named again after a while, should no room come of it, with the last one that did.
+    struct WantedRoom {
+        PlayerId id = 0;
+        std::string last;
+    };
+    std::vector<WantedRoom> TakeWantedRooms(Clock::time_point now);
+    void SetRoom(PlayerId id, const RoomOffer& offer, Clock::time_point now);
+    void LeaveRooms();
+    // What came in on the room's socket.
+    void ReceiveRoom(PlayerId id, std::span<const u8> packet, Clock::time_point now);
     // Opens our router for a player about to use the relay we serve.
     void Punch(const Endpoint& to);
 
     struct State {
         bool connected = false; // a way answers
         bool relayed = false;   // or was, if none answers now
+        bool hosted = false;    // by the hosted relay
         std::optional<Clock::duration> rtt;
         std::string route; // for the log
         // Since when it has been looked for in vain.
@@ -105,6 +124,9 @@ public:
     }
 
 private:
+    // Of the way through the room: no player has this number.
+    static constexpr PlayerId Hosted = 0xffffffff;
+
     struct Path {
         PlayerId relay = 0; // 0: direct
         Endpoint address;   // direct only
@@ -119,6 +141,9 @@ private:
         std::optional<Clock::time_point> deaf_until;
         bool IsRelay() const {
             return relay != 0;
+        }
+        bool IsHosted() const {
+            return relay == Hosted;
         }
     };
     struct SentProbe {
@@ -165,6 +190,17 @@ private:
         Clock::time_point searching_since{};
         Clock::time_point last_trouble{};
         const Path* logged = nullptr;
+        // The room, and since when it was needed or could be spared.
+        std::unique_ptr<Room> room;
+        std::optional<Clock::time_point> lost_since;
+        std::optional<Clock::time_point> spare_since;
+        std::optional<Clock::time_point> room_used; // by the other's title
+        bool room_worked = false; // it brought the two together
+        Clock::time_point room_good{}; // when the other last answered through it, or it was new
+        std::optional<Clock::time_point> room_asked;
+        int rooms_asked = 0;
+        std::string last_room;
+        bool room_open = false; // as last logged
     };
     struct Relay {
         RelayOffer offer;
@@ -185,13 +221,14 @@ private:
     Path& Learn(Link& link, PlayerId relay, const Endpoint& address);
     void Forget(Link& link, const std::function<bool(const Path&)>& which);
 
-    void Inner(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+    // False for a packet that the player whose it says it is did not seal.
+    bool Inner(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                Clock::time_point now);
-    void OnProbe(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+    bool OnProbe(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                  Clock::time_point now);
-    void OnAnswer(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+    bool OnAnswer(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                   Clock::time_point now);
-    void OnData(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
+    bool OnData(std::span<const u8> packet, PlayerId relay, const Endpoint& from,
                 Clock::time_point now);
     // The other player's session knows of ours: it is no recording of an older one.
     void Prove(Link& link, u64 session);
@@ -215,6 +252,8 @@ private:
     void TickRelays(Clock::time_point now, Clock::time_point& next);
     void UpdateRelayPaths(Link& link, Clock::time_point now);
     Relay* RelayFrom(const Endpoint& address);
+    void TickRoom(PlayerId id, Link& link, Clock::time_point now, Clock::time_point& next);
+    void LeaveRoom(PlayerId id, Link& link, const char* why);
 
     const LinksConfig config_;
     PlayerId self_ = 0;
@@ -224,6 +263,7 @@ private:
     RelayService service_;
     bool relay_only_ = false;
     bool needs_tick_ = false;
+    Clock::time_point room_now_{};
     std::random_device random_;
     u64 Random();
 };
