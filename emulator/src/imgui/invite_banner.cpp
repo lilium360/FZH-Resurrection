@@ -74,6 +74,8 @@ struct Strings {
     // A message dialog of the game; its text and choices are the game's.
     const char* message_accept_keys = "Cross";
     const char* message_decline_keys = "Circle";
+    const char* message_accept_key = "Enter";
+    const char* message_decline_key = "Esc";
     // The friends to invite, picked in the headset.
     const char* picker_title = "Invite friends";
     const char* picker_count = "{} of {} selected";
@@ -151,6 +153,7 @@ struct Content {
     Answer result = Answer::None;
     bool focused = false;
     bool xr_hints = false;
+    bool key_hints = false; // the keyboard's, before the others
     Kind kind = Kind::Invitation;
     Message message;
     Picker picker;
@@ -251,9 +254,12 @@ void PaintMessage(Canvas& c, const Content& k, Hits& hits) {
     constexpr float chip_h = 26.0f;
     constexpr float row_gap = 7.0f;
     const float right = PanelW - PadX;
-    const char* accept_keys = k.xr_hints ? Text.xr_accept_keys_focused : Text.message_accept_keys;
-    const char* decline_keys =
-        k.xr_hints ? Text.xr_decline_keys_focused : Text.message_decline_keys;
+    const char* accept_keys = k.key_hints  ? Text.message_accept_key
+                              : k.xr_hints ? Text.xr_accept_keys_focused
+                                           : Text.message_accept_keys;
+    const char* decline_keys = k.key_hints  ? Text.message_decline_key
+                               : k.xr_hints ? Text.xr_decline_keys_focused
+                                            : Text.message_decline_keys;
     const bool accept = !m.accept_label.empty();
     const bool decline = !m.decline_label.empty();
     const auto row_width = [&](const char* keys, const std::string& label) {
@@ -1559,6 +1565,7 @@ Answer DrawDesktop(int* row) {
         Advance(now);
         v = ViewAt(now);
         content = g.content;
+        content.key_hints = content.message.keys_on_window;
         online_id = g.online_id;
         phase = g.phase;
         in_phase = Seconds(g.since, now);

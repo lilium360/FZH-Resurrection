@@ -3,7 +3,6 @@
 
 #include "layer.h"
 
-#include <atomic>
 #include <chrono>
 #include <utility>
 #include <SDL3/SDL_events.h>
@@ -17,6 +16,7 @@
 #include "core/emulator_state.h"
 #include "core/libraries/net/net_game_connection.h"
 #include "imgui/imgui_std.h"
+#include "imgui/invitation_prompt_layer.h"
 #include "imgui_internal.h"
 #include "options.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -34,18 +34,7 @@ using L = ::Core::Devtools::Layer;
 
 static bool show_simple_fps = false;
 static bool visibility_toggled = false;
-static std::atomic<bool> show_quit_window = false;
-// The question was not asked for (Overlay::HoldQuit): since when it is there, 0 when it is not, and
-// when the window was last asked to close. Milliseconds of the steady clock.
-static std::atomic<s64> quit_held_since = 0;
-static constexpr s64 QuitHeldFor = 20'000;
-static constexpr s64 SameRequestFor = 700; // a key held down or a double click
-
-static s64 SteadyMilliseconds() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-        .count();
-}
+static bool show_quit_window = false;
 
 static bool show_volume = false;
 static float volume_start_time;
@@ -466,12 +455,7 @@ void L::Draw() {
         PopFont();
     }
 
-    if (quit_held_since != 0 && SteadyMilliseconds() - quit_held_since > QuitHeldFor) {
-        quit_held_since = 0;
-    }
-    if (show_quit_window || quit_held_since != 0) {
-        // The player may be in the middle of the match, a gamepad in hands: its buttons play.
-        const bool held = quit_held_since != 0;
+    if (show_quit_window) {
         ImVec2 center = ImGui::GetMainViewport()->GetCenter();
         ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
@@ -479,27 +463,18 @@ void L::Draw() {
                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration |
                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
             SetWindowFontScale(1.5f);
-            if (const size_t guests = Libraries::Net::GameConnection::Guests()) {
-                Overlay::TextCentered(
-                    guests == 1 ? std::string{"1 player is in the match you host."}
-                                : fmt::format("{} players are in the match you host.", guests));
-                Overlay::TextCentered("If you quit, the match ends for them too.");
-                NewLine();
-            }
             Overlay::TextCentered("Are you sure you want to quit?");
             NewLine();
-            Text(held ? "Press Escape to cancel" : "Press Escape or Circle/B button to cancel");
-            Text(held ? "Press Enter or close the window again to quit"
-                      : "Press Enter or Cross/A button to quit");
+            Text("Press Escape or Circle/B button to cancel");
+            Text("Press Enter or Cross/A button to quit");
 
             if (IsKeyPressed(ImGuiKey_Escape, false) ||
-                (!held && IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
+                (IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
                 show_quit_window = false;
-                quit_held_since = 0;
             }
 
             if (IsKeyPressed(ImGuiKey_Enter, false) ||
-                (!held && IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) {
+                (IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) {
                 SDL_Event event;
                 SDL_memset(&event, 0, sizeof(event));
                 event.type = SDL_EVENT_QUIT;
@@ -554,26 +529,39 @@ void SetSimpleFps(bool enabled) {
     visibility_toggled = true;
 }
 
-void ToggleQuitWindow() {
-    show_quit_window = !show_quit_window;
-}
-
-bool HoldQuit() {
-    static s64 last_request = 0; // only the window's thread comes here
+// Names the players whose match would end. False when there are none.
+static bool AskHostToQuit() {
     const size_t guests = Libraries::Net::GameConnection::Guests();
     if (guests == 0) {
         return false;
     }
-    const s64 now = SteadyMilliseconds();
-    const bool same_request = now - std::exchange(last_request, now) < SameRequestFor;
-    const s64 since = quit_held_since;
-    if (since != 0 && now - since <= QuitHeldFor) {
-        return same_request;
-    }
     LOG_INFO(Frontend, "Asked to close with {} players in this one's match: the player is asked",
              guests);
-    quit_held_since = now;
+    ImGui::InvitationPrompt::AskToQuit(
+        (guests == 1 ? std::string{"1 player is in the match you host."}
+                     : fmt::format("{} players are in the match you host.", guests)) +
+        "\nIf you quit, the match ends for them too.");
     return true;
+}
+
+void ToggleQuitWindow() {
+    if (!show_quit_window && AskHostToQuit()) {
+        return;
+    }
+    show_quit_window = !show_quit_window;
+}
+
+bool HoldQuit() {
+    using Clock = std::chrono::steady_clock;
+    // Of a key held down or a double click.
+    constexpr auto SameRequest = std::chrono::milliseconds{700};
+    static Clock::time_point last_request{}; // only the window's thread comes here
+    const auto now = Clock::now();
+    const bool same = now - std::exchange(last_request, now) < SameRequest;
+    if (ImGui::InvitationPrompt::AsksToQuit()) {
+        return same;
+    }
+    return AskHostToQuit();
 }
 
 void ShowVolume() {

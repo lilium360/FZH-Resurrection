@@ -50,11 +50,12 @@ namespace {
 std::atomic<u64> g_next_banner_id{0};
 
 // The player cannot see the window's dialog in the headset: it is shown on the banner there.
-// SHADPS4_DBG_MSG_BANNER=1 does the same without one, for tests.
+// SHADPS4_DBG_MSG_BANNER does the same without one, for tests: 1 as for a gamepad, 2 as for the
+// headset's controllers.
 bool BannerWanted() {
     static const bool forced = [] {
         const char* value = std::getenv("SHADPS4_DBG_MSG_BANNER");
-        return value != nullptr && value[0] == '1';
+        return value != nullptr && (value[0] == '1' || value[0] == '2');
     }();
 #ifdef ENABLE_OPENXR_HOST
     if (Core::Vr::OpenXrHost::Instance().IsShowing()) {

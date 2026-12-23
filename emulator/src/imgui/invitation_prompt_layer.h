@@ -62,6 +62,13 @@ ImGui::InviteBanner::Answer TakeMessageAnswer(u64 id);
 // The message `id` closed, answered or not: it leaves the banner. Thread-safe.
 void EndMessage(u64 id);
 
+// The player is asked whether to quit, before anything else on the banner and in place of a dialog
+// of the game. In the headset A (Cross on a gamepad) quits and B (Circle) does not, once the
+// question has been there for a moment: a press meant for the game must not end it. On the window
+// Enter, Esc or a click. Left alone for a while it goes. Registers the layer. Thread-safe.
+void AskToQuit(std::string text);
+bool AsksToQuit();
+
 // News for the player, in the headset and on the window for a while, when nothing else is on show.
 // The game keeps its buttons. Registers the layer. Thread-safe.
 void ShowNotice(std::string text);
