@@ -3604,9 +3604,19 @@ static void SlungGunCopy(u64 world, u64 pawn, u64 body) {
     static bool shown = false;
     static bool failed = false;
     if (world != done_world || done_gen != g_world_gen) {
+        if (world == done_world) {
+            // Another character in the same map: the last one's copies are still in it, and its gun
+            // is hidden.
+            for (const SlungPart& p : parts) {
+                Pieces::Destroy(p.copy);
+                if (shown && p.was_visible && StillThere(p.real)) {
+                    reinterpret_cast<Pieces::VisibilityFn>(0x801d2b8d0ULL)(p.real.at, 1, 1);
+                }
+            }
+        }
         done_world = world;
         done_gen = g_world_gen;
-        parts.clear(); // the old world's, never touched again
+        parts.clear(); // another world's went with it, never touched again
         gun_kept = {};
         shown = false;
         failed = false;
@@ -3862,6 +3872,11 @@ static void OtherWeaponOnBody(u64 world, u64 pawn) {
     static Core::Vr::Vec3 grip_at{}, barrel{};
     static u64 failed_for = 0;
     if (world != done_world || done_gen != g_world_gen) {
+        if (world == done_world) {
+            for (const OtherPart& p : parts) { // as in SlungGunCopy
+                Pieces::Destroy(p.copy);
+            }
+        }
         done_world = world;
         done_gen = g_world_gen;
         parts.clear();
@@ -4193,9 +4208,15 @@ static void EquipmentOnBody(u64 world, u64 pawn, u64 body) {
     static u32 done_gen = 0;
     static std::array<SlotPiece, 2> slots{};
     if (world != done_world || done_gen != g_world_gen) {
+        if (world == done_world) {
+            for (const SlotPiece& s : slots) { // as in SlungGunCopy
+                Pieces::Destroy(s.piece);
+                Pieces::Destroy(s.detonator);
+            }
+        }
         done_world = world;
         done_gen = g_world_gen;
-        slots = {}; // the old world's pieces went with it
+        slots = {}; // another world's pieces went with it
         LOG_INFO(Lib_Move, "VR mode: the map is {}", GunSounds::ObjectName(world));
     }
     if (pawn < 0x1000000000ULL || !Readable(pawn, 0x1ea0) || body < 0x1000000000ULL ||
@@ -4812,6 +4833,12 @@ static void ShellInHand(u64 world, u64 pawn, u64 body) {
     static bool loaded = false, failed = false, shown = false;
     static int told_row = -1;
     if (world != done_world || done_gen != g_world_gen) {
+        if (world == done_world) {
+            Pieces::Destroy(shell); // as in SlungGunCopy
+            for (const Kept& piece : row) {
+                Pieces::Destroy(piece);
+            }
+        }
         done_world = world;
         done_gen = g_world_gen;
         shell = {};
@@ -5574,12 +5601,131 @@ static void FreeGunArm(float* f, const Core::Vr::DeviceState& real,
     }
 }
 
+// ---- Whose character it is ----
+// The arm hook runs for every character with arms of its own: ours and, in a match with friends,
+// theirs. How far the gun hand is from the head does not tell them apart (live, 23 Dec: two players
+// taken for ours in turn, 613 times in 53 s, each time with new pieces on the body). Ours is the one
+// whose controller belongs to a player at this PC, as the engine tells it: on a guest's PC the others
+// have no controller, on the host's theirs belongs to a connection.
+
+// The class called `name` among `object`'s own and its bases, or 0. A class lists its bases at +0x88,
+// each as the address of that base's +0x88, and says at +0x90 how many there are, less one (the
+// game's own checks read them so, 0x37af6b5).
+static u64 ClassNamed(u64 object, u64 name) {
+    if (object < 0x1000000000ULL || !Readable(object, 0x18)) {
+        return 0;
+    }
+    const u64 cls = *reinterpret_cast<const u64*>(object + 0x10);
+    if (cls < 0x1000000000ULL || !Readable(cls, 0x98)) {
+        return 0;
+    }
+    const u64 bases = *reinterpret_cast<const u64*>(cls + 0x88);
+    const s32 last = *reinterpret_cast<const s32*>(cls + 0x90);
+    if (last < 0 || last > 64 || !Readable(bases, (static_cast<u64>(last) + 1) * 8)) {
+        return 0;
+    }
+    for (s32 i = last; i >= 0; --i) {
+        const u64 base = reinterpret_cast<const u64*>(bases)[i] - 0x88;
+        if (base < 0x1000000000ULL || !Readable(base, 0x20)) {
+            return 0;
+        }
+        if (*reinterpret_cast<const u64*>(base + 0x18) == name) {
+            return base;
+        }
+    }
+    return 0;
+}
+
+// Whether the pawn's controller (+0x350) is a PlayerController whose Player, found by name, is a
+// LocalPlayer. A friend's on the host has a net connection there.
+static bool PlayedHere(u64 pawn) {
+    static const u64 controller_name = Pieces::Name(u"PlayerController");
+    static const u64 local_name = Pieces::Name(u"LocalPlayer");
+    static bool looked = false;
+    static u32 player_at = 0;
+    const u64 controller = *reinterpret_cast<const u64*>(pawn + 0x350);
+    const u64 cls = ClassNamed(controller, controller_name);
+    if (cls == 0) {
+        return false;
+    }
+    if (!looked) {
+        looked = true;
+        const u64 prop = reinterpret_cast<Pieces::FindFast>(0x8007e89e0ULL)(
+            0, cls, Pieces::Name(u"Player"), false, false, 0, 0);
+        if (prop >= 0x1000000000ULL && Readable(prop, 0x48) &&
+            *reinterpret_cast<const u64*>(prop + 0x20) == cls &&
+            *reinterpret_cast<const u32*>(prop + 0x34) == 8) {
+            const u32 at = *reinterpret_cast<const u32*>(prop + 0x44);
+            player_at = at >= 0x28 && at < 0x1000 && at % 8 == 0 ? at : 0;
+        }
+        LOG_INFO(Lib_Move, "Our character: a controller's player is {} (+{:#x})",
+                 player_at != 0 ? "found" : "not found", player_at);
+    }
+    return player_at != 0 && Readable(controller + player_at, 8) &&
+           ClassNamed(*reinterpret_cast<const u64*>(controller + player_at), local_name) != 0;
+}
+
+enum class Whose { Ours, SomebodyElse, NotKnown };
+static u64 g_our_pawn_ref = 0; // the anim's weak pointer to our character: index, serial number
+static s64 g_our_pawn_ms = 0;
+static bool g_ours_was_told = false; // PlayedHere has said yes: what it says counts
+
+static Whose WhoseCharacter(u64 anim) {
+    using WeakGet = u64(PS4_SYSV_ABI*)(u64);
+    if (anim < 0x1000000000ULL || !Readable(anim + 0x4d0, 8)) {
+        return Whose::NotKnown;
+    }
+    const u64 pawn = reinterpret_cast<WeakGet>(0x800803df0ULL)(anim + 0x4d0);
+    if (pawn < 0x1000000000ULL || !Readable(pawn, 0x358)) {
+        return Whose::NotKnown;
+    }
+    const u64 ref = *reinterpret_cast<const u64*>(anim + 0x4d0);
+    if (PlayedHere(pawn)) {
+        if (ref != g_our_pawn_ref || !g_ours_was_told) {
+            LOG_INFO(Lib_Move, "Our character: {:#x}, played at this PC", pawn);
+        }
+        g_our_pawn_ref = ref;
+        g_ours_was_told = true;
+        return Whose::Ours;
+    }
+    if (!g_ours_was_told) {
+        return Whose::NotKnown;
+    }
+    // Without a controller for a moment (dead, or a camera is looked through) it is still ours.
+    return ref == g_our_pawn_ref && *reinterpret_cast<const u64*>(pawn + 0x350) == 0
+               ? Whose::Ours
+               : Whose::SomebodyElse;
+}
+
+// While that cannot be told: one character at a time, the first that moves as we do, until it has
+// not been seen for a second.
+static bool TakeForOurs(u64 anim) {
+    if (anim == 0) {
+        return true;
+    }
+    if (g_ours_was_told || !Readable(anim + 0x4d0, 8)) {
+        return false;
+    }
+    const u64 ref = *reinterpret_cast<const u64*>(anim + 0x4d0);
+    const s64 now = RackNowMs();
+    if (g_our_pawn_ref != 0 && ref != g_our_pawn_ref && now - g_our_pawn_ms < 1000) {
+        return false;
+    }
+    g_our_pawn_ref = ref;
+    g_our_pawn_ms = now;
+    return true;
+}
+
 static void PlaceFreeArm(u8* data, u64 anim) {
     auto& runtime = Core::Vr::Runtime::Instance();
     const Core::Vr::DeviceState head = runtime.GetHead();
     const Core::Vr::DeviceState gun = runtime.GetMainHand(); // the gun hand's controller itself
     const Core::Vr::DeviceState hand = runtime.GetOffHand();
     if (head.sequence == 0 || !gun.tracked || !hand.tracked) {
+        return;
+    }
+    const Whose whose = WhoseCharacter(anim);
+    if (whose == Whose::SomebodyElse) {
         return;
     }
     float* f = reinterpret_cast<float*>(data);
@@ -5632,6 +5778,9 @@ static void PlaceFreeArm(u8* data, u64 anim) {
     }
     if (miss > 30.0f || theirs < 1.0f) {
         return; // someone else, or our idea of the space is wrong
+    }
+    if (whose == Whose::NotKnown && !TakeForOurs(anim)) {
+        return;
     }
     g_our_anim.store(anim);
     {
