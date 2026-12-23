@@ -183,8 +183,10 @@ python tools\modpak.py mod 2 20 --server=127.0.0.1 --out <folder>\game\CUSA11182
 ```
 
 Nobody moves the players, and after a few minutes the game removes them for being idle: keep
-`--cut-at` and `--watch` short. `SHADPS4_SHOT_SECONDS=30,200` in the environment makes both emulators save
-a picture every 30 seconds from the 200th on, in `<data>\run<N>\user\screenshots`.
+`--cut-at` and `--watch` short. With `--moving` they take a few steps to and fro, which has carried a
+pair through two whole missions; the game still removed them three minutes into the third.
+`SHADPS4_SHOT_SECONDS=30,200` in the environment makes both emulators save a picture every 30 seconds
+from the 200th on, in `<data>\run<N>\user\screenshots`.
 
 `--emulator <exe>` runs another build and `--server <folder>` another checkout's server, to compare
 two under the same conditions or to try an old one with a new one. Leave the PC alone

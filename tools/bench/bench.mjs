@@ -49,6 +49,8 @@
 //                          both reached the title (default 185: the match is on, and the game has not
 //                          yet removed the two for standing still). Needs a --data folder
 //                          whose mod pak starts a match with two players (docs/testing.md)
+// --moving                 the two of a match take a few steps to and fro. The game still removes them for
+//                          being idle once a single mission goes on for about three minutes
 // --server <folder>        the server of another checkout than this one's server/cloudflare, to try an
 //                          emulator with an older server
 // --emulator               another shadps4.exe than emulator\build\win's
@@ -84,7 +86,7 @@ const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, moving: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
@@ -620,10 +622,12 @@ async function main() {
             }
         };
         if (o.scenario === "match") {
+            // Two steps there, two back, looking a little to the side.
+            const walk = o.moving ? Array.from({ length: (o["cut-at"] + o.watch) / 6 }, (_, i) => [`${130 + i * 6} 1.2 ly=${i % 2 ? 230 : 25}`, `${133 + i * 6} 0.4 rx=${i % 2 ? 60 : 196}`]).flat() : [];
             for (let cycle = 1; cycle <= o.cycles; cycle++) {
                 const pair = await Promise.all([
-                    startPlayer(o, o.guest, path.join(o.out, "guest-input.txt"), inputScript("public-match-second.txt")),
-                    startPlayer(o, o.host, path.join(o.out, "host-input.txt"), inputScript("public-match-first.txt")),
+                    startPlayer(o, o.guest, path.join(o.out, "guest-input.txt"), [...inputScript("public-match-second.txt"), ...walk]),
+                    startPlayer(o, o.host, path.join(o.out, "host-input.txt"), [...inputScript("public-match-first.txt"), ...walk]),
                 ]);
                 started.push(...pair.map((p) => p.pid));
                 await sleep(o["cut-at"] * 1000);
