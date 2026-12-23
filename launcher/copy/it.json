@@ -465,6 +465,8 @@
     ["Fork PC VR Farpoint di shadPS4 (github.com/evertec82/Farpoint)", "GPL-2.0-or-later"],
     ["Il nostro fork di shadPS4, commit {commit} (github.com/lilium360/FZH-Resurrection)", "GPL-2.0-or-later"],
     ["shadNet (github.com/shadps4-emu/shadNet)", "GPL-2.0-or-later"],
+    ["PurrRelay di PurrNet (github.com/PurrNet/PurrRelay)", "MIT"],
+    ["LiteNetLib (github.com/RevenantX/LiteNetLib)", "MIT"],
     ["Tauri", "MIT OR Apache-2.0"],
     ["Dear ImGui", "MIT"],
     ["SDL3", "zlib"],
