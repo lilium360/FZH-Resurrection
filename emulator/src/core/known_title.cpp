@@ -1119,7 +1119,8 @@ void Prepare() {
         // match, so a PC with the memory for it gives the game the most there is to give. Not in
         // tests that run three games on one PC.
         const u64 installed = Firewall::InstalledMemoryMb();
-        const bool roomy = installed >= Firewall::RoomyPcMb && !std::getenv("SHADPS4_DBG_LESS_MEMORY");
+        const bool roomy =
+            installed >= Firewall::RoomyPcMb && !std::getenv("SHADPS4_DBG_LESS_MEMORY");
         const s32 extra = roomy ? Firewall::RoomyExtraMb : Firewall::ExtraMemoryMb(pictures);
         if (extra == 0) {
             return;
