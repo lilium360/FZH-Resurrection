@@ -4,7 +4,7 @@ import { AWAY_SECONDS, SILENT_SECONDS } from "../src/connections.js";
 import { Command, ErrorType, Notification, PacketType } from "../src/protocol.js";
 import { decodeBody, hubStub, packet, protoPayload, shadnet } from "./client.js";
 import { closeAll, connect, expectNotification, expectQuiet, loginPayload, newAccount, notification, ok, signIn, sql, userIdOf, waitOffline } from "./helpers.js";
-import { Event, createRoom, expectEvent, joinRoom, leaveRoom, newTitle, num, player, roomEvent } from "./matching-helpers.js";
+import { Event, createRoom, expectEvent, joinRoom, leaveRoom, newTitle, num, player, roomEvent, search } from "./matching-helpers.js";
 
 const FEATURES = 3;
 const HOME = { "CF-Connecting-IP": "198.51.100.1" };
@@ -83,6 +83,20 @@ describe("a dropped connection", () => {
         await leaveRoom(back.client, roomId);
         expectEvent(await roomEvent(guest), { ctxId: 2, event: Event.RoomDestroyed });
         closeAll(back.client, guest);
+    });
+
+    it("hides a room from searches while its host is away, not while a guest is", async () => {
+        const { title, players: [host, guest], roomId } = await lobby();
+        const stranger = await player(title);
+        const found = async () => (await search(stranger)).rooms.map((r) => num(r.roomId));
+        expect(await found()).toEqual([num(roomId)]);
+        await drop(guest);
+        expect(await found()).toEqual([num(roomId)]);
+        await drop(host);
+        expect(await found()).toEqual([]);
+        const back = await comeBack(host);
+        expect(await found()).toEqual([num(roomId)]);
+        closeAll(back.client, stranger);
     });
 
     it("ends the session when the player does not come back in time", async () => {

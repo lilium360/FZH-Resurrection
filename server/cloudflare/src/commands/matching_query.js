@@ -62,7 +62,9 @@ export function searchRoom({ hub, session, reader }) {
             .list(session.matching.keyId)
             .filter((r) => r.worldId === 0 && BigInt(r.lobbyId) === lobbyId);
     }
-    const matches = candidates.filter((r) => roomMatches(r, req));
+    // A host that dropped a moment ago keeps the room, but nobody new can reach it before it is back.
+    const present = (r) => !hub.connections.away.has(r.members.get(r.ownerMemberId)?.userId);
+    const matches = candidates.filter((r) => roomMatches(r, req) && present(r));
     const rooms = matches.slice(rangeStart - 1, rangeStart - 1 + rangeMax).map((r) => roomDataExternal(r, attrIds));
     return reply(
         ErrorType.NoError,
