@@ -79,7 +79,7 @@ export const Command = Object.freeze({
 });
 
 // LoginRequest.features bits.
-export const ClientFeature = Object.freeze({ RoomLifecycleEvents: 1, Resume: 2, PeerAddress: 4 });
+export const ClientFeature = Object.freeze({ RoomLifecycleEvents: 1, Resume: 2, Links: 4 });
 
 export const Notification = Object.freeze({
     FriendQuery: 5,
@@ -91,8 +91,10 @@ export const Notification = Object.freeze({
     WebApiPushEvent: 17,
     ServiceUnavailable: 18,
     ClientRejected: 19,
-    // Not in shadNet: a player in one of our rooms has a new public UDP address.
+    // Not in shadNet: how to reach a player of one of our rooms, and somebody about to use the relay
+    // that the player serves.
     PeerAddress: 1000,
+    RelayClient: 1001,
 });
 
 export const ErrorType = Object.freeze({

@@ -6,7 +6,7 @@ import { decodeBody, hubStub, packet, protoPayload, shadnet } from "./client.js"
 import { closeAll, connect, expectNotification, expectQuiet, loginPayload, newAccount, notification, ok, signIn, sql, userIdOf, waitOffline } from "./helpers.js";
 import { Event, createRoom, expectEvent, joinRoom, leaveRoom, newTitle, num, player, roomEvent } from "./matching-helpers.js";
 
-const FEATURES = 7;
+const FEATURES = 3;
 const HOME = { "CF-Connecting-IP": "198.51.100.1" };
 const ELSEWHERE = { "CF-Connecting-IP": "198.51.100.2" };
 const inHub = (fn) => runInDurableObject(hubStub(), fn);
@@ -345,29 +345,5 @@ describe("signs of life", () => {
         await expectQuiet(host);
         expect((await comeBack(guest)).reply.resumed).toBe(true);
         closeAll(host);
-    });
-});
-
-describe("a new public address", () => {
-    it("reaches the rooms the player is in", async () => {
-        const { title, players: [host, guest], roomId } = await lobby();
-        const old = await player(title, { ctxId: 3 });
-        await joinRoom(old, roomId);
-        await roomEvent(host);
-        await roomEvent(guest);
-
-        await ok(host, Command.SetSignalingAddr, shadnet.SetSignalingAddrRequest, { addr: "203.0.113.7", port: 4000 });
-        const told = await expectNotification(guest, Notification.PeerAddress, shadnet.NotifyPeerAddress);
-        expect(told.body).toMatchObject({ npid: host.npid, addr: "203.0.113.7", port: 4000 });
-        await expectQuiet(old);
-        await expectQuiet(host);
-        await ok(host, Command.SetSignalingAddr, shadnet.SetSignalingAddrRequest, { addr: "203.0.113.7", port: 4000 });
-        await expectQuiet(guest);
-
-        await drop(guest);
-        await ok(host, Command.SetSignalingAddr, shadnet.SetSignalingAddrRequest, { addr: "203.0.113.8", port: 4001 });
-        const { reply, client } = await comeBack(guest);
-        expect(reply.rooms[0].members[0]).toMatchObject({ npid: host.npid, addr: "203.0.113.8", port: 4001 });
-        closeAll(host, old, client);
     });
 });

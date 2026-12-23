@@ -5,6 +5,8 @@ import {
     allHandleLifecycle,
     sendRoomDestroyed,
     sendRoomEventToTarget,
+    contactsIn,
+    sendContactToRoom,
     sendRoomMemberEvent,
     sendRoomOwnerChanged,
 } from "../matching/events.js";
@@ -125,6 +127,7 @@ export function createRoom({ hub, ws, session, reader }) {
         joinDate: timestampUsec(),
         teamId: req.teamId & 0xff,
     });
+    owner.natType = session.natType ?? 0;
     owner.flagAttr = MEMBER_FLAG_OWNER;
     if (room.groups.length > 0) {
         let group = room.groups[0];
@@ -208,6 +211,7 @@ export function joinRoom({ hub, ws, session, reader }) {
             return reply(ErrorType.Blocked);
         }
     }
+    joiner.natType = session.natType ?? 0;
     joiner.joinDate = timestampUsec();
     joiner.teamId = req.teamId & 0xff;
     if (req.memberBinAttrs.length > 0) {
@@ -227,8 +231,9 @@ export function joinRoom({ hub, ws, session, reader }) {
         maxSlots: room.maxSlot,
         flags: room.flagAttr,
         curMembers,
-        details: createJoinResponse(room, joiner),
+        details: createJoinResponse(room, joiner, contactsIn(hub, room, session)),
     });
+    sendContactToRoom(hub, room, session);
     sendRoomMemberEvent(hub, m.ctxId, room, RoomEvent.MemberJoined, EventCause.ServerOperation, joiner, session.npid);
     return reply(ErrorType.NoError, body);
 }
@@ -347,7 +352,7 @@ export function roomNow(hub, session, command, kept) {
     if (!me) return reply(ErrorType.RoomMissing);
     return reply(
         ErrorType.NoError,
-        encodeProto(type, { ...old, flags: room.flagAttr, curMembers: room.members.size, details: createJoinResponse(room, me) }),
+        encodeProto(type, { ...old, flags: room.flagAttr, curMembers: room.members.size, details: createJoinResponse(room, me, contactsIn(hub, room, session)) }),
     );
 }
 
@@ -357,7 +362,7 @@ export function roomsOf(hub, session) {
         .list(session.matching.keyId)
         .map((room) => [room, findByNpid(room, session.npid)])
         .filter(([, me]) => me)
-        .map(([room, me]) => createJoinResponse(room, me));
+        .map(([room, me]) => createJoinResponse(room, me, contactsIn(hub, room, session)));
 }
 
 // CleanupMatchingOnDisconnect, only with a started context. Every room the user is in is left, as

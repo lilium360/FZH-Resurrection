@@ -24,8 +24,8 @@ message LoginRequest {
     bool appear_offline = 6; // user's Appear-Offline preference (handled as offline by others)
     // Not in upstream shadNet. Bit 0: the client handles the RoomDestroyed (0x1104) and
     // RoomOwnerChanged (0x1105) room events. Bit 1: it can resume its session after a dropped
-    // connection and sends the text message "ping" every 10 seconds. Bit 2: it takes the
-    // PeerAddress notification. Clients that predate the field send 0.
+    // connection and sends the text message "ping" every 10 seconds. Bit 2: it reaches the
+    // other players through what PlayerContact tells of them. Clients that predate the field send 0.
     uint32 features = 7;
     // Not in upstream shadNet. The token of the session to resume. A server that no longer has
     // that session answers LoginInvalidToken.
@@ -345,6 +345,16 @@ message CreateJoinRoomResponse {
     repeated MatchingRoomMemberData members         = 2;
     uint32                          me_member_id    = 3;
     uint32                          owner_member_id = 4;
+    repeated PlayerContact          contacts        = 5; // not in upstream shadNet: of the others
+}
+
+// Not in upstream shadNet. How to reach another player: addresses to try, "1.2.3.4:5" or
+// "[2001:db8::1]:5", and a key that only the two of us have.
+message PlayerContact {
+    uint64          account_id = 1;
+    string          npid       = 2;
+    bytes           key        = 3; // 32 bytes
+    repeated string candidates = 4;
 }
 
 // Command requests
@@ -565,6 +575,7 @@ message RequestSignalingInfosReply {
     string target_ip        = 2;
     uint32 target_port      = 3;
     uint32 target_member_id = 4;
+    PlayerContact contact   = 5; // not in upstream shadNet
 }
 
 message LeaveRoomReply            { uint64 room_id = 1; }
@@ -858,14 +869,25 @@ message SetClientVersionRequest {
 message SetSignalingAddrRequest {
     string addr = 1; // dotted IPv4
     uint32 port = 2;
+    // More addresses, as in PlayerContact. Those at home are only told to players behind the same
+    // public address; the public ones are IPv6, or another port the router opened for us.
+    repeated string home_addrs   = 3;
+    repeated string public_addrs = 4;
+    // As the console counts: 1 open, 2 moderate, 3 strict; 0 not known yet.
+    uint32 nat_type = 5;
 }
 
-// Notification 1000, not in upstream shadNet: a player in one of our rooms has a new public UDP
-// address.
+// Notification 1000, not in upstream shadNet: who is about to enter one of our rooms, or has new
+// addresses. It comes before the event that says they entered.
 message NotifyPeerAddress {
-    string npid = 1;
-    string addr = 2; // dotted IPv4
-    uint32 port = 3;
+    PlayerContact contact = 1;
+}
+
+// Notification 1001, not in upstream shadNet, to a player who serves a relay: somebody behind this
+// address is about to use it. A packet to it opens the relay's router.
+message NotifyRelayClient {
+    string addr = 1; // dotted IPv4
+    uint32 port = 2;
 }
 
 // Command 1001, not in upstream shadNet. Players serve the P2P relay from their own P2P port;
@@ -874,6 +896,10 @@ message NotifyPeerAddress {
 message RelayAddr {
     string addr = 1; // dotted IPv4
     uint32 port = 2;
+    // The player who serves it, and our ticket for it until `expires`, Unix time.
+    uint64 account_id = 3;
+    uint32 expires    = 4;
+    bytes  ticket     = 5;
 }
 
 message GetRelaysRequest {
@@ -883,6 +909,7 @@ message GetRelaysRequest {
 
 message GetRelaysReply {
     repeated RelayAddr relays = 1;
+    bytes relay_key = 2; // to one who serves: what the tickets for it are made with
 }
 
 // Command 1002, not in upstream shadNet. How a join of another player's room went, once it held

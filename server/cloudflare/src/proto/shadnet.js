@@ -4602,6 +4602,7 @@ export const shadnet = $root.shadnet = (() => {
 
         const CreateJoinRoomResponse = function (p) {
             this.members = [];
+            this.contacts = [];
             if (p)
                 for (var ks = $Object.keys(p), i = 0; i < ks.length; ++i)
                     if (p[ks[i]] != null && ks[i] !== "__proto__")
@@ -4612,6 +4613,7 @@ export const shadnet = $root.shadnet = (() => {
         CreateJoinRoomResponse.prototype.members = $util.emptyArray;
         CreateJoinRoomResponse.prototype.meMemberId = 0;
         CreateJoinRoomResponse.prototype.ownerMemberId = 0;
+        CreateJoinRoomResponse.prototype.contacts = $util.emptyArray;
 
         CreateJoinRoomResponse.encode = function (m, w, q) {
             if (!w)
@@ -4630,6 +4632,10 @@ export const shadnet = $root.shadnet = (() => {
                 w.uint32(24).uint32(m.meMemberId);
             if (m.ownerMemberId != null && $Object.hasOwnProperty.call(m, "ownerMemberId") && m.ownerMemberId !== 0)
                 w.uint32(32).uint32(m.ownerMemberId);
+            if (m.contacts != null && m.contacts.length) {
+                for (var i = 0; i < m.contacts.length; ++i)
+                    $root.shadnet.PlayerContact.encode(m.contacts[i], w.uint32(42).fork(), q + 1).ldelim();
+            }
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -4695,6 +4701,14 @@ export const shadnet = $root.shadnet = (() => {
                             delete m.ownerMemberId;
                         continue;
                     }
+                case 5: {
+                        if (u !== 2)
+                            break;
+                        if (!(m.contacts && m.contacts.length))
+                            m.contacts = [];
+                        m.contacts.push($root.shadnet.PlayerContact.decode(r, r.size(), $undefined, q + 1));
+                        continue;
+                    }
                 }
                 r.skipType(u, q, t);
                 if (!r.discardUnknown) {
@@ -4713,6 +4727,126 @@ export const shadnet = $root.shadnet = (() => {
         };
 
         return CreateJoinRoomResponse;
+    })();
+
+    shadnet.PlayerContact = (function() {
+
+        const PlayerContact = function (p) {
+            this.candidates = [];
+            if (p)
+                for (var ks = $Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        };
+
+        PlayerContact.prototype.accountId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+        PlayerContact.prototype.npid = "";
+        PlayerContact.prototype.key = $util.newBuffer([]);
+        PlayerContact.prototype.candidates = $util.emptyArray;
+
+        PlayerContact.encode = function (m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === $undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (m.accountId != null && $Object.hasOwnProperty.call(m, "accountId") && (typeof m.accountId === "object" ? m.accountId.low || m.accountId.high : m.accountId !== 0))
+                w.uint32(8).uint64(m.accountId);
+            if (m.npid != null && $Object.hasOwnProperty.call(m, "npid") && m.npid !== "")
+                w.uint32(18).string(m.npid);
+            if (m.key != null && $Object.hasOwnProperty.call(m, "key") && m.key.length)
+                w.uint32(26).bytes(m.key);
+            if (m.candidates != null && m.candidates.length) {
+                for (var i = 0; i < m.candidates.length; ++i)
+                    w.uint32(34).string(m.candidates[i]);
+            }
+            if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
+                for (var i = 0; i < m.$unknowns.length; ++i)
+                    w.raw(m.$unknowns[i]);
+            return w;
+        };
+
+        PlayerContact.decode = function (r, l, z, q, g) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (q === $undefined)
+                q = 0;
+            if (q > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            var c, m, v;
+            if (l === $undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw $RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = g || new $root.shadnet.PlayerContact();
+            while (r.pos < c) {
+                var s = r.pos;
+                var t = r.tag();
+                if (t === z) {
+                    z = $undefined;
+                    break;
+                }
+                var u = t & 7;
+                switch (t >>>= 3) {
+                case 1: {
+                        if (u !== 0)
+                            break;
+                        if (typeof (v = r.uint64()) === "object" ? v.low || v.high : v !== 0)
+                            m.accountId = v;
+                        else
+                            delete m.accountId;
+                        continue;
+                    }
+                case 2: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.stringVerify()).length)
+                            m.npid = v;
+                        else
+                            delete m.npid;
+                        continue;
+                    }
+                case 3: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.bytes()).length)
+                            m.key = v;
+                        else
+                            delete m.key;
+                        continue;
+                    }
+                case 4: {
+                        if (u !== 2)
+                            break;
+                        if (!(m.candidates && m.candidates.length))
+                            m.candidates = [];
+                        m.candidates.push(r.stringVerify());
+                        continue;
+                    }
+                }
+                r.skipType(u, q, t);
+                if (!r.discardUnknown) {
+                    $util.makeProp(m, "$unknowns", false);
+                    (m.$unknowns || (m.$unknowns = [])).push(r.raw(s, r.pos));
+                }
+            }
+            if (l !== $undefined) {
+                if (r.pos !== c)
+                    throw $RangeError("index out of range");
+                r.len = l;
+            }
+            if (z !== $undefined)
+                throw $Error("missing end group");
+            return m;
+        };
+
+        return PlayerContact;
     })();
 
     shadnet.ContextStartRequest = (function() {
@@ -8289,6 +8423,7 @@ export const shadnet = $root.shadnet = (() => {
         RequestSignalingInfosReply.prototype.targetIp = "";
         RequestSignalingInfosReply.prototype.targetPort = 0;
         RequestSignalingInfosReply.prototype.targetMemberId = 0;
+        RequestSignalingInfosReply.prototype.contact = null;
 
         RequestSignalingInfosReply.encode = function (m, w, q) {
             if (!w)
@@ -8305,6 +8440,8 @@ export const shadnet = $root.shadnet = (() => {
                 w.uint32(24).uint32(m.targetPort);
             if (m.targetMemberId != null && $Object.hasOwnProperty.call(m, "targetMemberId") && m.targetMemberId !== 0)
                 w.uint32(32).uint32(m.targetMemberId);
+            if (m.contact != null && $Object.hasOwnProperty.call(m, "contact"))
+                $root.shadnet.PlayerContact.encode(m.contact, w.uint32(42).fork(), q + 1).ldelim();
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -8372,6 +8509,12 @@ export const shadnet = $root.shadnet = (() => {
                             m.targetMemberId = v;
                         else
                             delete m.targetMemberId;
+                        continue;
+                    }
+                case 5: {
+                        if (u !== 2)
+                            break;
+                        m.contact = $root.shadnet.PlayerContact.decode(r, r.size(), $undefined, q + 1, m.contact);
                         continue;
                     }
                 }
@@ -13129,6 +13272,8 @@ export const shadnet = $root.shadnet = (() => {
     shadnet.SetSignalingAddrRequest = (function() {
 
         const SetSignalingAddrRequest = function (p) {
+            this.homeAddrs = [];
+            this.publicAddrs = [];
             if (p)
                 for (var ks = $Object.keys(p), i = 0; i < ks.length; ++i)
                     if (p[ks[i]] != null && ks[i] !== "__proto__")
@@ -13137,6 +13282,9 @@ export const shadnet = $root.shadnet = (() => {
 
         SetSignalingAddrRequest.prototype.addr = "";
         SetSignalingAddrRequest.prototype.port = 0;
+        SetSignalingAddrRequest.prototype.homeAddrs = $util.emptyArray;
+        SetSignalingAddrRequest.prototype.publicAddrs = $util.emptyArray;
+        SetSignalingAddrRequest.prototype.natType = 0;
 
         SetSignalingAddrRequest.encode = function (m, w, q) {
             if (!w)
@@ -13149,6 +13297,16 @@ export const shadnet = $root.shadnet = (() => {
                 w.uint32(10).string(m.addr);
             if (m.port != null && $Object.hasOwnProperty.call(m, "port") && m.port !== 0)
                 w.uint32(16).uint32(m.port);
+            if (m.homeAddrs != null && m.homeAddrs.length) {
+                for (var i = 0; i < m.homeAddrs.length; ++i)
+                    w.uint32(26).string(m.homeAddrs[i]);
+            }
+            if (m.publicAddrs != null && m.publicAddrs.length) {
+                for (var i = 0; i < m.publicAddrs.length; ++i)
+                    w.uint32(34).string(m.publicAddrs[i]);
+            }
+            if (m.natType != null && $Object.hasOwnProperty.call(m, "natType") && m.natType !== 0)
+                w.uint32(40).uint32(m.natType);
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -13200,6 +13358,31 @@ export const shadnet = $root.shadnet = (() => {
                             delete m.port;
                         continue;
                     }
+                case 3: {
+                        if (u !== 2)
+                            break;
+                        if (!(m.homeAddrs && m.homeAddrs.length))
+                            m.homeAddrs = [];
+                        m.homeAddrs.push(r.stringVerify());
+                        continue;
+                    }
+                case 4: {
+                        if (u !== 2)
+                            break;
+                        if (!(m.publicAddrs && m.publicAddrs.length))
+                            m.publicAddrs = [];
+                        m.publicAddrs.push(r.stringVerify());
+                        continue;
+                    }
+                case 5: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.uint32())
+                            m.natType = v;
+                        else
+                            delete m.natType;
+                        continue;
+                    }
                 }
                 r.skipType(u, q, t);
                 if (!r.discardUnknown) {
@@ -13229,9 +13412,7 @@ export const shadnet = $root.shadnet = (() => {
                         this[ks[i]] = p[ks[i]];
         };
 
-        NotifyPeerAddress.prototype.npid = "";
-        NotifyPeerAddress.prototype.addr = "";
-        NotifyPeerAddress.prototype.port = 0;
+        NotifyPeerAddress.prototype.contact = null;
 
         NotifyPeerAddress.encode = function (m, w, q) {
             if (!w)
@@ -13240,12 +13421,8 @@ export const shadnet = $root.shadnet = (() => {
                 q = 0;
             if (q > $util.recursionLimit)
                 throw $Error("max depth exceeded");
-            if (m.npid != null && $Object.hasOwnProperty.call(m, "npid") && m.npid !== "")
-                w.uint32(10).string(m.npid);
-            if (m.addr != null && $Object.hasOwnProperty.call(m, "addr") && m.addr !== "")
-                w.uint32(18).string(m.addr);
-            if (m.port != null && $Object.hasOwnProperty.call(m, "port") && m.port !== 0)
-                w.uint32(24).uint32(m.port);
+            if (m.contact != null && $Object.hasOwnProperty.call(m, "contact"))
+                $root.shadnet.PlayerContact.encode(m.contact, w.uint32(10).fork(), q + 1).ldelim();
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -13282,13 +13459,86 @@ export const shadnet = $root.shadnet = (() => {
                 case 1: {
                         if (u !== 2)
                             break;
-                        if ((v = r.stringVerify()).length)
-                            m.npid = v;
-                        else
-                            delete m.npid;
+                        m.contact = $root.shadnet.PlayerContact.decode(r, r.size(), $undefined, q + 1, m.contact);
                         continue;
                     }
-                case 2: {
+                }
+                r.skipType(u, q, t);
+                if (!r.discardUnknown) {
+                    $util.makeProp(m, "$unknowns", false);
+                    (m.$unknowns || (m.$unknowns = [])).push(r.raw(s, r.pos));
+                }
+            }
+            if (l !== $undefined) {
+                if (r.pos !== c)
+                    throw $RangeError("index out of range");
+                r.len = l;
+            }
+            if (z !== $undefined)
+                throw $Error("missing end group");
+            return m;
+        };
+
+        return NotifyPeerAddress;
+    })();
+
+    shadnet.NotifyRelayClient = (function() {
+
+        const NotifyRelayClient = function (p) {
+            if (p)
+                for (var ks = $Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        };
+
+        NotifyRelayClient.prototype.addr = "";
+        NotifyRelayClient.prototype.port = 0;
+
+        NotifyRelayClient.encode = function (m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === $undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (m.addr != null && $Object.hasOwnProperty.call(m, "addr") && m.addr !== "")
+                w.uint32(10).string(m.addr);
+            if (m.port != null && $Object.hasOwnProperty.call(m, "port") && m.port !== 0)
+                w.uint32(16).uint32(m.port);
+            if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
+                for (var i = 0; i < m.$unknowns.length; ++i)
+                    w.raw(m.$unknowns[i]);
+            return w;
+        };
+
+        NotifyRelayClient.decode = function (r, l, z, q, g) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (q === $undefined)
+                q = 0;
+            if (q > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            var c, m, v;
+            if (l === $undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw $RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = g || new $root.shadnet.NotifyRelayClient();
+            while (r.pos < c) {
+                var s = r.pos;
+                var t = r.tag();
+                if (t === z) {
+                    z = $undefined;
+                    break;
+                }
+                var u = t & 7;
+                switch (t >>>= 3) {
+                case 1: {
                         if (u !== 2)
                             break;
                         if ((v = r.stringVerify()).length)
@@ -13297,7 +13547,7 @@ export const shadnet = $root.shadnet = (() => {
                             delete m.addr;
                         continue;
                     }
-                case 3: {
+                case 2: {
                         if (u !== 0)
                             break;
                         if (v = r.uint32())
@@ -13323,7 +13573,7 @@ export const shadnet = $root.shadnet = (() => {
             return m;
         };
 
-        return NotifyPeerAddress;
+        return NotifyRelayClient;
     })();
 
     shadnet.RelayAddr = (function() {
@@ -13337,6 +13587,9 @@ export const shadnet = $root.shadnet = (() => {
 
         RelayAddr.prototype.addr = "";
         RelayAddr.prototype.port = 0;
+        RelayAddr.prototype.accountId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+        RelayAddr.prototype.expires = 0;
+        RelayAddr.prototype.ticket = $util.newBuffer([]);
 
         RelayAddr.encode = function (m, w, q) {
             if (!w)
@@ -13349,6 +13602,12 @@ export const shadnet = $root.shadnet = (() => {
                 w.uint32(10).string(m.addr);
             if (m.port != null && $Object.hasOwnProperty.call(m, "port") && m.port !== 0)
                 w.uint32(16).uint32(m.port);
+            if (m.accountId != null && $Object.hasOwnProperty.call(m, "accountId") && (typeof m.accountId === "object" ? m.accountId.low || m.accountId.high : m.accountId !== 0))
+                w.uint32(24).uint64(m.accountId);
+            if (m.expires != null && $Object.hasOwnProperty.call(m, "expires") && m.expires !== 0)
+                w.uint32(32).uint32(m.expires);
+            if (m.ticket != null && $Object.hasOwnProperty.call(m, "ticket") && m.ticket.length)
+                w.uint32(42).bytes(m.ticket);
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -13398,6 +13657,33 @@ export const shadnet = $root.shadnet = (() => {
                             m.port = v;
                         else
                             delete m.port;
+                        continue;
+                    }
+                case 3: {
+                        if (u !== 0)
+                            break;
+                        if (typeof (v = r.uint64()) === "object" ? v.low || v.high : v !== 0)
+                            m.accountId = v;
+                        else
+                            delete m.accountId;
+                        continue;
+                    }
+                case 4: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.uint32())
+                            m.expires = v;
+                        else
+                            delete m.expires;
+                        continue;
+                    }
+                case 5: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.bytes()).length)
+                            m.ticket = v;
+                        else
+                            delete m.ticket;
                         continue;
                     }
                 }
@@ -13527,6 +13813,7 @@ export const shadnet = $root.shadnet = (() => {
         };
 
         GetRelaysReply.prototype.relays = $util.emptyArray;
+        GetRelaysReply.prototype.relayKey = $util.newBuffer([]);
 
         GetRelaysReply.encode = function (m, w, q) {
             if (!w)
@@ -13539,6 +13826,8 @@ export const shadnet = $root.shadnet = (() => {
                 for (var i = 0; i < m.relays.length; ++i)
                     $root.shadnet.RelayAddr.encode(m.relays[i], w.uint32(10).fork(), q + 1).ldelim();
             }
+            if (m.relayKey != null && $Object.hasOwnProperty.call(m, "relayKey") && m.relayKey.length)
+                w.uint32(18).bytes(m.relayKey);
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -13552,7 +13841,7 @@ export const shadnet = $root.shadnet = (() => {
                 q = 0;
             if (q > $Reader.recursionLimit)
                 throw $Error("max depth exceeded");
-            var c, m;
+            var c, m, v;
             if (l === $undefined)
                 c = r.len;
             else {
@@ -13578,6 +13867,15 @@ export const shadnet = $root.shadnet = (() => {
                         if (!(m.relays && m.relays.length))
                             m.relays = [];
                         m.relays.push($root.shadnet.RelayAddr.decode(r, r.size(), $undefined, q + 1));
+                        continue;
+                    }
+                case 2: {
+                        if (u !== 2)
+                            break;
+                        if ((v = r.bytes()).length)
+                            m.relayKey = v;
+                        else
+                            delete m.relayKey;
                         continue;
                     }
                 }

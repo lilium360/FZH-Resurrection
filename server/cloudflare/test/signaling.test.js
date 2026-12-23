@@ -32,6 +32,11 @@ describe("SetSignalingAddr", () => {
             ["a.b.c.d", 1],
             [" 1.2.3.4", 1],
             ["::1", 1],
+            ["127.0.0.1", 1],
+            ["192.168.1.5", 1],
+            ["10.1.2.3", 1],
+            ["0.1.2.3", 1],
+            ["239.1.1.1", 1],
         ]) {
             expect((await report(a, addr, port)).error, `${addr}:${port}`).toBe(ErrorType.InvalidInput);
         }

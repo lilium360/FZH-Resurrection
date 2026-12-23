@@ -52,7 +52,7 @@ export function memberData(member) {
         teamId: member.teamId ?? 0,
         isOwner: (flagAttr & MEMBER_FLAG_OWNER) !== 0,
         joinDate: u64(member.joinDate ?? 0),
-        natType: 0,
+        natType: member.natType ?? 0,
         flagAttr,
         addr: member.addr ?? "",
         port: member.port ?? 0,
@@ -65,12 +65,13 @@ export function memberData(member) {
     };
 }
 
-export function createJoinResponse(room, me) {
+export function createJoinResponse(room, me, contacts = []) {
     return {
         roomData: roomDataInternal(room),
         members: sortedMembers(room).map(memberData),
         meMemberId: me.memberId,
         ownerMemberId: room.ownerMemberId,
+        contacts,
     };
 }
 

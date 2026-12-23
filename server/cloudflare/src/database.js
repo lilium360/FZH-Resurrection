@@ -271,6 +271,8 @@ const MIGRATIONS = [
 // Tables shadNet does not have. Durable Object SQLite caps a row at 2 MB, so large values are
 // split over rows (see blobparts.js).
 const LOCAL_TABLES = [
+    // linkSecret().
+    "CREATE TABLE IF NOT EXISTS link_secret(id INTEGER PRIMARY KEY CHECK(id = 1), secret BLOB NOT NULL)",
     // Stands in for shadNet's score_data/<data_id>.sdt files.
     `CREATE TABLE IF NOT EXISTS score_data(
         data_id INTEGER NOT NULL,
@@ -361,6 +363,15 @@ export class Database {
         this.storage = storage;
         this.sql = storage.sql;
         this.migrate();
+    }
+
+    // What the players' keys are made of (contacts.js). Made once, never told.
+    linkSecret() {
+        if (!this.secret) {
+            this.sql.exec("INSERT OR IGNORE INTO link_secret VALUES(1, ?)", crypto.getRandomValues(new Uint8Array(32)));
+            this.secret = new Uint8Array(this.sql.exec("SELECT secret FROM link_secret").one().secret);
+        }
+        return this.secret;
     }
 
     migrate() {

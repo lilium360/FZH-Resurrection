@@ -1,4 +1,5 @@
 import { buildNotification } from "../framing.js";
+import { contact } from "../contacts.js";
 import { deliver } from "../notify.js";
 import { encodeProto, shadnet, u64 } from "../proto.js";
 import { ClientFeature, Notification } from "../protocol.js";
@@ -74,14 +75,28 @@ export function sendRoomMemberEvent(hub, ctxId, room, event, cause, member, excl
     notifyRoomMembers(hub, room, Notification.RoomEvent, shadnet.NotifyRoomEvent, ctxId, message, { excludeNpid });
 }
 
-// PeerAddress to the other members of a room whose client takes it.
-export function sendPeerAddress(hub, room, { npid, addr, port }) {
-    const packet = buildNotification(Notification.PeerAddress, encodeProto(shadnet.NotifyPeerAddress, { npid, addr, port }));
+// How to reach `of`, a session, to one player.
+export function sendContact(hub, of, ws) {
+    const told = contact(hub, of, getSession(ws));
+    if (told) deliver(hub, ws, buildNotification(Notification.PeerAddress, encodeProto(shadnet.NotifyPeerAddress, { contact: told })));
+}
+
+// The same to the other members of a room.
+export function sendContactToRoom(hub, room, of) {
     const online = onlineSockets(hub.connections);
     for (const m of room.members.values()) {
-        const ws = m.npid === npid ? null : online.get(m.npid);
-        if (ws && (getSession(ws).features & ClientFeature.PeerAddress) !== 0) deliver(hub, ws, packet);
+        const ws = m.npid === of.npid ? null : online.get(m.npid);
+        if (ws) sendContact(hub, of, ws);
     }
+}
+
+// How `to`, a session, reaches the other members of a room.
+export function contactsIn(hub, room, to) {
+    const online = onlineSockets(hub.connections);
+    return [...room.members.values()]
+        .filter((m) => m.npid !== to.npid && online.has(m.npid))
+        .map((m) => contact(hub, getSession(online.get(m.npid)), to))
+        .filter(Boolean);
 }
 
 // SendRoomEventToTarget.
