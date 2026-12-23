@@ -183,14 +183,35 @@ python tools\modpak.py mod 2 20 --server=127.0.0.1 --out <folder>\game\CUSA11182
 ```
 
 Nobody moves the players, and after a few minutes the game removes them for being idle: keep
-`--cut-at` and `--watch` short. With `--moving` they take a few steps to and fro, which has carried a
-pair through two whole missions; the game still removed them three minutes into the third.
+`--cut-at` and `--watch` short. With `--moving` they take a few steps to and fro and shoot: the enemies
+come, the mission often ends sooner than the game removes them, and they are back in the lobby for the
+next one.
+`--talking` has both speak, with noise in place of what the microphone hears. `--rejoins 2` has the guest
+enter the lobby twice and disappear before the match, to see what the host keeps of players who left.
 `SHADPS4_SHOT_SECONDS=30,200` in the environment makes both emulators save a picture every 30 seconds
 from the 200th on, in `<data>\run<N>\user\screenshots`.
 
 `--emulator <exe>` runs another build and `--server <folder>` another checkout's server, to compare
 two under the same conditions or to try an old one with a new one. Leave the PC alone
 meanwhile, and `server/cloudflare/src` too: the local server restarts when a file there changes.
+
+### What the game sends
+
+`--record` keeps every P2P datagram of both games in `<out>\host-1.p2p`, `guest-1.p2p` and so on, one file
+per start of the emulator (`SHADPS4_P2P_RECORD=<file>` does it without the bench). They hold what the two
+games tell each other, names and voices included: do not hand them around.
+
+`node tools/bench/traffic.mjs <file>` adds them up by port and, for the game's own connection, by channel:
+Unreal gives each actor that both sides know a channel, and the reader names it after what it says when it
+opens. `--every 5` shows how it goes over time, `--received` the other direction, `--dump <channel>` what
+a channel carried.
+
+That is how the lobby's traffic was understood. The host keeps everybody's equipment in one text, 1.7 KB
+or more for each player who ever joined, and sends it whole, over several packets. Unreal drops a packet
+that arrives after a newer one, so on a line that mixes packets up the text never arrived whole and was sent
+again and again: 45 KB/s, all the game allows itself, for as long as the lobby lasted. The emulator puts
+packets back in order (`emulator/src/core/net/p2p_order.h`), and a lobby at rest takes 1 KB/s. The
+`ReportTraffic` lines of the log say how many packets a line lost and how many were put back in order.
 
 ## When the connection to the server drops
 

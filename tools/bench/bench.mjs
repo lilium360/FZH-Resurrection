@@ -49,8 +49,12 @@
 //                          both reached the title (default 185: the match is on, and the game has not
 //                          yet removed the two for standing still). Needs a --data folder
 //                          whose mod pak starts a match with two players (docs/testing.md)
-// --moving                 the two of a match take a few steps to and fro. The game still removes them for
-//                          being idle once a single mission goes on for about three minutes
+// --moving                 the two of a match take a few steps to and fro and shoot, which brings the
+//                          enemies on. The game can still remove them when a mission lasts too long
+// --rejoins <n>            before the match the guest enters the lobby n times and is stopped there
+// --talking                the two of a match speak (noise in place of what the microphone hears)
+// --record                 every P2P datagram of both games goes to <out>/<host|guest>-<start>.p2p, for
+//                          tools/bench/traffic.mjs
 // --server <folder>        the server of another checkout than this one's server/cloudflare, to try an
 //                          emulator with an older server
 // --emulator               another shadps4.exe than emulator\build\win's
@@ -86,14 +90,14 @@ const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, moving: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, moving: false, talking: false, rejoins: 0, record: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
         if (!(name in o) && !["data", "out", "emulator", "server"].includes(name)) throw new Error(`unknown option ${args[i]}`);
         o[name] = typeof o[name] === "boolean" ? true : args[++i];
     }
-    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "cut-at", "mute-stun", "relays", "players", "break-for"]) o[k] = Number(o[k]);
+    for (const k of ["cycles", "delay", "jitter", "loss", "notify-delay", "watch", "host", "guest", "gap", "restart-host-every", "cut-host", "cut-guest", "cut-at", "mute-stun", "relays", "players", "break-for", "rejoins"]) o[k] = Number(o[k]);
     o["guest-loss"] = o["guest-loss"] === null ? 0 : Number(o["guest-loss"]);
     if (o.relay) Object.assign(o, { "host-router": "symmetric", "guest-router": "symmetric", relays: Math.max(1, o.relays) });
     if (![o["host-router"], o["guest-router"]].every((r) => ROUTERS.includes(r))) throw new Error(`a router is one of ${ROUTERS.join(", ")}`);
@@ -307,8 +311,12 @@ function startInstance(o, n, { script, live = "", invite = {} }) {
         FZH_LIVE_INPUT: live,
         ...invite,
     };
+    const starts = (o.starts ??= {});
+    starts[n] = (starts[n] ?? 0) + 1;
+    if (o.record) env.SHADPS4_P2P_RECORD = path.join(o.out, `${n === o.host ? "host" : "guest"}-${starts[n]}.p2p`);
     const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(repo, "tools", "run.ps1"), "-Instance", String(n), "-DataDir", o.data];
     if (script) args.push("-InputScript", script);
+    if (o.talking) args.push("-Microphone");
     if (o.emulator) args.push("-Emulator", path.resolve(o.emulator));
     const child = spawn("powershell", args, { env, stdio: ["ignore", "pipe", "inherit"] });
     return new Promise((resolve, reject) => {
@@ -623,12 +631,34 @@ async function main() {
         };
         if (o.scenario === "match") {
             // Two steps there, two back, looking a little to the side.
-            const walk = o.moving ? Array.from({ length: (o["cut-at"] + o.watch) / 6 }, (_, i) => [`${130 + i * 6} 1.2 ly=${i % 2 ? 230 : 25}`, `${133 + i * 6} 0.4 rx=${i % 2 ? 60 : 196}`]).flat() : [];
+            const walk = o.moving ? Array.from({ length: (o["cut-at"] + o.watch) / 6 }, (_, i) => [`${130 + i * 6} 1.2 ly=${i % 2 ? 230 : 25}`, `${133 + i * 6} 0.4 rx=${i % 2 ? 60 : 196}`, `${134 + i * 6} 0.3 r2`]).flat() : [];
+            if (o.talking) walk.push(`2 ${130 + o["cut-at"] + o.watch} mic=0.1`);
             for (let cycle = 1; cycle <= o.cycles; cycle++) {
-                const pair = await Promise.all([
-                    startPlayer(o, o.guest, path.join(o.out, "guest-input.txt"), [...inputScript("public-match-second.txt"), ...walk]),
-                    startPlayer(o, o.host, path.join(o.out, "host-input.txt"), [...inputScript("public-match-first.txt"), ...walk]),
-                ]);
+                const [guestLive, hostLive] = ["guest-input.txt", "host-input.txt"].map((f) => path.join(o.out, f));
+                const first = inputScript("public-match-first.txt");
+                const pair = [];
+                if (o.rejoins > 0) {
+                    pair[1] = await startPlayer(o, o.host, hostLive, first);
+                    started.push(pair[1].pid);
+                    if (!(await waitFor(pair[1].log, /MmCreateJoinRoomA: ctx=/g, 2, 150))) throw new Error("the host did not reach its lobby");
+                    for (let i = 1; i <= o.rejoins; i++) {
+                        const guest = await startPlayer(o, o.guest, guestLive, first);
+                        started.push(guest.pid);
+                        const there = await waitFor(guest.log, /sceHttpCreateRequestWithURL: called.*missions\?/g, 3, 150);
+                        console.log(`rejoin ${i}: ${there ? "in the lobby" : "did not get there"}`);
+                        killTree(guest.pid);
+                        await sleep(4000);
+                    }
+                    pair[0] = await startPlayer(o, o.guest, guestLive, [...first, ...walk]);
+                    const age = (pair[0].started - pair[1].started) / 1000;
+                    const later = walk.map((line) => line.replace(/^\S+/, (t) => (Number(t) + age).toFixed(1)));
+                    fs.writeFileSync(hostLive, [...pair[1].played, ...later].join("\n") + "\n");
+                } else {
+                    pair.push(...(await Promise.all([
+                        startPlayer(o, o.guest, guestLive, [...inputScript("public-match-second.txt"), ...walk]),
+                        startPlayer(o, o.host, hostLive, [...first, ...walk]),
+                    ])));
+                }
                 started.push(...pair.map((p) => p.pid));
                 await sleep(o["cut-at"] * 1000);
                 const since = new Date().toTimeString().slice(0, 8) + ".000";
@@ -728,8 +758,11 @@ async function main() {
                   ? { result: "squad room not joined" }
                   : outcome(guestLog, o.scenario === "squad" ? 2 : 1);
             // A guest to whom the lobby gives no character has a connection, but neither a panel, nor
-            // hands, nor a voice: the host receives nothing on the voice port.
-            if (row.result === "ok" && !/P2P port 12321: receive queue held/.test(hostLog)) row.result = "joined, no character";
+            // hands, nor a voice: it sends nothing on the voice port. Its log lists the first datagrams of
+            // each socket only, which is the first lobby's; the host's says every 10 s what came in.
+            const joinedLog = guestLog.slice(guestLog.lastIndexOf("AcceptSessionInvitation: accepted"));
+            const speaks = /TraceP2PDatagram: .*: to \S+ vport 12321/.test(joinedLog) || /P2P port 12321: receive queue held/.test(hostLog);
+            if (row.result === "ok" && !speaks) row.result = "joined, no character";
             if (o.stay) row.left = left;
             Object.assign(row, { guest: link(guestLog), host: link(hostLog), hostProcess, hostAge: cycle - hostSince + 1 });
             const [seen, back] = [ways(guestLog, hostAccount.id, since), ways(hostLog, guestAccount.id, since)];
