@@ -194,7 +194,7 @@ from the 200th on, in `<data>\run<N>\user\screenshots`.
 
 `--emulator <exe>` runs another build and `--server <folder>` another checkout's server, to compare
 two under the same conditions or to try an old one with a new one. Leave the PC alone
-meanwhile, and `server/cloudflare/src` too: the local server restarts when a file there changes.
+meanwhile.
 
 ### What the game sends
 
