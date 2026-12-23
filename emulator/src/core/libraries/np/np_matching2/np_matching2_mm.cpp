@@ -1317,7 +1317,6 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client) {
         .control_recv = Net::P2PControlRecvFrom,
         .transport_ready = Net::P2PTransportIsReady,
         .configured_port = Net::GetP2PAdvertisedPort, // the bound port once running
-        .advertised_addr = Net::GetP2PAdvertisedAddr,
         .ensure_transport = Net::EnsureP2PTransport,
     });
     NpSignaling::Transport::SetPeerResolver(matching2_enabled ? RequestSignalingInfos : nullptr);

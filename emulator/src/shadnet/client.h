@@ -322,8 +322,6 @@ struct NotifyRoomEvent {
     u32 member_nat_type = 0;
     u32 member_flag_attr = 0;
     u32 member_group_id = 0;
-    std::string member_addr;
-    u32 member_port = 0;
     std::vector<MatchingBinAttr> member_bin_attrs;
 
     std::vector<MatchingBinAttr> bin_attrs;

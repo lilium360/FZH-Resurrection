@@ -25,14 +25,6 @@ namespace Libraries::Np::NpMatching2 {
 
 namespace {
 
-u32 IpStringToAddr(std::string_view ip) {
-    u32 a, b, c, d;
-    if (std::sscanf(std::string(ip).c_str(), "%u.%u.%u.%u", &a, &b, &c, &d) != 4) {
-        return 0;
-    }
-    return a | (b << 8) | (c << 16) | (d << 24);
-}
-
 std::string HexPreview(const void* data, size_t size, size_t max_bytes = 32) {
     if (!data || size == 0) {
         return {};

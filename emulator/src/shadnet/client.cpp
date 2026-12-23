@@ -918,8 +918,6 @@ static void SetMember(NotifyRoomEvent& n, const shadnet::MatchingRoomMemberData&
     n.member_nat_type = m.nat_type();
     n.member_flag_attr = m.flag_attr();
     n.member_group_id = m.group_id();
-    n.member_addr = m.addr();
-    n.member_port = m.port();
     AppendBinAttrs(n.member_bin_attrs, m.bin_attrs_internal());
 }
 

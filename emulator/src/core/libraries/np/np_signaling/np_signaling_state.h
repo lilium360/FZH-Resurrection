@@ -28,14 +28,6 @@ constexpr s64 kActivateBudgetMaxUs = 600'000'000;
 constexpr u32 kSigRetryMs = 500;
 constexpr u32 kSigPingMs = 5'000;
 
-#pragma pack(push, 1)
-struct StunEcho {
-    u32 ext_ip = 0;
-    u16 ext_port = 0;
-};
-static_assert(sizeof(StunEcho) == 6, "StunEcho must be exactly 6 bytes");
-#pragma pack(pop)
-
 inline constexpr u8 kSignalingMagic[4] = {'S', 'H', 'A', 'D'};
 
 enum class SignalingPacketType : u8 {

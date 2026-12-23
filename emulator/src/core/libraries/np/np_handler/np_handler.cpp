@@ -25,6 +25,7 @@
 #include "imgui/invitation_prompt_layer.h"
 #include "imgui/shadnet_notifications_layer.h"
 #include "shadnet.pb.h"
+#include "shadnet/server_address.h"
 #include "shadnet/server_probe.h"
 
 namespace Libraries::Np {
@@ -83,30 +84,12 @@ void NpHandler::ResetMatching2Caches() {
 }
 
 std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
-    const std::string server_str = EmulatorSettings.GetShadNetServer();
-    // "host[:port]" or "ws://host[:port]"; the scheme stays in the returned host.
-    const size_t scheme_end = server_str.starts_with("ws://") ? 5 : 0;
-    u16 port = scheme_end != 0 ? 80 : 31313; // default port
-    if (server_str.empty()) {
-        LOG_ERROR(NpHandler,
-                  "shadNet server address is empty,set the shadNet server field in settings. "
-                  "Connection will fail.");
-        return {std::string{}, port};
+    const std::string address = EmulatorSettings.GetShadNetServer();
+    if (auto parsed = ShadNet::ParseServerAddress(address)) {
+        return *std::move(parsed);
     }
-    std::string host = server_str;
-    const auto colon = server_str.rfind(':');
-    if (colon != std::string::npos && colon >= scheme_end) {
-        host = server_str.substr(0, colon);
-        const std::string port_str = server_str.substr(colon + 1);
-        try {
-            port = static_cast<u16>(std::stoi(port_str));
-        } catch (const std::exception&) {
-            LOG_WARNING(NpHandler,
-                        "shadNet server port '{}' is not a valid number; using default {}",
-                        port_str, port);
-        }
-    }
-    return {host, port};
+    LOG_ERROR(NpHandler, "'{}' is not a server's address: the connection will fail", address);
+    return {std::string{}, 0};
 }
 
 bool NpHandler::ConnectUserById(s32 user_id) {

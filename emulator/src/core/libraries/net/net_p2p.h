@@ -18,7 +18,6 @@ class Keyring;
 }
 
 namespace Libraries::Net {
-void ConfigureP2P(u16 udp_port, u32 advertised_addr);
 u16 StartP2P(u16 udp_port);
 void StopP2P();
 std::shared_ptr<Core::Net::P2P::Keyring> GetP2PKeyring();
@@ -112,7 +111,6 @@ u16 GetP2PConfiguredPort(); // host order
 u16 GetP2PBoundPort();      // host order, 0 when not running
 // A signaling round trip to a peer, for the periodic P2P traffic report. Network order.
 void NoteP2PSignalingRtt(u32 addr, u16 port, u32 rtt_us);
-u32 GetP2PAdvertisedAddr(); // Network order, 0 if unknown.
 u16 GetP2PAdvertisedPort();
 int P2PSignalingSendTo(const void* data, u32 len, u32 dest_addr, u16 dest_port);
 int P2PSignalingRecvFrom(void* buf, u32 len, u32* from_addr, u16* from_port);

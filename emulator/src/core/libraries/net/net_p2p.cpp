@@ -61,7 +61,6 @@ struct P2PState {
     std::shared_ptr<P2P::Transport> transport;
     std::shared_ptr<P2P::Keyring> keyring = std::make_shared<P2P::Keyring>();
     u16 configured_port = 3658; // host order
-    u32 advertised_addr = 0;    // network order
     std::chrono::steady_clock::time_point retry_after{};
     std::pair<u16, Error> last_failure{0, Error::Ok};
     u32 observed_addr = 0; // network order, from the public STUN server
@@ -72,7 +71,6 @@ struct P2PState {
     std::vector<P2P::PlayerId> kept;
     std::vector<P2P::RelayOffer> relays;
     std::optional<P2P::SecretKey> relay_key;
-    std::optional<P2P::Endpoint> server;
 };
 
 constexpr size_t MaxContacts = 256;
@@ -526,16 +524,6 @@ void AskP2PStunNow() {
     stun.next_request = {};
 }
 
-void ConfigureP2P(u16 udp_port, u32 advertised_addr) {
-    auto& state = P2PStateInstance();
-    std::scoped_lock lock{state.mutex};
-    state.configured_port = udp_port;
-    state.advertised_addr = advertised_addr;
-    const u32 ip = sceNetNtohl(advertised_addr);
-    LOG_INFO(Lib_Net, "P2P configured: UDP port {}, advertised address {}.{}.{}.{}", udp_port,
-             ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
-}
-
 P2PAddress P2PAddressOf(u64 account_id) {
     const auto address = P2P::VirtualAddress(Player(account_id));
     const auto* in = reinterpret_cast<const sockaddr_in*>(&address.addr);
@@ -874,20 +862,6 @@ u16 GetP2PBoundPort() {
     auto& state = P2PStateInstance();
     std::scoped_lock lock{state.mutex};
     return state.transport ? state.transport->BoundPort() : 0;
-}
-
-u32 GetP2PAdvertisedAddr() {
-    u32 configured = 0;
-    {
-        auto& state = P2PStateInstance();
-        std::scoped_lock lock{state.mutex};
-        configured = state.advertised_addr;
-    }
-    if (configured != 0) {
-        return configured;
-    }
-    const auto hooks = GetSystemHooks();
-    return hooks.public_addr ? hooks.public_addr() : 0;
 }
 
 u16 GetP2PAdvertisedPort() {

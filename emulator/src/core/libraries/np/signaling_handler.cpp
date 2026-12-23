@@ -84,36 +84,9 @@ bool HasSignalingMagic(const u8* buf, size_t nbytes) {
                0;
 }
 
-void HandleStunEcho(const NpSignaling::StunEcho& echo) {
-    {
-        NpSignaling::SignalingMutexGuard lock;
-        for (auto& [ctx_id, ctx] : NpHandler::GetInstance().GetSignalingState().contexts) {
-            if (!ctx.active) {
-                continue;
-            }
-            ctx.ext_addr.store(echo.ext_ip);
-            ctx.ext_port.store(echo.ext_port);
-            ctx.stun_cv.notify_all();
-            LOG_DEBUG(Lib_NpSignaling, "STUN echo: ctxId={} ext_addr={:#x} ext_port={}", ctx_id,
-                      echo.ext_ip, Net::sceNetNtohs(echo.ext_port));
-        }
-    }
-
-    auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
-    netinfo->SetExternalIp(echo.ext_ip);
-    Net::SetP2PObservedAddress(echo.ext_ip, echo.ext_port);
-}
-
 void ProcessSignalingPacket(const void* data, u32 len, u32 from_addr, u16 from_port) {
     const auto* buf = static_cast<const u8*>(data);
     const auto nbytes = static_cast<size_t>(len);
-
-    if (nbytes == sizeof(NpSignaling::StunEcho)) {
-        NpSignaling::StunEcho echo{};
-        std::memcpy(&echo, buf, sizeof(echo));
-        HandleStunEcho(echo);
-        return;
-    }
 
     if (!HasSignalingMagic(buf, nbytes)) {
         return;
@@ -1512,7 +1485,20 @@ void ActivationThreadMain() {
 } // namespace
 
 void SetExternalAddress(u32 addr, u16 port) {
-    HandleStunEcho({.ext_ip = addr, .ext_port = port});
+    {
+        NpSignaling::SignalingMutexGuard lock;
+        for (auto& [ctx_id, ctx] : NpHandler::GetInstance().GetSignalingState().contexts) {
+            if (!ctx.active) {
+                continue;
+            }
+            ctx.ext_addr.store(addr);
+            ctx.ext_port.store(port);
+            ctx.stun_cv.notify_all();
+        }
+    }
+
+    Common::Singleton<NetUtil::NetUtilInternal>::Instance()->SetExternalIp(addr);
+    Net::SetP2PObservedAddress(addr, port);
 }
 
 void Start() {

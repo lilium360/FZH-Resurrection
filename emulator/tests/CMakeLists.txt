@@ -412,6 +412,7 @@ add_executable(shadps4_net_test
     network/test_handshake_timer.cpp
     network/test_outbox.cpp
     network/test_room_catch_up.cpp
+    network/test_server_address.cpp
 )
 list(APPEND TEST_TARGETS shadps4_net_test)
 

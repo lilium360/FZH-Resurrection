@@ -115,14 +115,6 @@ void InstallKernelIntegration() {
                 LOG_DEBUG(Lib_Net, "P2P on UDP port {} stopped: removing any UPnP mapping", port);
                 UPnPClient::Instance().UnmapPort(port);
             },
-        .public_addr =
-            [] {
-                // Prefer the router's answer over the NP server's.
-                if (const u32 upnp = UPnPClient::Instance().GetExternalIp(); upnp != 0) {
-                    return upnp;
-                }
-                return Common::Singleton<NetUtil::NetUtilInternal>::Instance()->GetExternalIp();
-            },
     });
 }
 
