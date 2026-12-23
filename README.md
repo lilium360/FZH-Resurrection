@@ -15,8 +15,8 @@ on a community server or one you host yourself.**
 The emulator is a modified [shadPS4](https://github.com/shadps4-emu/shadPS4), built from the
 [Farpoint PC VR fork](https://github.com/evertec82/Farpoint), that renders to the headset through
 OpenXR. A Windows launcher handles game setup, accounts, friends and updates. The community server
-runs on Cloudflare's free plan; private servers (shadNet, a progression backend and a P2P relay)
-can be hosted by anyone.
+runs on Cloudflare's free plan; anyone can host a private server on a PC or Linux machine with
+Docker or Node.js.
 
 > **No game files are included.** Each player needs their own legally obtained dump of the game.
 > This project is not affiliated with or endorsed by First Contact Entertainment or Sony
@@ -38,7 +38,7 @@ can be hosted by anyone.
 
 ## How you can help
 
-When two players cannot connect directly, their traffic goes through another player who can reach both of them. Every player's emulator serves as a relay from its P2P port while in a match, and the server keeps the list of available relays. If no reachable player is online, two players behind a strict NAT (Type 3) cannot connect to each other.
+When two players cannot connect directly, their traffic goes through another player who can reach both of them. Every player's emulator serves as a relay from its P2P port while in a match, and the server keeps the list of available relays. When nobody else is online, the community server opens a hosted relay for them, so two Type 3 players can still play.
 
 The most useful thing you can do is play with an open NAT. The launcher's Advanced screen shows your NAT type in PlayStation wording: Type 1 (open) or Type 2 (moderate) means other players can reach you and your connection can carry traffic for those who cannot connect directly; Type 3 (strict) means you depend on someone else being reachable. Forwarding the game's P2P UDP port on your router is usually enough to become reachable.
 
@@ -88,17 +88,17 @@ in a window on the monitor, taking 12 to 46 minutes.
   inside the headset: the + button in the main menu adds them to your squad, INVITE in the lobby
   invites them to that lobby, and the squad follows its leader into matches.
 - **Connections.** Matches run directly between players. When players cannot reach each other,
-  their traffic goes through another player who can reach both of them.
+  their traffic goes through another player who can reach both of them, or through a hosted
+  relay when no one can carry them.
 
 Accounts belong to the server they were created on. To play on a different server, turn on
 "Use a private server" in the launcher's Advanced screen and enter the address.
 
 ## Hosting a server
 
-A private server runs three services: shadNet (the PlayStation Network replacement, handling
-accounts, friends and lobbies), a progression backend (player data, avatars, account registration)
-and a P2P relay. Anyone can run one, on Linux with Docker or as plain processes. A group of
-friends needs little more than one CPU core and 1 GB of memory.
+A private server is one program: accounts, friends, lobbies, player progress and avatars on one
+TCP port. Anyone can run one, with Docker or with Node.js 22.13 or later. One CPU core and 512 MB
+of memory are enough for a group of friends.
 See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Building from source
@@ -128,7 +128,7 @@ described in [docs/releasing.md](docs/releasing.md).
 |---|---|
 | `emulator/` | Modified shadPS4: OpenXR rendering, the shadNet network stack, peer-to-peer play with relay fallback, the in-headset invitation banner |
 | `launcher/` | Windows launcher (Tauri 2, TypeScript and Rust): game installation and setup, settings, accounts, friends, mods, updates |
-| `server/` | Community server (Cloudflare Worker and Durable Object), shadNet build recipe, progression backend, relay, account tool, Docker and bare-metal set-ups |
+| `server/` | Server (Cloudflare Worker and Durable Object, or standalone with Docker or Node.js) |
 | `patches/` | Emulator patches for the game executable (update 1.83) |
 | `tools/` | Test scripts, scripted inputs, mod file reference implementation |
 | `docs/` | [Building](docs/building.md), [self-hosting](docs/self-hosting.md), [testing](docs/testing.md), [releasing](docs/releasing.md), [launcher contract](docs/launcher-contract.md) |
@@ -137,8 +137,8 @@ described in [docs/releasing.md](docs/releasing.md).
 
 The emulator is based on [shadPS4](https://github.com/shadps4-emu/shadPS4), through the
 [Farpoint PC VR fork](https://github.com/evertec82/Farpoint) (itself derived from AstroQuest and
-shadps4-arm64). Online play uses [shadNet](https://github.com/shadps4-emu/shadNet), built
-unmodified by `server/shadnet/`.
+shadps4-arm64). Online play uses [shadNet](https://github.com/shadps4-emu/shadNet)'s protocol; the server is a
+port of shadNet to Cloudflare Workers (GPL).
 
 FZH Resurrection is licensed under the GNU General Public License, version 2 or (at your option)
 any later version ([LICENSE](LICENSE)). Components and their licences are listed in
