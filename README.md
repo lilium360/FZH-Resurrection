@@ -38,9 +38,9 @@ Docker or Node.js.
 
 ## How you can help
 
-When two players cannot connect directly, their traffic goes through another player who can reach both of them. Every player's emulator serves as a relay from its P2P port while in a match, and the server keeps the list of available relays. When nobody else is online, the community server opens a hosted relay for them, so two Type 3 players can still play.
+When two players cannot connect directly, their traffic goes through another player who can reach both of them. Every player's emulator serves as a relay from its P2P port while in a match, and the server keeps the list of available relays. When no direct connection works and no other player online can carry their traffic, a server whose operator set a relay key opens a hosted relay for them. The community server has one.
 
-The most useful thing you can do is play with an open NAT. The launcher's Advanced screen shows your NAT type in PlayStation wording: Type 1 (open) or Type 2 (moderate) means other players can reach you and your connection can carry traffic for those who cannot connect directly; Type 3 (strict) means you depend on someone else being reachable. Forwarding the game's P2P UDP port on your router is usually enough to become reachable.
+The most useful thing you can do is play with an open NAT. The launcher's Advanced screen shows your NAT type in PlayStation wording: Type 1 (open) or Type 2 (moderate) means other players can reach you and your connection can carry traffic for those who cannot connect directly; Type 3 (strict) means you depend on another reachable player or on the hosted relay. The emulator asks your router to forward UDP port 3658 (PCP, NAT-PMP, UPnP) while the game runs; forwarding by hand is only needed when the router refuses. Under the NAT type the launcher shows whether this PC is good for hosting a lobby (Type 1 and 2) or hosting goes through a relay (Type 3).
 
 For setup help and finding players, join the [Discord server](https://discord.gg/uuPp7hKHTm). For bug reports and suggestions, use [Issues](https://github.com/lilium360/FZH-Resurrection/issues) or [Discussions](https://github.com/lilium360/FZH-Resurrection/discussions).
 
@@ -72,7 +72,9 @@ The launcher rejects the USA release (CUSA09831) and other update versions.
    at least for private networks, so other players can connect to you directly.
 
 The launcher checks for updates when it starts and from About > Check for updates, and installs
-them itself. Before the first match the launcher prepares shaders on your PC from your game
+them itself. All players on a server must use the same version: when the server requires a newer
+one, the launcher downloads it and PLAY stays off until the player restarts to install. Before
+the first match the launcher prepares shaders on your PC from your game
 dump, using a list it ships with; registered players also contribute and receive a shared list
 of entries found by others (shader identifiers and pipeline settings only, no game code or
 personal data). An optional warm-up can compile more shaders by running solo training matches
@@ -89,7 +91,9 @@ in a window on the monitor, taking 12 to 46 minutes.
   invites them to that lobby, and the squad follows its leader into matches.
 - **Connections.** Matches run directly between players. When players cannot reach each other,
   their traffic goes through another player who can reach both of them, or through a hosted
-  relay when no one can carry them.
+  relay when no player can carry their traffic, if the server has a relay key.
+- **Stability.** A brief drop of the connection to the server (up to 45 seconds) no longer removes
+  players from a lobby or match. Matches end when the host leaves.
 
 Accounts belong to the server they were created on. To play on a different server, turn on
 "Use a private server" in the launcher's Advanced screen and enter the address.
