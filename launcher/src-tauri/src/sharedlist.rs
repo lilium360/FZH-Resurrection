@@ -124,16 +124,16 @@ fn parse_reply(raw: &[u8]) -> Result<Reply, String> {
     Ok(Reply { status, body })
 }
 
-/// One request to the backend port of `server`, answered within `timeout` and in at most `max`
+/// One request to `server`, answered within `timeout` and in at most `max`
 /// bytes of body. The reasons name no address: they go to the log.
 fn http(server: &str, method: &str, path: &str, headers: &[(&str, String)], body: &[u8], timeout: Duration, max: usize) -> Result<Reply, String> {
     let deadline = Instant::now() + timeout;
     let left = || deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
     let at = Server::of(server);
-    let mut stream = connection::connect(&at.host, at.backend, CONNECT_TIMEOUT.min(left())).map_err(|_| "the server did not answer".to_string())?;
+    let mut stream = connection::connect(&at.host, at.port, CONNECT_TIMEOUT.min(left())).map_err(|_| "the server did not answer".to_string())?;
     let mut head = format!(
         "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept-Encoding: identity\r\n",
-        backend_api::host_header(&at.host, at.backend)
+        backend_api::host_header(&at.host, at.port)
     );
     for (name, value) in headers {
         head.push_str(&format!("{name}: {value}\r\n"));

@@ -1,4 +1,4 @@
-//! shadNet client: framing (`packet`), messages (`proto`), the connection over TCP or WebSocket
+//! shadNet client: framing (`packet`), messages (`proto`), the connection over WebSocket
 //! (`connection`, `ws`), the friends list (`friends`) and the commands the launcher sends, with their
 //! errors as user messages.
 
@@ -33,10 +33,10 @@ pub fn net_error(host: &str, e: &NetError) -> BackendError {
         }
         NetError::Unreachable(_) | NetError::Timeout => err(
             "backend.net_private_unreachable",
-            format!("Cannot reach the private server {} (port {}). Check the address and your connection.", at.host, at.game),
+            format!("Cannot reach the private server {} (port {}). Check the address and your connection.", at.host, at.port),
         )
         .with("host", at.host.as_str())
-        .with("port", at.game),
+        .with("port", at.port),
         NetError::Protocol(_) if official => {
             err("backend.net_official_protocol", "The community server did not answer as expected. Try again later.".into())
         }

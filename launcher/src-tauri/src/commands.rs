@@ -34,9 +34,7 @@ const SOURCE_URL: &str = "https://github.com/lilium360/FZH-Resurrection";
 const LICENCE_URL: &str = "https://github.com/lilium360/FZH-Resurrection/blob/main/LICENSE";
 /// Where the player attaches the saved problem report.
 const ISSUES_URL: &str = "https://github.com/lilium360/FZH-Resurrection/issues/new/choose";
-/// How to host a relay for the community.
-const RELAYS_URL: &str = "https://github.com/lilium360/FZH-Resurrection#help-wanted-servers-and-relays";
-/// The call for volunteers to host the community server and relays on a stable VPS.
+/// The call for volunteers to host the community server.
 const VOLUNTEERS_URL: &str = "https://github.com/lilium360/FZH-Resurrection/discussions/7";
 /// The invitation to the community's Discord server.
 const DISCORD_URL: &str = "https://discord.gg/uuPp7hKHTm";
@@ -185,11 +183,10 @@ pub fn install_update(app: AppHandle) -> Res<()> {
 #[tauri::command]
 pub fn open_link(app: AppHandle, state: State<'_, AppState>, target: String) -> Res<()> {
     match target.as_str() {
-        "source" | "licence" | "issues" | "relays" | "volunteers" | "discord" | "imhotg" => {
+        "source" | "licence" | "issues" | "volunteers" | "discord" | "imhotg" => {
             let url = match target.as_str() {
                 "source" => SOURCE_URL,
                 "licence" => LICENCE_URL,
-                "relays" => RELAYS_URL,
                 "volunteers" => VOLUNTEERS_URL,
                 "discord" => DISCORD_URL,
                 "imhotg" => IMHOTG_URL,
@@ -1093,12 +1090,6 @@ pub async fn get_server_status(app: AppHandle) -> Res<ServerStatus> {
     blocking(&app, |a| Ok(a.state::<AppState>().account.server_status(&env(a)))).await
 }
 
-/// The relay list of the server in use, from its backend; null when it publishes none.
-#[tauri::command]
-pub async fn get_relays(app: AppHandle) -> Res<Option<crate::backend_api::RelayList>> {
-    blocking(&app, |a| crate::backend_api::relays(&store::load_settings(&a.state::<AppState>().layout.settings_json()).server())).await
-}
-
 /// The player's NAT type, from two public STUN servers.
 #[tauri::command]
 pub async fn get_nat_type(app: AppHandle) -> Res<crate::nat::Nat> {
@@ -1131,7 +1122,7 @@ not_yet! {
 
 #[tauri::command]
 pub fn get_hosting() -> Res<Value> {
-    Ok(json!({ "running": false, "services": { "network": false, "progression": false, "relay": false } }))
+    Ok(json!({ "running": false }))
 }
 
 #[cfg(test)]

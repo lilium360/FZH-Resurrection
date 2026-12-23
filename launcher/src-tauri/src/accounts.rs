@@ -64,14 +64,14 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn one_account_per_server_whatever_the_relay_or_case() {
+    fn one_account_per_server_however_it_is_written() {
         let mut a = Accounts::default();
-        a.remember("Play.Example/relay.example", "Synthetic_1", "synthetic_1@users.invalid");
+        a.remember("Play.Example:31313", "Synthetic_1", "synthetic_1@users.invalid");
         a.remember("10.0.0.2", "Synthetic_1", "");
         a.remember("10.0.0.2:40001:40002:40003:40004:40005", "Other_2", "");
         assert_eq!(a.get("play.example").unwrap().online_id, "Synthetic_1");
         assert_eq!(a.get("10.0.0.2").unwrap().online_id, "Synthetic_1");
-        assert_eq!(a.get("10.0.0.2:40001:40002:40003:40004:40005").unwrap().online_id, "Other_2");
+        assert_eq!(a.get("10.0.0.2:40001").unwrap().online_id, "Other_2");
         assert!(a.get("10.0.0.3").is_none());
         a.forget("PLAY.example");
         assert!(a.get("play.example").is_none());
@@ -84,7 +84,7 @@ mod tests {
         let mut a: Accounts = serde_json::from_value(stored).unwrap();
         assert_eq!(a.get("play.example"), Some(&Remembered { online_id: "Synthetic_1".into(), email: String::new() }));
         assert!(a.get("empty.example").is_none());
-        a.forget("empty.example/relay.example");
+        a.forget("empty.example");
         let back = serde_json::to_value(&a).unwrap();
         assert_eq!(back, json!({"servers": {"play.example:31313": {"onlineId": "Synthetic_1", "email": ""}}, "later": {"a": 1}}));
         assert_eq!(serde_json::from_value::<Accounts>(json!({"servers": 3})).ok(), None);

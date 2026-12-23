@@ -1,6 +1,6 @@
 //! The player's avatar on the server: every account's shadNet `avatar_url` is
 //! `http://fzh.avatar/a/<onlineId>.png`, which the game fetches through the host overrides from the
-//! backend (port 1338). The launcher uploads the picture there with `PUT /a/<onlineId>.png`,
+//! server. The launcher uploads the picture there with `PUT /a/<onlineId>.png`,
 //! authorised by the shadNet token of the signed-in session (`GetToken`).
 
 use crate::backend_api::{exchange, host_header, status_code};
@@ -16,7 +16,7 @@ fn path(online_id: &str) -> String {
     format!("/a/{online_id}.png")
 }
 
-/// What the backend accepts (`valid_avatar` in server/backend/backend.py): a PNG, 256x256, at most 256 KB,
+/// What the backend accepts (`validAvatar` in server/cloudflare/src/http/backend/avatar.js): a PNG, 256x256, at most 256 KB,
 /// ending with its IEND chunk.
 pub fn check_png(png: &[u8]) -> Res<()> {
     if png.len() > MAX_BYTES {
@@ -104,7 +104,7 @@ fn unreachable() -> BackendError {
 
 pub fn upload(server: &str, online_id: &str, token: &str, png: &[u8]) -> Res<()> {
     let at = Server::of(server);
-    upload_to(&at.host, at.backend, online_id, token, png)
+    upload_to(&at.host, at.port, online_id, token, png)
 }
 
 fn upload_to(host: &str, port: u16, online_id: &str, token: &str, png: &[u8]) -> Res<()> {
@@ -182,10 +182,10 @@ pub(crate) mod tests {
 
     #[test]
     fn put_request_and_replies() {
-        let r = put_request("10.0.0.1", 1338, "Player_1", "tok", b"\x89PNG");
-        let head = "PUT /a/Player_1.png HTTP/1.1\r\nHost: 10.0.0.1:1338\r\nAuthorization: Bearer tok\r\nContent-Type: image/png\r\nContent-Length: 4\r\nConnection: close\r\n\r\n";
+        let r = put_request("10.0.0.1", 8787, "Player_1", "tok", b"\x89PNG");
+        let head = "PUT /a/Player_1.png HTTP/1.1\r\nHost: 10.0.0.1:8787\r\nAuthorization: Bearer tok\r\nContent-Type: image/png\r\nContent-Length: 4\r\nConnection: close\r\n\r\n";
         assert_eq!(r, [head.as_bytes(), b"\x89PNG"].concat());
-        assert!(String::from_utf8_lossy(&put_request("fd00::1", 1338, "a_b", "t", b"")).contains("Host: [fd00::1]:1338\r\n"));
+        assert!(String::from_utf8_lossy(&put_request("fd00::1", 8787, "a_b", "t", b"")).contains("Host: [fd00::1]:8787\r\n"));
         assert!(status_error(Some(200)).is_none());
         assert_eq!(status_error(Some(403)).unwrap().code, "unauthorized");
         assert_eq!(status_error(Some(400)).unwrap().key, "backend.avatar_refused");

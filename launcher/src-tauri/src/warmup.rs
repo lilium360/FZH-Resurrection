@@ -138,15 +138,8 @@ pub fn start(app: &AppHandle) -> Res<ShaderCacheState> {
     }
     let host = store::load_settings(&layout.settings_json()).server();
     let status = state.account.server_status(&e);
-    if !status.network {
+    if !status.online {
         return Err(crate::shadnet::unreachable_server(&host));
-    }
-    if !status.progression {
-        return Err(BackendError::new(
-            "server_unreachable",
-            "backend.progress_unreachable",
-            "The server is reachable, but its progression service is not answering. Try again later.",
-        ));
     }
     if w.active.swap(true, Ordering::SeqCst) {
         return Err(already_running());

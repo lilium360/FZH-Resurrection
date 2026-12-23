@@ -1,5 +1,4 @@
-//! WebSocket client framing (RFC 6455) for a shadNet server reached as `ws://host`: the same
-//! packets, one per binary message. No TLS.
+//! WebSocket client framing (RFC 6455): shadNet's packets, one per binary message. No TLS.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -191,10 +190,10 @@ pub(crate) mod tests {
         f
     }
 
-    /// Reads one masked client frame: its opcode and payload.
-    pub fn client_frame(s: &mut TcpStream) -> (u8, Vec<u8>) {
+    /// Reads one masked client frame: its opcode and payload. `None` when the client is gone.
+    pub fn client_frame(s: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
         let mut head = [0u8; 2];
-        s.read_exact(&mut head).unwrap();
+        s.read_exact(&mut head).ok()?;
         assert_eq!(head[1] & 0x80, 0x80, "client frames are masked");
         let len = match head[1] & 0x7f {
             126 => {
@@ -214,7 +213,7 @@ pub(crate) mod tests {
         let mut body = vec![0u8; len];
         s.read_exact(&mut body).unwrap();
         body.iter_mut().enumerate().for_each(|(i, b)| *b ^= mask[i & 3]);
-        (head[0] & 0x0f, body)
+        Some((head[0] & 0x0f, body))
     }
 
     #[test]
@@ -232,7 +231,7 @@ pub(crate) mod tests {
             s.write_all(&server_frame(PING, b"hi")).unwrap();
             s.write_all(&server_frame(BINARY, &[4; 300])).unwrap();
             s.write_all(&server_frame(BINARY, &sent)).unwrap();
-            assert_eq!(client_frame(&mut s), (PONG, b"hi".to_vec()));
+            assert_eq!(client_frame(&mut s), Some((PONG, b"hi".to_vec())));
             s.write_all(&server_frame(CLOSE, &[])).unwrap();
         });
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();

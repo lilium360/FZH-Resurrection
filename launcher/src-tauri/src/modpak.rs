@@ -16,7 +16,7 @@ pub const INI_FILES: [&str; 3] = [DEFAULT_ENGINE, PS4_ENGINE, DEFAULT_GAME];
 pub fn backend_url(server: &str) -> String {
     let at = Server::of(server);
     let host = if at.host.contains(':') && !at.host.starts_with('[') { format!("[{}]", at.host) } else { at.host };
-    format!("http://{host}:{}/parse/", at.backend)
+    format!("http://{host}:{}/parse/", at.port)
 }
 
 /// The input that asks for the controller icons, followed by `Settings::icons_spec`.
@@ -201,12 +201,12 @@ mod tests {
         let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
         let inputs = strings(&["vr.PixelDensity=2.0", "[/Script/Engine.Engine]Smoothed=(A=1,B=2)", "--server=10.0.0.5"]);
         let (de, ps) = changes(&inputs);
-        assert_eq!(de[1], change("FCBackend", "ApiBaseURL", "\"http://10.0.0.5:1338/parse/\""));
+        assert_eq!(de[1], change("FCBackend", "ApiBaseURL", "\"http://10.0.0.5:31313/parse/\""));
         assert_eq!(de[3], change("/Script/Engine.Engine", "Smoothed", "(A=1,B=2)"));
         assert_eq!(de.len(), 4, "no lobby keys without players and countdown");
         assert_eq!(ps[2], change("SystemSettings", "vr.PixelDensity", "2.0"));
         let (de, ps) = changes(&strings(&["1", "8", "vr.PixelDensity=2.0"]));
-        assert_eq!(de[2].2, "\"http://127.0.0.1:1338/parse/\"");
+        assert_eq!(de[2].2, "\"http://127.0.0.1:31313/parse/\"");
         assert_eq!(de[3], change("SystemSettings", "FCDebug.Session.PVEPlayers", "1"));
         assert_eq!(de[4], change("SystemSettings", "FCDebug.Session.LobbyLifeTime", "8"));
         assert_eq!(ps[2], change("SystemSettings", "vr.PixelDensity", "2.0"));
@@ -215,10 +215,21 @@ mod tests {
         assert_eq!(changes(&strings(&["vr.PixelDensity=2.0", "--icons=cross=a,circle=x;rgrip"])), plain);
     }
 
+    /// The same addresses and URLs as `backend_url` of tools/modpak.py gives.
     #[test]
-    fn ipv6_backend_is_bracketed() {
-        assert_eq!(backend_url("::1"), "http://[::1]:1338/parse/");
-        assert_eq!(backend_url("box.example:40001:40002:40003:40004:40001"), "http://box.example:40004/parse/");
+    fn the_backend_is_on_the_port_of_the_server() {
+        for (address, url) in [
+            ("play.example", "http://play.example:31313/parse/"),
+            ("play.example:8787", "http://play.example:8787/parse/"),
+            ("ws://play.example", "http://play.example:80/parse/"),
+            ("ws://play.example:8787", "http://play.example:8787/parse/"),
+            ("box.example:40001:40002:40003:40004:40005", "http://box.example:40001/parse/"),
+            ("box.example:40001:40002:40003:40004:40005/relay.example:9000", "http://box.example:40001/parse/"),
+            ("ws://play.example/relay.example", "http://play.example:80/parse/"),
+            ("::1", "http://[::1]:31313/parse/"),
+        ] {
+            assert_eq!(backend_url(address), url, "{address}");
+        }
     }
 
     /// The mod pak with the controller icons from the game pak of a real dump, written to a file

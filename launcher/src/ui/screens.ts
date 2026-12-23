@@ -20,7 +20,6 @@ import {
   recognised,
   shaderRow,
   natBox,
-  relaysBox,
   row,
   trh,
   requiredBanner,
@@ -29,7 +28,7 @@ import {
   updBanner,
 } from "./components";
 import { I } from "./icons";
-import { BIND_KEYS, GRIP_KEYS, SERVICES, fixedControls, licences, type ScreenId } from "./meta";
+import { BIND_KEYS, GRIP_KEYS, fixedControls, licences, type ScreenId } from "./meta";
 import { APP, DP, F, PR, S, SAVED, UPD, app, srvName } from "./state";
 
 /** The recovery email is hidden until shadNet can use it; the code path stays. */
@@ -120,21 +119,17 @@ export const SCREENS: Record<ScreenId, () => string> = {
   },
 
   advanced() {
-    const priv = S.usePrivateServer,
-      up = app.host;
-    const svc = (k: keyof typeof SERVICES) =>
-      `<div class="b-card"><div class="k">${I(SERVICES[k].ic, 15)}${th(`service.${k}.label`)}</div><div class="st ${up ? "on" : ""}" style="font-size:13px;font-weight:650"><i class="dot ${up ? "ok" : ""}"></i>${th(up ? "screen.advanced.runningOnThisPc" : "screen.advanced.stopped")}</div><p>${th(`service.${k}.note`)}</p></div>`;
+    const priv = S.usePrivateServer;
     const pub = app.pub;
-    const canHost = app.info.hosting;
     const status = `<b>${
       pub.online
         ? pub.players === null
           ? th("screen.advanced.online")
           : th("screen.advanced.onlineWithPlayers", { count: pub.players })
-        : th(pub.network ? "screen.advanced.networkOnly" : "screen.advanced.offline")
+        : th("screen.advanced.offline")
     }</b>`;
     const hostLabel = th("screen.advanced.hostLabel");
-    const hostRow = canHost
+    const hostRow = app.info.hosting
       ? btnRow(
           hostLabel,
           th("screen.advanced.hostOnNote"),
@@ -146,7 +141,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
           `<button class="tog" data-host role="switch" aria-checked="false" aria-label="${hostLabel}" disabled><i></i></button>`,
         );
     const volunteers =
-      !SAVED.usePrivateServer && !pub.online && !pub.network
+      !SAVED.usePrivateServer && !pub.online
         ? `<div class="b-ready hold" role="status"><span class="nb">${I("alert", 14)}</span><div><b>${th("screen.advanced.freeHostTitle")}</b><small>${th("screen.advanced.freeHostNote")} <button class="b-link" data-link="volunteers">${th("screen.advanced.freeHostLink")}</button></small></div></div>`
         : "";
     const saved = SAVED.usePrivateServer && SAVED.privateServer;
@@ -158,11 +153,9 @@ export const SCREENS: Record<ScreenId, () => string> = {
       `<div class="b-rows" style="margin:22px 0 12px">${row("usePrivateServer")}${priv ? row("privateServer") + hostRow : ""}</div>
    ${
      priv
-       ? canHost
-         ? `<div class="b-grid">${svc("network")}${svc("progression")}${svc("relay")}</div>`
-         : privStatus
+       ? privStatus
        : `<div class="b-rows b-pad"><h6>${th("screen.advanced.officialServer")}</h6><div class="b-cache"><i class="dot ${pub.online ? "ok" : ""}"></i>${status}</div><p class="b-note">${th(pub.online ? "screen.advanced.nothingToSetUp" : "screen.advanced.cannotReachOfficial")}</p>${volunteers}</div>`
-   }<div data-relays-box>${relaysBox()}</div><div data-nat-box>${natBox()}</div>`
+   }<div data-nat-box>${natBox()}</div>`
     );
   },
 

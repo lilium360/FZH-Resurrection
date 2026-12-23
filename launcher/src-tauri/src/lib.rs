@@ -210,7 +210,6 @@ pub fn run() {
             commands::decline_friend_request,
             commands::remove_friend,
             commands::get_server_status,
-            commands::get_relays,
             commands::get_nat_type,
             commands::get_hardware,
             commands::get_hosting,

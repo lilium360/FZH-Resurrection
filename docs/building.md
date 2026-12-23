@@ -59,7 +59,7 @@ licence texts. The NSIS installer ends up in `src-tauri/target/release/bundle/ns
 | Build-time variable | Default | Effect |
 |---|---|---|
 | `FZH_DEFAULT_SERVER` | `127.0.0.1` | Server address used when "Use a private server" is off (format below). Never shown in the UI. An address that does not parse falls back to `127.0.0.1`. |
-| `FZH_FORMER_SERVERS` | empty | Addresses the community server had before it moved, separated by commas, in any form a private server's may have (the build stops on a `/`). The account a player has for one of them follows to `FZH_DEFAULT_SERVER` at the next start, without the recovery code. Never shown in the UI. An address that does not parse is skipped. |
+| `FZH_FORMER_SERVERS` | empty | Addresses the community server had before it moved, separated by commas, in any form a private server's may have. The account a player has for one of them follows to `FZH_DEFAULT_SERVER` at the next start, without the recovery code. Never shown in the UI. An address that does not parse is skipped. |
 | `FZH_EMULATOR_BUILD` | `emulator/build/win` | Folder holding `shadps4.exe`. |
 | `FZH_EMULATOR_SOURCE` | `emulator` | Source tree for the commit and the licence files. |
 | `FZH_VC_CRT` | newest local `Microsoft.VC14x.CRT` | Folder with the x64 Visual C++ runtime DLLs. |
@@ -85,9 +85,6 @@ npm run tauri build
 The link behind About > Source code and in `licences/README.txt` is fixed to
 https://github.com/lilium360/FZH-Resurrection (`src-tauri/src/commands.rs`,
 `scripts/bundle-emulator.mjs`).
-
-For example a server on a host that assigns its own ports:
-`play.example:40001:40002:40002:40003:40001`.
 
 The bundled resources also include `patches/*.xml` and `tools/input/warmup.txt`
 (`src-tauri/tauri.conf.json`), and the shader list when `launcher/shaders/CUSA11182.fzhpack` (or

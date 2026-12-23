@@ -11,7 +11,7 @@ import "./styles.css";
 import { loadBackend, type Backend } from "./backend";
 import type { MockHooks } from "./backend.mock";
 import { setLang, t } from "./i18n";
-import { RELAYS_STALE, checkUpdate, loadPlan, loadRelays, prepare, requireUpdate, showInvite, showRelays, signedOut, syncAvatar } from "./ui/actions";
+import { checkUpdate, loadPlan, prepare, requireUpdate, showInvite, signedOut, syncAvatar } from "./ui/actions";
 import { esc, updateProgress } from "./ui/components";
 import { bindEvents, initialScreen } from "./ui/events";
 import { initTips } from "./ui/tips";
@@ -122,7 +122,7 @@ async function boot(): Promise<void> {
     backend.getAccount(),
     backend.getShaderCache(),
     backend.getShaderPack(),
-    backend.getServerStatus().catch(() => ({ online: false, players: null, region: "", network: false, progression: false })),
+    backend.getServerStatus().catch(() => ({ online: false, players: null, region: "" })),
     backend.getHosting(),
     backend.getAppInfo(),
     backend.getGameState(),
@@ -159,14 +159,6 @@ async function boot(): Promise<void> {
   else if (F.base && F.update && F.prep === 0 && !app.run && CACHE.status !== "warming") void prepare();
 
   void (PR.outdated === null ? checkUpdate(true) : requireUpdate());
-
-  if (app.scr === "advanced") void loadRelays();
-  // While Advanced stays open: the age of the relay status every minute, a new answer every few.
-  setInterval(() => {
-    if (app.scr !== "advanced") return;
-    showRelays();
-    void loadRelays(RELAYS_STALE);
-  }, 60_000);
 }
 
 initTips();

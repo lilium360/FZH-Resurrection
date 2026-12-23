@@ -91,12 +91,6 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
   privateServer: { t: "txt" },
 };
 
-export const SERVICES = {
-  network: { ic: "server" },
-  progression: { ic: "cpu" },
-  relay: { ic: "cast" },
-} as const;
-
 export const GRIP_KEYS = ["gripRight", "gripUp", "gripForward", "gripPitch", "gripYaw", "gripRoll"] as const;
 
 export const GRIP: Pick<Settings, (typeof GRIP_KEYS)[number]> = { gripRight: 0, gripUp: 0.07, gripForward: 0.3, gripPitch: 0, gripYaw: 0, gripRoll: 0 };

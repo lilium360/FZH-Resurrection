@@ -1,12 +1,11 @@
-//! The backend's account API on the backend port of the server address (docs/launcher-contract.md,
-//! "Backend account API"): registration, the registered casing of a name, the play grant; and the
-//! relay list with its status ("Relay status"). Plain HTTP/1.1, one request per connection.
+//! The server's account API (docs/launcher-contract.md, "Backend account API"): registration, the
+//! registered casing of a name, the play grant; and how many players are signed in. Plain HTTP/1.1,
+//! one request per connection.
 
 use crate::error::{self, BackendError, Res};
 use crate::instance::Server;
 use crate::settings::server_name;
 use crate::shadnet::connection;
-use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -71,7 +70,7 @@ fn request(method: &str, path: &str, host: &str, port: u16, body: Option<&Value>
 
 fn call(server: &str, method: &str, path: &str, body: Option<&Value>) -> Res<Reply> {
     let at = Server::of(server);
-    let response = exchange(&at.host, at.backend, &request(method, path, &at.host, at.backend, body)).ok_or_else(|| unreachable(server))?;
+    let response = exchange(&at.host, at.port, &request(method, path, &at.host, at.port, body)).ok_or_else(|| unreachable(server))?;
     parse(&response).ok_or_else(|| BackendError::new("internal", "backend.account_bad_reply", "The account service gave an unexpected answer."))
 }
 
@@ -142,58 +141,13 @@ pub fn play(server: &str, code: &str) -> Res<Play> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Relay {
-    pub region: String,
-    pub location: String,
-    pub operator: String,
-    /// `None`: the server has not checked it yet.
-    pub online: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RelayList {
-    pub checked_at: Option<String>,
-    pub relays: Vec<Relay>,
-}
-
-/// How many players are signed in to the server, or `None` when it does not tell (a private
-/// server on the older backend) or cannot be asked.
+/// How many players are signed in to the server, or `None` when it does not tell or cannot be asked.
 pub fn players_online(server: &str) -> Option<u32> {
     let r = call(server, "GET", "/status/v1/players", None).ok()?;
     if r.status != 200 {
         return None;
     }
     r.body["playersOnline"].as_u64().and_then(|n| u32::try_from(n).ok())
-}
-
-/// What the screen shows of a list, whatever a server sends.
-const MAX_RELAYS: usize = 64;
-const MAX_RELAY_TEXT: usize = 64;
-
-/// The relays the server lists and what its own last check found: the launcher never asks a
-/// relay. `None` when the server publishes no list (an older backend, or one without a list).
-pub fn relays(server: &str) -> Res<Option<RelayList>> {
-    let unavailable = || {
-        let name = server_name(server);
-        BackendError::new("server_unreachable", "backend.relays_unavailable", format!("Cannot get the relay status from the {}.", name.message))
-            .with("server", name)
-    };
-    let r = call(server, "GET", "/status/v1/relays", None).map_err(|_| unavailable())?;
-    let text = |v: &Value| v.as_str().unwrap_or("").chars().take(MAX_RELAY_TEXT).collect::<String>();
-    match (r.status, r.body["relays"].as_array()) {
-        (404, _) => Ok(None),
-        (200, Some(list)) => Ok(Some(RelayList {
-            checked_at: r.body["checkedAt"].as_str().map(|_| text(&r.body["checkedAt"])),
-            relays: list
-                .iter()
-                .take(MAX_RELAYS)
-                .map(|e| Relay { region: text(&e["region"]), location: text(&e["location"]), operator: text(&e["operator"]), online: e["online"].as_bool() })
-                .collect(),
-        })),
-        _ => Err(unavailable()),
-    }
 }
 
 #[cfg(test)]
@@ -214,16 +168,16 @@ mod tests {
         assert_eq!(parse(b"HTTP/1.1 201 Created\r\nContent-Length: 17\r\n\r\n{\"onlineId\":\"Ab\"}"), Some(reply(201, r#"{"onlineId":"Ab"}"#)));
         assert_eq!(parse(b"HTTP/1.1 404 Not Found\r\n\r\nnot json"), Some(Reply { status: 404, body: Value::Null }));
         assert_eq!(parse(b"HTTP/1.1 200 OK\r\n"), None);
-        assert_eq!(host_header("fd00::1", 1338), "[fd00::1]:1338");
-        assert_eq!(host_header("10.0.0.1", 1338), "10.0.0.1:1338");
+        assert_eq!(host_header("fd00::1", 8787), "[fd00::1]:8787");
+        assert_eq!(host_header("10.0.0.1", 8787), "10.0.0.1:8787");
     }
 
     #[test]
     fn requests() {
-        let r = String::from_utf8(request("POST", "/account/v1/play", "10.0.0.1", 1338, Some(&json!({"code": "abc"})))).unwrap();
+        let r = String::from_utf8(request("POST", "/account/v1/play", "10.0.0.1", 8787, Some(&json!({"code": "abc"})))).unwrap();
         assert_eq!(
             r,
-            "POST /account/v1/play HTTP/1.1\r\nHost: 10.0.0.1:1338\r\nAccept: application/json\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{\"code\":\"abc\"}"
+            "POST /account/v1/play HTTP/1.1\r\nHost: 10.0.0.1:8787\r\nAccept: application/json\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{\"code\":\"abc\"}"
         );
         let r = String::from_utf8(request("GET", "/account/v1/names/Ab_c", "h", 1, None)).unwrap();
         assert_eq!(r, "GET /account/v1/names/Ab_c HTTP/1.1\r\nHost: h:1\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
@@ -263,7 +217,7 @@ mod tests {
             }
             seen
         });
-        (format!("127.0.0.1:31313:31314:31315:{port}:31316"), server)
+        (format!("127.0.0.1:{port}"), server)
     }
 
     #[test]
@@ -292,40 +246,14 @@ mod tests {
     }
 
     #[test]
-    fn relay_lists() {
+    fn players_online_over_a_fake_backend() {
         let (server, handle) = backend(&[
-            "HTTP/1.1 200 OK\r\n\r\n{\"checkedAt\": \"2026-11-24T08:00:00.000Z\", \"relays\": [{\"region\": \"Europe\", \"location\": \"Stockholm, Sweden\", \"operator\": \"someone\", \"online\": true}, {\"region\": \"Asia\", \"online\": false, \"address\": \"relay.example.org\"}, {\"region\": 5, \"online\": null}, 7]}",
-            "HTTP/1.1 200 OK\r\n\r\n{\"checkedAt\": null, \"relays\": []}",
-            "HTTP/1.1 404 Not Found\r\n\r\n{\"error\": \"not_found\"}",
-            "HTTP/1.1 404 Not Found\r\n\r\n{\"code\": 141, \"error\": \"not implemented\"}",
-            "HTTP/1.1 429 Too Many Requests\r\n\r\n{\"error\": \"rate_limited\", \"retryAfter\": 9}",
-            "HTTP/1.1 200 OK\r\n\r\n{\"relays\": \"none\"}",
+            "HTTP/1.1 200 OK\r\n\r\n{\"playersOnline\": 7}",
             "HTTP/1.1 200 OK\r\n\r\nnot json",
+            "HTTP/1.1 404 Not Found\r\n\r\n{\"playersOnline\": 7}",
         ]);
-        let relay = |region: &str, location: &str, operator: &str, online| Relay { region: region.into(), location: location.into(), operator: operator.into(), online };
-        let list = relays(&server).unwrap().unwrap();
-        assert_eq!(list.checked_at.as_deref(), Some("2026-11-24T08:00:00.000Z"));
-        assert_eq!(list.relays, [relay("Europe", "Stockholm, Sweden", "someone", Some(true)), relay("Asia", "", "", Some(false)), relay("", "", "", None), relay("", "", "", None)]);
-        assert_eq!(serde_json::to_value(&list).unwrap()["relays"][1], json!({"region": "Asia", "location": "", "operator": "", "online": false}));
-        assert_eq!(serde_json::to_value(&list).unwrap()["checkedAt"], "2026-11-24T08:00:00.000Z");
-        assert_eq!(relays(&server).unwrap(), Some(RelayList { checked_at: None, relays: vec![] }));
-        assert_eq!(relays(&server).unwrap(), None);
-        assert_eq!(relays(&server).unwrap(), None);
-        for _ in 0..3 {
-            let e = relays(&server).unwrap_err();
-            assert_eq!((e.code, e.key), ("server_unreachable", "backend.relays_unavailable"));
-        }
-        assert!(handle.join().unwrap()[0].starts_with("GET /status/v1/relays HTTP/1.1\r\n"));
-        let down = relays(&server).unwrap_err();
-        assert_eq!((down.key, down.params["server"]["key"].as_str()), ("backend.relays_unavailable", Some("server.private")));
-    }
-
-    #[test]
-    fn a_long_relay_list_is_cut() {
-        let entry = format!("{{\"region\": \"{}\", \"online\": true}}", "x".repeat(200));
-        let body = format!("HTTP/1.1 200 OK\r\n\r\n{{\"checkedAt\": null, \"relays\": [{}]}}", vec![entry; 100].join(","));
-        let (server, _handle) = backend(Box::leak(Box::new([&*Box::leak(body.into_boxed_str())])));
-        let list = relays(&server).unwrap().unwrap();
-        assert_eq!((list.relays.len(), list.relays[0].region.len()), (MAX_RELAYS, MAX_RELAY_TEXT));
+        assert_eq!([players_online(&server), players_online(&server), players_online(&server)], [Some(7), None, None]);
+        assert!(handle.join().unwrap()[0].starts_with("GET /status/v1/players HTTP/1.1\r\n"));
+        assert_eq!(players_online(&server), None);
     }
 }

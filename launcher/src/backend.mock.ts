@@ -18,6 +18,7 @@ import {
   type ShaderPackState,
 } from "./backend";
 import { systemLang, type Params } from "./i18n";
+import { serverKey } from "./ui/server";
 
 export interface MockFolderOption {
   path: string;
@@ -192,8 +193,8 @@ export function createMockBackend(hooks: MockHooks): Backend {
   /** `?signedin=1` starts signed in, to look at the screens of a signed-in player. */
   let session: Session | null = new URLSearchParams(location.search).get("signedin") ? { ...profile } : null;
   let inviteTimer: number | undefined;
-  /** The server in use, as the back end tells servers apart: "" for the community server, else the address without its relay part. */
-  const serverOf = (s: Settings) => (s.usePrivateServer ? s.privateServer.replace(/\/.*$/, "").toLowerCase() : "");
+  /** The server in use, as the back end tells servers apart; "" for the community server. */
+  const serverOf = (s: Settings) => (s.usePrivateServer ? serverKey(s.privateServer) : "");
   const serverName = (): Msg =>
     settings.usePrivateServer
       ? msg("server.private", `private server ${settings.privateServer}`, { address: settings.privateServer })
@@ -209,7 +210,7 @@ export function createMockBackend(hooks: MockHooks): Backend {
   };
   /** The account each server was left with. */
   const remembered = new Map<string, Session>();
-  let hosting: HostingState = { running: false, services: { network: false, progression: false, relay: false } };
+  let hosting: HostingState = { running: false };
   const cache: ShaderCacheState = { status: "ready", round: 0, rounds: 8, minRounds: 2, roundSeconds: 345 };
   /** The launcher ships a list of 962 pipelines; translating the game's shaders from the game files takes about 12 s here (two minutes for real). */
   const listId = "6e5d1c1a9db2651b";
@@ -368,7 +369,7 @@ export function createMockBackend(hooks: MockHooks): Backend {
       return { ...settings };
     },
     async saveSettings(next) {
-      if (next.usePrivateServer && !/^[A-Za-z0-9._-]+((:\d{1,5}){5})?(\/[A-Za-z0-9._-]+(:\d{1,5})?)?$/.test(next.privateServer.trim())) {
+      if (next.usePrivateServer && !/^(ws:\/\/)?[A-Za-z0-9._-]+(:\d{1,5})?$/.test(next.privateServer.trim())) {
         throw err("invalid_input", "backend.invalid_server_address", "The server address can only hold letters, digits, dots, hyphens and underscores");
       }
       const saved = { ...next, appearOffline: settings.appearOffline, privateServer: next.privateServer.trim() };
@@ -657,8 +658,8 @@ export function createMockBackend(hooks: MockHooks): Backend {
     /** `?server=offline` in the page address shows the server as unreachable. */
     async getServerStatus() {
       if (new URLSearchParams(location.search).get("server") === "offline")
-        return { online: false, players: null, region: "", network: false, progression: false };
-      return { online: true, players: 128, region: "", network: true, progression: true };
+        return { online: false, players: null, region: "" };
+      return { online: true, players: 128, region: "" };
     },
     /** `?nat=0`..`3` in the page address picks the type; 2 without it. */
     async getNatType() {
@@ -669,27 +670,17 @@ export function createMockBackend(hooks: MockHooks): Backend {
     async getHardware() {
       return { ramMb: 32768, gpuName: "NVIDIA GeForce RTX 4080 SUPER", vramMb: 16376 };
     },
-    /** No server publishes a relay list; a private server whose address starts with `offline` cannot be asked. */
-    async getRelays() {
-      await wait(300);
-      if (!settings.usePrivateServer) return null;
-      if (settings.privateServer.toLowerCase().startsWith("offline")) {
-        const server = serverName();
-        throw err("server_unreachable", "backend.relays_unavailable", `Cannot get the relay status from the ${server.message}.`, { server });
-      }
-      return null;
-    },
     async getHosting() {
       return clone(hosting);
     },
     async startHosting() {
       if (!settings.usePrivateServer) throw err("invalid_input", "toast.savePrivateFirst", "Save the private server setting first");
-      hosting = { running: true, services: { network: true, progression: true, relay: true } };
+      hosting = { running: true };
       emit("hosting", clone(hosting));
       return clone(hosting);
     },
     async stopHosting() {
-      hosting = { running: false, services: { network: false, progression: false, relay: false } };
+      hosting = { running: false };
       emit("hosting", clone(hosting));
       return clone(hosting);
     },

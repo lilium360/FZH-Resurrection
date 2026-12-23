@@ -10,11 +10,10 @@ pub trait Vault: Send + Sync {
     fn delete(&self, target: &str);
 }
 
-/// What tells one server's accounts from another's: `<host>:<game port>` in lower case. The relay
-/// part of an address does not count.
+/// What tells one server's accounts from another's: `<host>:<port>` in lower case.
 pub fn server_key(server: &str) -> String {
     let at = Server::of(server);
-    format!("{}:{}", at.host.to_ascii_lowercase(), at.game)
+    format!("{}:{}", at.host.to_ascii_lowercase(), at.port)
 }
 
 /// The credential's name, as shown in the Credential Manager. Names are unique ignoring case on
@@ -109,7 +108,10 @@ mod tests {
         assert_eq!(target("127.0.0.1", "Player_One"), "FZH Resurrection/127.0.0.1:31313/player_one");
         assert_eq!(target("Example.Test", "a-b"), target("example.test", "A-B"));
         assert_ne!(target("10.0.0.1", "x_y"), target("10.0.0.2", "x_y"));
+        assert_eq!(server_key("ws://Play.Example"), "play.example:80");
+        // The key an older launcher gave to an address it saved: the password is found again.
         assert_eq!(server_key("Play.Example/relay.example:9000"), "play.example:31313");
-        assert_ne!(server_key("play.example"), server_key("play.example:40001:40002:40003:40004:40005"));
+        assert_eq!(server_key("play.example:40001:40002:40003:40004:40005"), "play.example:40001");
+        assert_eq!(server_key("play.example:40001"), "play.example:40001");
     }
 }

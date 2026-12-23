@@ -201,16 +201,13 @@
       "hostLabel": "Host on this PC",
       "hostNote": "Not available yet.",
       "hostUnavailable": "Not available yet.",
-      "runningOnThisPc": "Running on this PC",
-      "stopped": "Stopped",
       "online": "Online",
       "onlineWithPlayers": "Online · {count} players",
-      "networkOnly": "Online · progress not syncing",
       "offline": "Offline",
       "nothingToSetUp": "Nothing to set up: sign in and play.",
       "cannotReachOfficial": "Cannot reach the community server. Check your connection.",
       "freeHostTitle": "The community server runs on a free hosting service",
-      "freeHostNote": "It can stay offline for hours or days, and its working is not guaranteed. We are looking for volunteers to host the server and relays on a stable VPS.",
+      "freeHostNote": "It can stay offline for hours or days, and its working is not guaranteed. We are looking for volunteers to host the server on a stable VPS.",
       "freeHostLink": "Find out how to help",
       "privateEnterAddress": "Type the address and save. The launcher checks whether the server responds.",
       "privateAskOwner": "{address} — ask the owner if it stays offline.",
@@ -415,35 +412,6 @@
     "default": "Default", "it-IT": "Italiano", "en-US": "English (US)", "en-GB": "English (GB)",
     "fr-FR": "Français", "de-DE": "Deutsch", "es-ES": "Español",
     "pt-PT": "Português", "ru-RU": "Русский", "pl-PL": "Polski"
-  },
-
-  "service": {
-    "network": { "label": "Network", "note": "Sign-in, matchmaking and friends." },
-    "progression": { "label": "Progress", "note": "Your level, credits and unlocks." },
-    "relay": { "label": "Connection relay", "note": "Helps friends connect when the direct route fails." }
-  },
-
-  "relays": {
-    "title": "Connection relays",
-    "intro": "When two players cannot connect directly, their traffic goes through a relay. Volunteers of the community host them.",
-    "region": {
-      "europe": "Europe", "northAmerica": "North America", "southAmerica": "South America",
-      "asia": "Asia", "oceania": "Oceania", "africa": "Africa", "unnamed": "Other"
-    },
-    "hostedBy": "Hosted by {operator}",
-    "online": "Online",
-    "offline": "Offline",
-    "unknown": "Unknown",
-    "updatedNow": "Status updated just now.",
-    "updatedMinutes": { "one": "Status updated a minute ago.", "other": "Status updated {count} minutes ago." },
-    "updatedHours": { "one": "Status updated an hour ago.", "other": "Status updated {count} hours ago." },
-    "notChecked": "The server has not checked the relays yet.",
-    "hostQuestion": "Want to host a relay in your region?",
-    "hostLink": "Here is how",
-    "loading": "Asking the server…",
-    "noList": "This server does not publish a list of relays.",
-    "unavailable": "Relay status not available right now.",
-    "retry": "Try again"
   },
 
   "nat": {
@@ -957,7 +925,6 @@
     "account_rate_limited": "Too many attempts from this network. Try again in {seconds}.",
     "account_shadnet_down": "The server cannot handle accounts right now. Try again later.",
     "account_unreachable": "Cannot reach the account service of the {server}.",
-    "relays_unavailable": "Cannot get the relay status from the {server}.",
     "account_bad_reply": "The account service gave an unexpected answer.",
     "account_server_error": "The account service failed (HTTP {code}).",
     "play_code_refused": "The server did not accept the launcher's confirmation.",
@@ -987,13 +954,12 @@
     "folder_problem": "{path}: {error}",
     "files_missing": "A required file is missing. Reinstall the launcher.",
     "invalid_setting": "{setting}: invalid value.",
-    "invalid_server_address": "Server address: a host name or IP (letters, digits, dots, - and _), alone or followed by the five ports its owner gave you, then optionally / and the address of the connection relay.",
+    "invalid_server_address": "Server address: a host name or IP (letters, digits, dots, - and _), alone or followed by : and the port its owner gave you.",
     "install_target_file": "{path} is a file. Choose another install location.",
     "install_target_foreign": "{path} already has other files in it. Choose another install location.",
     "link_foreign": "{path} already exists and was not made by the launcher. Move it and try again.",
     "friend_blocked": "One of you has blocked the other.",
-    "friend_already": "Already your friend, or your request is still waiting.",
-    "progress_unreachable": "The server is online but progress is not syncing. Try again later."
+    "friend_already": "Already your friend, or your request is still waiting."
   },
 
   "dump": {

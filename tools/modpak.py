@@ -14,9 +14,9 @@ INPUT, in the order the launcher stores them (modPakInputs):
                                     shader cache warm-up (the game's own rules otherwise); an
                                     entry is name=value (PS4Engine.ini [SystemSettings]) or
                                     [Section]name=value (DefaultEngine.ini)
-  --server=ADDRESS                  anywhere; the machine of the backend (default 127.0.0.1),
-                                    host, host:game:matching:webapi:backend:relay or
-                                    ws://host[:port]
+  --server=ADDRESS                  anywhere; the server (default 127.0.0.1): host or host:port
+                                    (port 31313 unless given), ws://host or ws://host:port (port
+                                    80 unless given)
 
 Defaults follow the launcher's data folder (FZH_DATA_DIR, else
 %LOCALAPPDATA%\\com.fzh-resurrection.launcher): the pak of the update, else of the base game, in
@@ -31,8 +31,9 @@ DEFAULT_ENGINE = "firewall/Config/DefaultEngine.ini"
 PS4_ENGINE = "firewall/Config/PS4/PS4Engine.ini"
 DEFAULT_GAME = "firewall/Config/DefaultGame.ini"
 INI_FILES = (DEFAULT_ENGINE, PS4_ENGINE, DEFAULT_GAME)
-BACKEND_PORT = 1338
+SERVER_PORT = 31313
 WEB_SCHEME = "ws://"
+WEB_PORT = 80
 TITLE_ID = "CUSA11182"
 PAKS = os.path.join("firewall", "content", "paks")
 
@@ -132,14 +133,20 @@ def write_pak(files):
 
 # ---- ini changes ----
 
+def server_at(address):
+    """(host, port) as the launcher reads an address (Server in instance.rs): of the five ports an
+    older launcher saved the first counts, what follows a "/" is ignored, and an address that does
+    not parse is a bare host."""
+    web = address.startswith(WEB_SCHEME)
+    host, *ports = address[len(WEB_SCHEME) if web else 0:].split("/")[0].split(":")
+    if (re.fullmatch(r"[A-Za-z0-9._-]{1,253}", host) and len(ports) in ((0, 1) if web else (0, 1, 5))
+            and all(re.fullmatch(r"[0-9]+", p) and 0 < int(p) < 65536 for p in ports)):
+        return host, int(ports[0]) if ports else WEB_PORT if web else SERVER_PORT
+    return address, SERVER_PORT
+
+
 def backend_url(server):
-    if server.startswith(WEB_SCHEME):
-        host, _, port = server[len(WEB_SCHEME):].split("/")[0].partition(":")
-        return "http://%s:%d/parse/" % (host, int(port or 80))
-    parts = server.split(":")
-    host, port = server, BACKEND_PORT
-    if len(parts) == 6 and all(p.isdigit() and int(p) > 0 for p in parts[1:]):
-        host, port = parts[0], int(parts[4])
+    host, port = server_at(server)
     if ":" in host and not host.startswith("["):
         host = "[%s]" % host
     return "http://%s:%d/parse/" % (host, port)

@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 
 /// The email the backend gives every account it registers; older launchers used `fzh.invalid`.
 const PLACEHOLDER_EMAIL_DOMAINS: [&str; 2] = ["users.invalid", "fzh.invalid"];
-/// The backend redeems only codes issued to this client id (`OAUTH_CLIENT` in backend.py).
+/// The backend redeems only codes issued to this client id (`OAUTH_CLIENT` in
+/// server/cloudflare/src/http/backend/account.js).
 const PLAY_CLIENT: &str = "fzh-backend";
 const PLAY_SCOPE: &str = "fzh:play";
 const MONITOR_INTERVAL: Duration = Duration::from_secs(15);
@@ -104,8 +105,6 @@ pub struct ServerStatus {
     pub online: bool,
     pub players: Option<u32>,
     pub region: String,
-    pub network: bool,
-    pub progression: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -337,7 +336,7 @@ impl Account {
         let gen = self.next_gen();
         let handle = env.clone();
         let at = Server::of(host);
-        let conn = Connection::open(&at.host, at.game, at.web, shadnet::CONNECT_TIMEOUT, move |e| Account::on_event(&handle, gen, e))
+        let conn = Connection::open(&at.host, at.port, shadnet::CONNECT_TIMEOUT, move |e| Account::on_event(&handle, gen, e))
             .map_err(|e| shadnet::net_error(host, &e))?;
         let result = (|| {
             let appear_offline = store::load_settings(&env.layout().settings_json()).appear_offline;
@@ -759,17 +758,13 @@ impl Account {
     }
 
     /// Friends see the player as offline, or online again. A running game follows the file; the
-    /// launcher's own session signs in again with the choice, which every shadNet server shows to
-    /// friends as a sign-out or a sign-in (the original one leaves them at the old status when the
-    /// choice changes within a session, so there the choice cannot change while the game runs).
+    /// launcher's own session signs in again with the choice, which friends see as a sign-out or a
+    /// sign-in.
     pub fn set_appear_offline(&self, env: &EnvRef, on: bool) -> Res<()> {
         if stored(env).is_none() {
             return Err(not_signed_in());
         }
         let host = host(env);
-        if !Server::of(&host).web {
-            self.refuse_while_playing()?;
-        }
         {
             let _g = self.settings.lock().unwrap();
             let path = env.layout().settings_json();
@@ -872,10 +867,9 @@ impl Account {
     pub fn server_status(&self, env: &EnvRef) -> ServerStatus {
         let host = host(env);
         let at = Server::of(&host);
-        let network = self.live_conn(&host).is_some() || connection::port_open(&at.host, at.game, PROBE_TIMEOUT);
-        let progression = connection::port_open(&at.host, at.backend, PROBE_TIMEOUT);
-        let players = if progression { self.players_online(&host) } else { None };
-        let status = ServerStatus { online: network && progression, players, region: host, network, progression };
+        let online = self.live_conn(&host).is_some() || connection::port_open(&at.host, at.port, PROBE_TIMEOUT);
+        let players = if online { self.players_online(&host) } else { None };
+        let status = ServerStatus { online, players, region: host };
         let mut i = self.inner.lock().unwrap();
         if i.status.as_ref() != Some(&status) {
             i.status = Some(status.clone());
@@ -911,10 +905,10 @@ impl Account {
         }
         let status = self.server_status(env);
         let wanted = !self.inner.lock().unwrap().suspended && self.live_conn(&host).is_none() && stored(env).is_some();
-        if !status.network {
+        if !status.online {
             self.set_in_use(env, false);
         }
-        if !wanted || !status.network {
+        if !wanted || !status.online {
             return;
         }
         let tried = stored(env).map(|c| c.npid);
@@ -1060,7 +1054,7 @@ mod tests {
     }
 
     const A: &str = "a.example";
-    const B: &str = "b.example:40001:40002:40003:40004:40005";
+    const B: &str = "b.example:40001";
 
     fn account_of(id: &str, pw: &str) -> Option<(String, String)> {
         Some((id.into(), pw.into()))
@@ -1299,7 +1293,7 @@ mod tests {
         let (conn, host) = pc.test.account.ensure(&pc.env).unwrap();
         assert!(pc.test.account.is_connected(&pc.env));
         let status = pc.test.account.server_status(&pc.env);
-        assert!(status.online && status.network && status.progression, "{status:?}");
+        assert!(status.online && status.players.is_some(), "{status:?}");
         pc.test.account.get_friends(&pc.env).unwrap();
         // Longer than the connect timeout: an idle session must stay up.
         std::thread::sleep(shadnet::CONNECT_TIMEOUT + std::time::Duration::from_secs(3));
@@ -1326,25 +1320,7 @@ mod tests {
 
     /// A shadNet server on this PC that answers the next `Login` with `error`; its address.
     fn refusing_server(error: u8) -> String {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut info = vec![packet::SERVER_INFO, 0, 0, 19, 0, 0, 0];
-            info.extend([0u8; 8]);
-            info.extend(packet::PROTOCOL_VERSION.to_le_bytes());
-            s.write_all(&info).unwrap();
-            let mut h = [0u8; packet::HEADER_SIZE];
-            s.read_exact(&mut h).unwrap();
-            let header = packet::Header::parse(&h);
-            assert_eq!(header.command, packet::LOGIN);
-            s.read_exact(&mut vec![0u8; header.payload_len().unwrap()]).unwrap();
-            let mut reply = packet::request(packet::LOGIN, header.id, &[error]);
-            reply[0] = packet::REPLY;
-            s.write_all(&reply).unwrap();
-        });
-        format!("127.0.0.1:{port}:40002:40003:40004:40005")
+        login_server(move |_| Some(vec![error])).0
     }
 
     /// A shadNet server on this PC that signs in everybody, but refuses the logins of the numbers in
@@ -1356,7 +1332,8 @@ mod tests {
 
     /// The same with the answers of the logins that are refused, by their number.
     fn login_server(refusal: impl Fn(usize) -> Option<Vec<u8>> + Send + 'static) -> (String, std::sync::mpsc::Receiver<(bool, bool)>) {
-        use std::io::{Read, Write};
+        use shadnet::ws::{self, tests::{accept, client_frame, server_frame}};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1364,18 +1341,17 @@ mod tests {
             let mut logins = 0;
             for s in listener.incoming() {
                 let mut s = s.unwrap();
+                accept(&mut s);
                 let mut info = vec![packet::SERVER_INFO, 0, 0, 19, 0, 0, 0];
                 info.extend([0u8; 8]);
                 info.extend(packet::PROTOCOL_VERSION.to_le_bytes());
-                s.write_all(&info).unwrap();
-                let mut h = [0u8; packet::HEADER_SIZE];
-                while s.read_exact(&mut h).is_ok() {
-                    let header = packet::Header::parse(&h);
-                    let mut payload = vec![0u8; header.payload_len().unwrap()];
-                    s.read_exact(&mut payload).unwrap();
+                s.write_all(&server_frame(ws::BINARY, &info)).unwrap();
+                while let Some((_, request)) = client_frame(&mut s) {
+                    let (head, payload) = request.split_at(packet::HEADER_SIZE);
+                    let header = packet::Header::parse(head.try_into().unwrap());
                     let mut answer = vec![0];
                     if header.command == packet::LOGIN {
-                        let request = packet::read_blob(&payload).unwrap();
+                        let request = packet::read_blob(payload).unwrap();
                         let said = [(false, false), (false, true), (true, false), (true, true)]
                             .into_iter()
                             .find(|&(appear_offline, game_ended)| {
@@ -1395,13 +1371,13 @@ mod tests {
                     }
                     let mut reply = packet::request(header.command, header.id, &answer);
                     reply[0] = packet::REPLY;
-                    if s.write_all(&reply).is_err() || header.command == packet::TERMINATE {
+                    if s.write_all(&server_frame(ws::BINARY, &reply)).is_err() || header.command == packet::TERMINATE {
                         break;
                     }
                 }
             }
         });
-        (format!("127.0.0.1:{port}:40002:40003:40004:40005"), rx)
+        (format!("127.0.0.1:{port}"), rx)
     }
 
     impl Pc {
@@ -1527,19 +1503,45 @@ mod tests {
     }
 
     #[test]
-    fn on_an_original_server_the_choice_waits_for_the_game_to_end() {
-        let pc = Pc::new("appear-offline-original");
-        let (server, logins) = welcoming_server(&[]);
+    fn an_address_of_an_older_launcher_keeps_its_account() {
+        const SAVED: &str = "Box.Example:40001:40002:40003:40004:40005/relay.example:9000";
+        let pc = Pc::new("old-address");
+        pc.go(A, SAVED);
+        pc.signed_in(SAVED, "Synthetic_1", "pw");
+        assert_eq!(pc.password("box.example:40001", "Synthetic_1").as_deref(), Some("pw"));
+        let path = pc.test.layout.settings_json();
+        instance::write_json(&path, &serde_json::json!({"usePrivateServer": true, "privateServer": SAVED})).unwrap();
+        let loaded = store::load_settings(&path);
+        let saved = pc.test.account.save_settings(&pc.env, Settings { dust: true, ..loaded }).unwrap();
+        assert_eq!((saved.private_server.as_str(), pc.stored()), ("Box.Example:40001", account_of("Synthetic_1", "pw")));
+        assert_eq!(instance::read_json(&path)["privateServer"], "Box.Example:40001");
+        pc.go("Box.Example:40001", A);
+        assert_eq!(pc.stored(), None);
+        pc.go(A, "box.example:40001");
+        assert_eq!(pc.stored(), account_of("Synthetic_1", "pw"));
+    }
+
+    #[test]
+    fn one_port_says_whether_the_server_is_online() {
+        use std::io::{Read, Write};
+        let pc = Pc::new("status");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
         pc.go(A, &server);
-        pc.signed_in(&server, "Synthetic_1", "pw");
-        let account = &pc.test.account;
-        account.suspend(&pc.env);
-        assert_eq!(account.set_appear_offline(&pc.env, true).unwrap_err().key, "backend.account_game_running");
-        assert_eq!(pc.appears_offline(), (false, String::new()));
-        account.resume();
-        account.set_appear_offline(&pc.env, true).unwrap();
-        account.ensure(&pc.env).unwrap();
-        assert_eq!(logins.try_iter().collect::<Vec<_>>(), [(true, true)]);
+        let answers = std::thread::spawn(move || {
+            drop(listener.accept().unwrap()); // the probe
+            let (mut s, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let n = s.read(&mut request).unwrap();
+            assert!(request[..n].starts_with(b"GET /status/v1/players "));
+            s.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"playersOnline\": 3}").unwrap();
+        });
+        let status = pc.test.account.server_status(&pc.env);
+        assert_eq!(status, ServerStatus { online: true, players: Some(3), region: server.clone() });
+        answers.join().unwrap();
+        let status = pc.test.account.server_status(&pc.env);
+        assert_eq!(status, ServerStatus { online: false, players: None, region: server });
+        assert_eq!(pc.test.events.lock().unwrap().iter().filter(|(name, _)| name == "server-status").count(), 2);
     }
 
     #[test]
@@ -1581,7 +1583,7 @@ mod tests {
         let warning = pc.test.account.play_grant(&pc.env).unwrap().unwrap();
         assert_eq!((warning.key, warning.params["reason"]["key"].as_str()), ("backend.play_grant_failed", Some("backend.login_banned")));
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let unreachable = format!("127.0.0.1:{port}:40002:40003:40004:40005");
+        let unreachable = format!("127.0.0.1:{port}");
         pc.go(&banned, &unreachable);
         pc.signed_in(&unreachable, "Synthetic_1", "pw");
         let warning = pc.test.account.play_grant(&pc.env).unwrap().unwrap();
@@ -1594,10 +1596,7 @@ mod tests {
         assert_eq!(registered_email("Player_1"), "player_1@users.invalid");
         let r = Registration { recovery_code: "C".into(), session: None, problem: Some(Msg::new("backend.net_closed", "x")) };
         assert_eq!(serde_json::to_value(r).unwrap(), serde_json::json!({"recoveryCode": "C", "session": null, "problem": {"key": "backend.net_closed", "message": "x"}}));
-        let s = ServerStatus { online: false, players: None, region: "127.0.0.1".into(), network: true, progression: false };
-        assert_eq!(
-            serde_json::to_value(s).unwrap(),
-            serde_json::json!({"online": false, "players": null, "region": "127.0.0.1", "network": true, "progression": false})
-        );
+        let s = ServerStatus { online: false, players: None, region: "127.0.0.1".into() };
+        assert_eq!(serde_json::to_value(s).unwrap(), serde_json::json!({"online": false, "players": null, "region": "127.0.0.1"}));
     }
 }

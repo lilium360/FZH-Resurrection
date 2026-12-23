@@ -201,16 +201,13 @@
       "hostLabel": "Ospita su questo PC",
       "hostNote": "Non ancora disponibile.",
       "hostUnavailable": "Non ancora disponibile.",
-      "runningOnThisPc": "In esecuzione su questo PC",
-      "stopped": "Fermo",
       "online": "Online",
       "onlineWithPlayers": "Online · {count} giocatori",
-      "networkOnly": "Online · progressi non sincronizzati",
       "offline": "Offline",
       "nothingToSetUp": "Niente da configurare: accedi e gioca.",
       "cannotReachOfficial": "Il server della community non risponde. Controlla la connessione.",
       "freeHostTitle": "Il server della community è ospitato su un servizio gratuito",
-      "freeHostNote": "Può restare offline per ore o giorni e il suo funzionamento non è garantito. Cerchiamo volontari che ospitino il server e i relay su VPS stabili.",
+      "freeHostNote": "Può restare offline per ore o giorni e il suo funzionamento non è garantito. Cerchiamo volontari che ospitino il server su VPS stabili.",
       "freeHostLink": "Scopri come aiutare",
       "privateEnterAddress": "Inserisci l'indirizzo e salva. Il launcher verifica se il server risponde.",
       "privateAskOwner": "{address} — chiedi a chi lo gestisce se resta offline.",
@@ -415,35 +412,6 @@
     "default": "Predefinita", "it-IT": "Italiano", "en-US": "English (US)", "en-GB": "English (GB)",
     "fr-FR": "Français", "de-DE": "Deutsch", "es-ES": "Español",
     "pt-PT": "Português", "ru-RU": "Русский", "pl-PL": "Polski"
-  },
-
-  "service": {
-    "network": { "label": "Rete", "note": "Accesso, matchmaking e lista amici." },
-    "progression": { "label": "Progressi", "note": "Livello, crediti e sblocchi." },
-    "relay": { "label": "Relay di connessione", "note": "Aiuta gli amici a connettersi quando il percorso diretto non funziona." }
-  },
-
-  "relays": {
-    "title": "Relay di connessione",
-    "intro": "Quando due giocatori non riescono a connettersi direttamente, il loro traffico passa da un relay. Li ospitano volontari della community.",
-    "region": {
-      "europe": "Europa", "northAmerica": "Nord America", "southAmerica": "Sud America",
-      "asia": "Asia", "oceania": "Oceania", "africa": "Africa", "unnamed": "Altro"
-    },
-    "hostedBy": "Ospitato da {operator}",
-    "online": "Online",
-    "offline": "Offline",
-    "unknown": "Sconosciuto",
-    "updatedNow": "Stato aggiornato adesso.",
-    "updatedMinutes": { "one": "Stato aggiornato un minuto fa.", "other": "Stato aggiornato {count} minuti fa." },
-    "updatedHours": { "one": "Stato aggiornato un'ora fa.", "other": "Stato aggiornato {count} ore fa." },
-    "notChecked": "Il server non ha ancora controllato i relay.",
-    "hostQuestion": "Vuoi ospitare un relay nella tua regione?",
-    "hostLink": "Ecco come",
-    "loading": "Chiedo al server…",
-    "noList": "Questo server non pubblica un elenco di relay.",
-    "unavailable": "Stato dei relay non disponibile al momento.",
-    "retry": "Riprova"
   },
 
   "nat": {
@@ -957,7 +925,6 @@
     "account_rate_limited": "Troppi tentativi da questa rete. Riprova tra {seconds}.",
     "account_shadnet_down": "Il server non può gestire gli account in questo momento. Riprova più tardi.",
     "account_unreachable": "Impossibile raggiungere il servizio account del {server}.",
-    "relays_unavailable": "Impossibile ottenere lo stato dei relay dal {server}.",
     "account_bad_reply": "Il servizio account ha dato una risposta inattesa.",
     "account_server_error": "Il servizio account non ha funzionato (HTTP {code}).",
     "play_code_refused": "Il server non ha accettato la conferma del launcher.",
@@ -987,13 +954,12 @@
     "folder_problem": "{path}: {error}",
     "files_missing": "Manca un file necessario. Reinstalla il launcher.",
     "invalid_setting": "{setting}: valore non valido.",
-    "invalid_server_address": "Indirizzo del server: un nome o un IP (lettere, cifre, punti, - e _), da solo o seguito dalle cinque porte che ti ha dato chi lo gestisce, poi eventualmente / e l'indirizzo del relay di connessione.",
+    "invalid_server_address": "Indirizzo del server: un nome o un IP (lettere, cifre, punti, - e _), da solo o seguito da : e dalla porta che ti ha dato chi lo gestisce.",
     "install_target_file": "{path} è un file. Scegli un'altra posizione di installazione.",
     "install_target_foreign": "{path} contiene già altri file. Scegli un'altra posizione di installazione.",
     "link_foreign": "{path} esiste già e non l'ha creato il launcher. Spostalo e riprova.",
     "friend_blocked": "Uno dei due ha bloccato l'altro.",
-    "friend_already": "È già tuo amico, oppure la tua richiesta è ancora in attesa.",
-    "progress_unreachable": "Il server è online ma i progressi non si sincronizzano. Riprova più tardi."
+    "friend_already": "È già tuo amico, oppure la tua richiesta è ancora in attesa."
   },
 
   "dump": {
