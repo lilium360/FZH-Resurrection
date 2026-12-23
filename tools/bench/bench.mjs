@@ -49,6 +49,13 @@
 //                          both reached the title (default 185: the match is on, and the game has not
 //                          yet removed the two for standing still). Needs a --data folder
 //                          whose mod pak starts a match with two players (docs/testing.md)
+// --mode contracts         the lobby, by invitation or public, is one of CONTRACTS, players against
+//                          players, instead of TRAINING, all against the bots
+// --versus                 once the guest is in the lobby it goes to the other side, and the host presses
+//                          START: one against one, with --mode contracts and a --data folder whose mod pak
+//                          starts a match with two players
+// --friends                the two of a match do not meet by chance: the guest accepts an invitation to the
+//                          host's squad in the menu, and only the host picks the public match
 // --moving                 the two of a match take a few steps to and fro and shoot, which brings the
 //                          enemies on. The game can still remove them when a mission lasts too long
 // --rejoins <n>            before the match the guest enters the lobby n times and is stopped there
@@ -80,8 +87,12 @@ const PROXY_PORT = 8788; // the host's way to the server
 const GUEST_PROXY_PORT = 8789;
 const TITLE_ID = "CUSA11182";
 const SERVER = `127.0.0.1:${SERVER_PORT}`;
+// PRIVATE of a mode in the menu, and INVITE in the lobby that opens.
+const OPEN_POSES = { training: "padrot=-13,9,0", contracts: "padrot=-39.5,10.3,0" };
 const INVITE_POSE = "padrot=24,-18,0";
 const EXIT_POSE = "padrot=24,-20.5,0"; // the lobby's button below INVITE
+const START_POSE = "padrot=24,-15.5,0"; // and the one above it
+const TEAM_POSE = "padrot=32.5,-19.1,0"; // the arrow that takes one to the other side
 const EXIT_CONFIRM_POSE = "padrot=1.5,-7,0"; // EXIT in the dialog that asks whether one is sure
 const LOGIN_INPUTS = ["1 0.2 worn=1", "45 12 padrot=0,-11,0", "50 0.4 r2 padrot=0,-11,0"];
 // The inputs' times are those of a game that signs in to its backend this many seconds after its
@@ -90,7 +101,7 @@ const USUAL_SIGN_IN = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function options() {
-    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, moving: false, talking: false, rejoins: 0, record: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
+    const o = { cycles: 10, delay: 28, jitter: 4, loss: 0, "notify-delay": 150, watch: 35, host: 3, guest: 4, gap: 1, scenario: "single", mode: "training", versus: false, friends: false, "keep-server": false, "restart-host-every": 0, "guest-loss": null, relay: false, "cut-host": 0, "cut-guest": 0, "restart-server": false, "cut-at": 185, ghost: false, "mute-stun": 0, stay: false, "host-router": "port-restricted", "guest-router": "port-restricted", relays: 0, players: 0, v6: false, moving: false, talking: false, rejoins: 0, record: false, hosted: "", "real-net": false, break: "", "break-for": 5 };
     const args = process.argv.slice(2);
     for (let i = 0; i < args.length; i++) {
         const name = args[i].replace(/^--/, "");
@@ -104,7 +115,9 @@ function options() {
     if (!["", "way", "router", "relay", "hosted", "line"].includes(o.break)) throw new Error("--break is way, router, relay, hosted or line");
     if (o["real-net"] && (o.break || o.relays || o.players)) throw new Error("--real-net goes without --break, --relays and --players");
     if ((o.hosted === "purrnet") !== (o["real-net"] && o.hosted !== "")) throw new Error("--hosted purrnet goes with --real-net, and --real-net with no other --hosted");
-    if (o.stay && o.scenario === "squad") throw new Error("--stay goes with --scenario single");
+    if (o.stay && (o.scenario === "squad" || o.mode === "contracts")) throw new Error("--stay goes with --scenario single and --mode training");
+    if (!OPEN_POSES[o.mode]) throw new Error("--mode is training or contracts");
+    if (o.versus && (o.mode !== "contracts" || o.scenario !== "single")) throw new Error("--versus goes with --mode contracts and --scenario single");
     if (!["single", "squad", "match"].includes(o.scenario)) throw new Error("--scenario is single, squad or match");
     o.data ??= process.env.FZH_DATA_DIR ?? path.join(process.env.LOCALAPPDATA, "com.fzh-resurrection.launcher");
     o.out ??= path.join(repo, "test-runs", `bench-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
@@ -218,7 +231,10 @@ class Bot {
 async function makeAccounts(more = 0) {
     const tag = randomBytes(3).toString("hex");
     const accounts = [];
-    for (const role of ["Host", "Guest", "Third", ...Array.from({ length: more }, (_, i) => `P${i + 1}`)]) {
+    // Unused ones come first, so that no player's number is a room's too: a game that took one for the
+    // other went unnoticed here for as long as they were the same.
+    const unused = Array.from({ length: 10 }, (_, i) => `Unused${i + 1}`);
+    for (const role of [...unused, "Host", "Guest", "Third", ...Array.from({ length: more }, (_, i) => `P${i + 1}`)]) {
         const npid = `${role}_${tag}`; // an Online ID has at most 16 characters
         const password = randomBytes(32).toString("base64url");
         const r = await fetch(`http://${SERVER}/account/v1/register`, {
@@ -229,6 +245,7 @@ async function makeAccounts(more = 0) {
         if (r.status !== 201) throw new Error(`registering ${npid}: HTTP ${r.status} ${await r.text()}`);
         accounts.push({ npid, password, email: `${npid.toLowerCase()}@users.invalid` });
     }
+    accounts.splice(0, unused.length);
     const [host, guest] = await Promise.all(accounts.slice(0, 2).map((a) => Bot.signIn(a)));
     await host.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[1].npid });
     await guest.request(Command.AddFriend, shadnet.FriendCommandRequest, { npid: accounts[0].npid });
@@ -506,6 +523,13 @@ function table(rows) {
     return [line(head), ...cells.map(line)].join("\n");
 }
 
+// Points at a button and presses it, two seconds from now.
+function pressButton(player, live, inputs, pose) {
+    const at = (Date.now() - player.started) / 1000 + 2;
+    inputs.push(`${at.toFixed(1)} 2 ${pose}`, `${(at + 1).toFixed(1)} 0.4 r2 ${pose}`);
+    fs.writeFileSync(live, inputs.join("\n") + "\n");
+}
+
 // Presses the lobby's EXIT, confirms, and waits for the game to close its connection to the host and
 // for its main menu.
 async function leaveLobby(guest, live, inputs) {
@@ -576,7 +600,8 @@ async function main() {
         // The host's whole input is the live script: LOGIN, TRAINING > PRIVATE, then one INVITE
         // press per cycle, appended when the guest is in its menu.
         const live = path.join(o.out, "host-input.txt");
-        const lobbyInputs = [...LOGIN_INPUTS, "80 50 padrot=-13,9,0", "88 0.4 r2 padrot=-13,9,0", `130 100000 ${INVITE_POSE}`];
+        const open = OPEN_POSES[o.mode];
+        const lobbyInputs = [...LOGIN_INPUTS, `80 50 ${open}`, `88 0.4 r2 ${open}`, `130 100000 ${INVITE_POSE}`];
         let base;
         let host;
         let hostSince;
@@ -642,7 +667,7 @@ async function main() {
             if (o.talking) walk.push(`2 ${130 + o["cut-at"] + o.watch} mic=0.1`);
             for (let cycle = 1; cycle <= o.cycles; cycle++) {
                 const [guestLive, hostLive] = ["guest-input.txt", "host-input.txt"].map((f) => path.join(o.out, f));
-                const first = inputScript("public-match-first.txt");
+                const [first, second] = ["first", "second"].map((which) => inputScript(`public-${o.mode === "contracts" ? "contract" : "match"}-${which}.txt`));
                 const pair = [];
                 if (o.rejoins > 0) {
                     pair[1] = await startPlayer(o, o.host, hostLive, first);
@@ -660,9 +685,21 @@ async function main() {
                     const age = (pair[0].started - pair[1].started) / 1000;
                     const later = walk.map((line) => line.replace(/^\S+/, (t) => (Number(t) + age).toFixed(1)));
                     fs.writeFileSync(hostLive, [...pair[1].played, ...later].join("\n") + "\n");
+                } else if (o.friends) {
+                    pair.push(...(await Promise.all([
+                        startPlayer(o, o.guest, guestLive, [...LOGIN_INPUTS, "60 2 padrot=0,0,0", ...walk]),
+                        startPlayer(o, o.host, hostLive, [...LOGIN_INPUTS, "60 2 padrot=0,0,0", ...walk]),
+                    ])));
+                    started.push(...pair.map((p) => p.pid));
+                    for (const p of pair) if (!(await waitFor(p.log, /MmCreateJoinRoomA: ctx=/g, 1, 150))) throw new Error("a player did not reach the menu");
+                    await sleep(8000);
+                    await invite(hostAccount.token, sessionsOf(readLog(pair[1].log))[0], guestAccount.npid);
+                    console.log((await waitFor(pair[0].log, /sceNpMatching2JoinRoomA: called/g, 1, 40)) ? "the guest is in the squad" : "the guest did not join the squad");
+                    await sleep(6000);
+                    pressButton(pair[1], hostLive, pair[1].played, first.at(-1).split(" ").at(-1));
                 } else {
                     pair.push(...(await Promise.all([
-                        startPlayer(o, o.guest, guestLive, [...inputScript("public-match-second.txt"), ...walk]),
+                        startPlayer(o, o.guest, guestLive, [...second, ...walk]),
                         startPlayer(o, o.host, hostLive, [...first, ...walk]),
                     ])));
                 }
@@ -719,6 +756,10 @@ async function main() {
                     since = new Date().toTimeString().slice(0, 8) + ".000";
                     return trouble(guest.log);
                 }]);
+                if (o.versus) {
+                    later.push([22, () => pressButton(guest, guestLive, guestInputs, TEAM_POSE)]);
+                    later.push([28, () => pressButton(host, live, base, START_POSE)]);
+                }
                 if (crowd.length > 0) {
                     later.push([12, async () => {
                         const roomId = /signaling established: ctx=\d+ room=(\d+)/.exec(readLog(guest.log).slice(guestBefore))?.[1];

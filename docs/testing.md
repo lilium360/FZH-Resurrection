@@ -74,6 +74,7 @@ changes, to drive a running game.
 | `login.txt` | LOGIN on the title screen |
 | `solo.txt` | LOGIN, TRAINING > SOLO (no network needed) |
 | `public-match-first.txt`, `public-match-second.txt` | a public TRAINING match between two instances; the second picks PUBLIC later and finds the first one's room |
+| `public-contract-first.txt`, `public-contract-second.txt` | the same for CONTRACTS, players against players |
 | `private-lobby.txt` | LOGIN, TRAINING > PRIVATE |
 | `contractors.txt` | LOGIN, the CONTRACTOR tab, then page by page to the DLC contractors |
 | `invite-host.txt`, `invite-host-slow.txt`, `invite-guest.txt` | invitation between two instances (below) |
@@ -173,20 +174,30 @@ Things go wrong on request, 25 seconds after the invitation unless said otherwis
 `--real-net` leaves the simulated internet out: the two games use the PC's own addresses, its router and a
 public STUN server, as at a player's home. They are in the same home then and find each other there.
 
-`--scenario match` plays a match instead: the two meet in a public TRAINING lobby, and what goes wrong
+`--mode contracts` does all this in CONTRACTS, players against players, instead of TRAINING, all against the
+bots. Try both: the host checks more there. It gives a team only to who asked for a place with the right
+account number, and puts everybody else out with "Your connection to the host has been lost". Who has no
+preference goes to the side with more players until that has four, so two are always on the same one: with
+`--versus` the guest changes side in the private lobby and the host presses START.
+
+`--scenario match` plays a match instead: the two meet in a public lobby, and what goes wrong
 (`--break`, `--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
 title. It needs a `--data` folder whose mod pak starts a match with two players after a short
 countdown, with junctions (`mklink /J`) named `run3`, `run4` and `game\CUSA11182` to the launcher's
 own folders; remove those with `rmdir` before deleting the folder, or what they point to goes with it:
 
 ```
-python tools\modpak.py mod 2 20 --server=127.0.0.1 --out <folder>\game\CUSA11182-mods\firewall\content\paks\zz-fzh-mod_P.pak
+python tools\modpak.py mod 2 20 "[SystemSettings]FCDebug.Session.PVPPlayers=2" --server=127.0.0.1 --out <folder>\game\CUSA11182-mods\firewall\content\paks\zz-fzh-mod_P.pak
 ```
+
+2 is for TRAINING, `PVPPlayers` for CONTRACTS, which waits for eight otherwise.
 
 Nobody moves the players, and after a few minutes the game removes them for being idle: keep
 `--cut-at` and `--watch` short. With `--moving` they take a few steps to and fro and shoot: the enemies
 come, the mission often ends sooner than the game removes them, and they are back in the lobby for the
 next one.
+With `--friends` the two do not meet by chance: the guest joins the host's squad in the menu, and follows it
+into the public match that the host picks.
 `--talking` has both speak, with noise in place of what the microphone hears. `--rejoins 2` has the guest
 enter the lobby twice and disappear before the match, to see what the host keeps of players who left.
 `SHADPS4_SHOT_SECONDS=30,200` in the environment makes both emulators save a picture every 30 seconds
