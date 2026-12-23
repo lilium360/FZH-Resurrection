@@ -375,9 +375,14 @@ add_executable(shadps4_net_test
     ${CMAKE_SOURCE_DIR}/src/core/net/host_net.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_codec.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_crypto.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_endpoint.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_links.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_relay.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/net/p2p_seal.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_transport.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/p2p_tcp.cpp
     ${CMAKE_SOURCE_DIR}/src/core/net/unreal_connection.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/libraries/net/net_pcp.cpp
 
     # Logging
     ${CMAKE_SOURCE_DIR}/src/core/emulator_settings.cpp
@@ -396,6 +401,8 @@ add_executable(shadps4_net_test
     network/test_net_p2p_codec.cpp
     network/test_net_p2p_guest.cpp
     network/test_net_p2p_tcp.cpp
+    network/test_net_pcp.cpp
+    network/test_p2p_links.cpp
     network/test_p2p_transport.cpp
     network/test_unreal_connection.cpp
     network/test_join_tracker.cpp
@@ -437,6 +444,21 @@ if (WIN32)
             _TIMESPEC_DEFINED
         )
     endif()
+endif()
+
+# The simulated internet for real programs, and players without a game (tools/bench).
+get_target_property(NET_TEST_SOURCES shadps4_net_test SOURCES)
+list(FILTER NET_TEST_SOURCES EXCLUDE REGEX "^network/")
+add_executable(shadps4_net_lab network/net_lab.cpp ${NET_TEST_SOURCES})
+foreach (property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS LINK_LIBRARIES COMPILE_FEATURES)
+    get_target_property(NET_TEST_VALUE shadps4_net_test ${property})
+    if (NET_TEST_VALUE)
+        list(REMOVE_ITEM NET_TEST_VALUE GTest::gtest_main)
+        set_property(TARGET shadps4_net_lab PROPERTY ${property} ${NET_TEST_VALUE})
+    endif()
+endforeach()
+if (WIN32)
+    target_link_libraries(shadps4_net_lab PRIVATE winmm)
 endif()
 
 gtest_discover_tests(shadps4_net_test

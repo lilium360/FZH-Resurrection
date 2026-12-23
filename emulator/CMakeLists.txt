@@ -836,6 +836,10 @@ set(NET_LIB   src/core/libraries/net/net.cpp
               src/core/libraries/net/net_kernel.h
               src/core/libraries/net/net_log.cpp
               src/core/libraries/net/net_log.h
+              src/core/libraries/net/net_local_addresses.cpp
+              src/core/libraries/net/net_local_addresses.h
+              src/core/libraries/net/net_pcp.cpp
+              src/core/libraries/net/net_pcp.h
               src/core/libraries/net/net_p2p.cpp
               src/core/libraries/net/net_p2p.h
               src/core/libraries/net/net_p2p_ioctl.cpp
@@ -861,8 +865,17 @@ set(NET_CORE  src/core/net/guest_net.cpp
               src/core/net/p2p_crypto.h
               src/core/net/p2p_tcp.cpp
               src/core/net/p2p_tcp.h
+              src/core/net/p2p_endpoint.cpp
+              src/core/net/p2p_endpoint.h
+              src/core/net/p2p_links.cpp
+              src/core/net/p2p_links.h
+              src/core/net/p2p_relay.cpp
+              src/core/net/p2p_relay.h
+              src/core/net/p2p_seal.cpp
+              src/core/net/p2p_seal.h
               src/core/net/p2p_transport.cpp
               src/core/net/p2p_transport.h
+              src/core/net/p2p_wire.h
               src/core/net/unreal_connection.cpp
               src/core/net/unreal_connection.h
 )

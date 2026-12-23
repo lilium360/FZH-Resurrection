@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <functional>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -133,60 +135,84 @@ TEST_F(P2PTransport, KeepsTheAnswersOfTwoPlainServicesApartFromPeers) {
     EXPECT_EQ(got, (std::vector<u8>{'a', 'b'}));
 }
 
-TEST_F(P2PTransport, ReachesAPeerThroughAnotherPlayersRelay) {
-    const auto relay = MakeTransport();
-    relay->ServeRelay(true);
-    const auto a = MakeTransport();
-    const auto b = MakeTransport();
-    for (const auto& t : {a, b}) {
-        t->SetRelay(RelayConfig{.relays = {AddressOf(relay)}, .block_direct = true});
-        t->SetRelayIdentity({AddressOf(t)});
-    }
-    ASSERT_TRUE(WaitUntil([&] {
-        return a->ReachableRelays().size() == 1 && b->ReachableRelays().size() == 1;
-    }));
+namespace {
 
-    const auto in = b->CreateDatagram();
-    ASSERT_EQ(in->Bind(7777), Error::Ok);
-    const auto out = a->CreateDatagram();
-    const auto to = AddressOf(b);
+constexpr SecretKey PairKey{1, 2, 3};
+constexpr SecretKey RelayKey{4, 5, 6};
+
+RelayOffer OfferTo(PlayerId client, PlayerId relay, const Endpoint& address) {
+    const u32 expires = static_cast<u32>(std::time(nullptr)) + 60;
+    return {relay, address, expires, MakeRelayTicket(RelayKey, client, expires)};
+}
+
+} // namespace
+
+TEST_F(P2PTransport, APlayerIsTheSameAddressWhateverTheWay) {
+    const auto relay = MakeTransport();
+    relay->SetSelf(3);
+    relay->ServeRelay(RelayKey);
+    const std::shared_ptr<Transport> t[2] = {MakeTransport({.only_players = true}),
+                                             MakeTransport({.only_players = true})};
+    std::shared_ptr<DatagramSocket> s[2];
+    for (PlayerId i = 0; i < 2; ++i) {
+        t[i]->SetSelf(i + 1);
+        t[i]->SetRelays({OfferTo(i + 1, 3, AddressOf(relay))});
+        // Player 2 cannot be reached directly at first.
+        t[i]->SetContact({2 - i, PairKey, {}});
+        t[i]->OpenPlayer(2 - i);
+        s[i] = t[i]->CreateDatagram();
+        ASSERT_EQ(s[i]->Bind(7777), Error::Ok);
+    }
+    const Endpoint one = VirtualAddress(1);
+    const Endpoint two = VirtualAddress(2);
     const std::vector<u8> datagram(100, 1);
     std::vector<u8> buffer(4096);
     Endpoint from;
-    u16 from_vport = 0;
-    // The relay is only tried once the peer has not answered directly for three seconds.
-    const bool reached = WaitUntil(
-        [&] {
-            out->SendTo(datagram, &to, 7777);
-            std::this_thread::sleep_for(20ms);
-            return in->RecvFrom(buffer, false, &from, &from_vport).error == Error::Ok;
-        },
-        6s);
-    ASSERT_TRUE(reached);
-    EXPECT_EQ(from, AddressOf(a)); // under the sender's own address, not the relay's
-    EXPECT_TRUE(a->IsRelayed(AddressOf(b)));
-    EXPECT_FALSE(relay->IsRelayed(AddressOf(b)));
+    const auto reached = [&] {
+        s[0]->SendTo(datagram, &two, 7777);
+        std::this_thread::sleep_for(10ms);
+        return s[1]->RecvFrom(buffer, false, &from, nullptr).error == Error::Ok;
+    };
+    ASSERT_TRUE(WaitUntil(reached));
+    EXPECT_EQ(from, one);
+    EXPECT_TRUE(t[0]->PlayerState(2)->relayed);
 
-    // The server restarts and its first list is empty: the relay that carries the peer stays.
-    a->UpdateRelays({});
-    b->UpdateRelays({});
-    EXPECT_EQ(a->ReachableRelays().size(), 1u);
-    while (in->RecvFrom(buffer, false, nullptr, nullptr).error == Error::Ok) {
-    }
-    EXPECT_TRUE(WaitUntil([&] {
-        out->SendTo(datagram, &to, 7777);
-        std::this_thread::sleep_for(20ms);
-        return in->RecvFrom(buffer, false, nullptr, nullptr).error == Error::Ok;
-    }));
+    t[0]->SetContact({2, PairKey, {AddressOf(t[1])}});
+    t[1]->SetContact({1, PairKey, {AddressOf(t[0])}});
+    EXPECT_TRUE(WaitUntil([&] { return reached() && !t[0]->PlayerState(2)->relayed; }, 8s));
+    EXPECT_EQ(from, one);
 }
 
-TEST_F(P2PTransport, ForgetsAnIdleRelayThatLeavesTheList) {
-    const auto relay = MakeTransport();
-    relay->ServeRelay(true);
-    const auto a = MakeTransport();
-    a->SetRelay(RelayConfig{.relays = {AddressOf(relay)}});
-    a->SetRelayIdentity({AddressOf(a)});
-    ASSERT_TRUE(WaitUntil([&] { return a->ReachableRelays().size() == 1; }));
-    a->UpdateRelays({});
-    EXPECT_TRUE(a->ReachableRelays().empty());
+TEST_F(P2PTransport, StrangersAreNotHeard) {
+    const auto player = MakeTransport({.only_players = true});
+    const auto stranger = MakeTransport();
+    const auto server = MakeTransport();
+    player->SetServer(AddressOf(server));
+    const auto in = player->CreateDatagram();
+    ASSERT_EQ(in->Bind(7777), Error::Ok);
+    const auto out = stranger->CreateDatagram();
+    const Endpoint to = AddressOf(player);
+    const std::vector<u8> datagram(10, 1);
+    out->SendTo(datagram, &to, 7777);
+    server->SendSignaling(datagram, to);
+    std::vector<u8> got;
+    Endpoint from;
+    ASSERT_TRUE(WaitUntil([&] { return player->RecvSignaling(0, &got, &from); }));
+    EXPECT_EQ(from, AddressOf(server));
+    std::this_thread::sleep_for(50ms);
+    EXPECT_EQ(ReadAll(*in), 0u);
+}
+
+TEST_F(P2PTransport, PlayersMeetOverIPv6) {
+    const std::shared_ptr<Transport> t[2] = {MakeTransport({.ipv6 = true}),
+                                             MakeTransport({.ipv6 = true})};
+    for (PlayerId i = 0; i < 2; ++i) {
+        t[i]->SetSelf(i + 1);
+        const auto other =
+            Endpoint::Parse("[::1]:" + std::to_string(t[1 - i]->BoundPort()));
+        t[i]->SetContact({2 - i, PairKey, {*other}});
+        t[i]->OpenPlayer(2 - i);
+    }
+    EXPECT_TRUE(WaitUntil([&] { return t[0]->PlayerState(2)->connected && t[1]->PlayerState(1)->connected; }));
+    EXPECT_NE(t[0]->PlayerState(2)->route.find("[::1]"), std::string::npos);
 }

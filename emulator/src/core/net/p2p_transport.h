@@ -17,26 +17,11 @@
 #include <thread>
 #include <vector>
 
+#include "core/net/p2p_endpoint.h"
+#include "core/net/p2p_links.h"
 #include "core/net/p2p_tcp.h"
 
 namespace Core::Net::P2P {
-
-struct Endpoint {
-    sockaddr_storage addr{};
-
-    static Endpoint FromSockaddr(const sockaddr* sa, socklen_t len);
-    static Endpoint IPv4(const char* dotted, u16 port);
-    int Family() const {
-        return addr.ss_family;
-    }
-    socklen_t Length() const;
-    const sockaddr* Sockaddr() const {
-        return reinterpret_cast<const sockaddr*>(&addr);
-    }
-    u16 Port() const; // host byte order
-    bool operator<(const Endpoint& other) const;
-    bool operator==(const Endpoint& other) const;
-};
 
 struct Protection {
     bool crypto = false;
@@ -71,25 +56,20 @@ struct TransportConfig {
     size_t signaling_queue_packets = 256;    // per channel
     size_t signaling_channels = 1;
     std::function<size_t(std::span<const u8>)> classify_signaling;
-    // Told of a peer's change of route, with the transport's lock held: it must not call back.
+    // Told of a new way to a player, and that the way in use stopped answering, with the
+    // transport's lock held: they must not call back.
     std::function<void(const std::string&)> on_route;
+    std::function<void()> on_trouble;
+    // Nothing goes to or comes from an address that is neither a player's nor the server's.
+    bool only_players = false;
+    // A second socket on the same port, for the players that can be reached over IPv6.
+    bool ipv6 = false;
+    // Tests: a simulated internet on this PC, which every packet goes through (test_net.h).
+    std::optional<Endpoint> test_net;
     int max_backlog = 64;
     // TODO: NAT changes the addresses in the pseudo-header, so peer checksums may not
     // match. Off until tested.
     bool verify_stream_checksum = false;
-};
-
-constexpr size_t MaxRelays = 8;
-
-// Fallback route through UDP relays for peers that cannot be reached directly (symmetric NAT,
-// no forwarded port). Layers above the socket never see it: relayed packets are delivered as if
-// they came from the peer's own address. We register with every relay; each peer is reached
-// through one of them once both sides agree on it.
-struct RelayConfig {
-    std::vector<Endpoint> relays;      // IPv4, at most MaxRelays, the operator's preference first
-    std::vector<Endpoint> direct_only; // never relayed, e.g. the signaling server
-    bool relay_only = false;           // testing: every peer packet goes through the relay
-    bool block_direct = false;         // testing: drop what peers send us directly
 };
 
 class ReadinessFlag {
@@ -168,8 +148,12 @@ private:
     explicit DatagramSocket(std::shared_ptr<Transport> transport);
     Error BindLocked(u16 vport);
 
+    // For reading: what the title does all the time must not wait for what the transport is doing.
+    std::shared_ptr<DatagramBinding> Binding() const;
+
     std::shared_ptr<Transport> transport_;
     std::shared_ptr<Readiness> readiness_;
+    mutable std::mutex binding_mutex_; // of the pointer; taken after the transport's
     std::shared_ptr<DatagramBinding> binding_;
     Protection protection_;
     size_t receive_buffer_ = 0;
@@ -231,6 +215,9 @@ public:
     int Family() const {
         return family_;
     }
+    bool HasIPv6() const {
+        return socket6_ != Host::InvalidSocket;
+    }
 
     std::shared_ptr<DatagramSocket> CreateDatagram();
     std::shared_ptr<StreamSocket> CreateStream();
@@ -248,22 +235,21 @@ public:
     // Every outgoing packet leaves `delay` plus up to `jitter` later, as over a distant link.
     void SetOutgoingDelayForTesting(Clock::duration delay, Clock::duration jitter);
 
-    // nullopt turns the relay off.
-    void SetRelay(const std::optional<RelayConfig>& config);
-    // Addresses peers know us by (what the signaling server hands out), primary first. The
-    // relay forwards packets sent to any of them.
-    void SetRelayIdentity(std::vector<Endpoint> addresses);
-    // Replaces the relay list while peers are routed: relays that stay keep their state, and one
-    // that is gone from the list but carries a peer is kept while it answers. Does nothing while
-    // the relay is off.
-    void UpdateRelays(const std::vector<Endpoint>& relays);
-    // The relays that answer our registrations.
-    std::vector<Endpoint> ReachableRelays() const;
-    // Whether packets to `peer` go through a relay right now.
-    bool IsRelayed(const Endpoint& peer) const;
-    // Makes this socket a relay for other players: it answers their registrations and forwards
-    // packets between registered addresses.
-    void ServeRelay(bool on);
+    // The ways to the other players (p2p_links.h). A player's address is VirtualAddress(id).
+    void SetSelf(PlayerId id);
+    void SetContact(const Contact& contact);
+    bool HasContact(PlayerId id) const;
+    void OpenPlayer(PlayerId id);
+    void ClosePlayer(PlayerId id);
+    std::optional<Links::State> PlayerState(PlayerId id) const;
+    void SetRelays(const std::vector<RelayOffer>& relays);
+    std::vector<PlayerId> ReachableRelays() const;
+    // Makes this socket a relay for other players, who show tickets made with this key.
+    void ServeRelay(const std::optional<SecretKey>& key);
+    void Punch(const Endpoint& to);
+    void SetRelayOnlyForTesting(bool on);
+    // A service that speaks our framing from its real address: the signaling server.
+    void SetServer(const std::optional<Endpoint>& server);
 
     // A signaling round trip to a peer, shown in the periodic traffic report.
     void NoteSignalingRtt(const Endpoint& peer, Clock::duration rtt);
@@ -274,55 +260,15 @@ private:
 
     Transport(int family, std::unique_ptr<Codec> codec, const TransportConfig& config);
 
-    // A slot whose address has no family is vacant: relay sets index relays_, so a relay that
-    // leaves the list frees its slot instead of shifting the others.
-    struct RelayServer {
-        Endpoint address;
-        Clock::time_point next_register{};
-        Clock::time_point last_register{};
-        Clock::time_point last_forward{}; // a peer packet went through it, either way
-        std::optional<Clock::time_point> unanswered_since; // oldest register without an answer
-        std::optional<Clock::time_point> last_ack;
-        std::optional<Clock::duration> rtt;
-        bool listed = true;    // in the last list; one that is not leaves once out of use
-        bool usable = false;   // as last logged
-        bool announced = false; // logged the current registration
-    };
-
-    // Relay sets are bit masks over relays_.
-    struct PeerPath {
-        std::optional<Clock::time_point> unanswered_since; // sending, nothing direct came back
-        std::optional<Clock::time_point> last_direct_rx;
-        std::array<std::optional<Clock::time_point>, MaxRelays> relay_rx;
-        Clock::time_point last_probe{};
-        Clock::time_point last_used{};
-        std::optional<size_t> relay; // the relay agreed on with the peer
-        u32 route = 0;               // relays in use as last logged, 0 = direct
-        const char* route_reason = nullptr;
-    };
-
     void ThreadMain();
+    void ThreadMain6();
+    void OpenIPv6(bool loopback);
+    void ReceiveAll(Host::NativeSocket socket, Clock::time_point now);
+    void KickLinks();
     void OnReceive(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
-    void HandleRelayPacket(size_t relay, std::span<const u8> packet, Clock::time_point now);
-    std::optional<size_t> RelayIndex(const Endpoint& endpoint) const;
-    bool IsRelayablePeer(const Endpoint& endpoint) const;
-    bool RelayUsable(const RelayServer& relay, Clock::time_point now) const;
-    u32 UsableRelays(Clock::time_point now) const;
-    u32 ListedRelays() const;
-    void ServeRelayPacket(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
-    void SweepRelayClients(Clock::time_point now);
-    u32 FastestRelays(u32 candidates, size_t count) const;
-    // Picks the route for a packet to a peer. Direct and relays can both be set while no relay
-    // is confirmed.
-    void ChooseRoute(const Endpoint& to, Clock::time_point now, bool* direct, u32* relays);
-    u32 ChooseRelays(PeerPath& path, const Endpoint& peer, Clock::time_point now, u32 usable);
-    void SetRoute(PeerPath& path, const Endpoint& peer, u32 relays, const char* reason);
     Error SendDirect(std::span<const u8> packet, const Endpoint& to);
     Error SendNow(std::span<const u8> packet, const Endpoint& to);
     void SendDelayed(Clock::time_point now);
-    Error SendViaRelay(std::span<const u8> packet, const Endpoint& to, const Endpoint& relay);
-    void RelayTimer(Clock::time_point now);
-    void DropRelay(size_t index);
     void HandlePacket(std::span<const u8> packet, const Endpoint& from, Clock::time_point now);
     void HandleStreamSegment(std::span<const u8> bytes, const Endpoint& from,
                              Clock::time_point now);
@@ -355,7 +301,8 @@ private:
                                               std::shared_ptr<Readiness> readiness);
     void Update(const std::shared_ptr<Connection>& connection);
     void Reschedule(const Connection& connection);
-    Error SendPacket(std::span<const u8> packet, const Endpoint& to);
+    // `busy`: the title's own traffic rather than signaling.
+    Error SendPacket(std::span<const u8> packet, const Endpoint& to, bool busy = true);
     u16 AllocateVport(bool stream);
     u32 NewIss();
 
@@ -363,6 +310,7 @@ private:
     std::unique_ptr<Codec> codec_;
     const TransportConfig config_;
     Host::NativeSocket socket_ = Host::InvalidSocket;
+    Host::NativeSocket socket6_ = Host::InvalidSocket;
     u16 bound_port_ = 0;
 
     mutable std::mutex mutex_;
@@ -387,23 +335,9 @@ private:
     Clock::duration jitter_for_testing_{};
     std::deque<DelayedPacket> delayed_; // by due time
 
-    std::optional<RelayConfig> relay_;
-    std::vector<RelayServer> relays_;
-    std::vector<Endpoint> relay_identity_;
-    std::map<Endpoint, PeerPath> relay_paths_;
-
-    // Relay served to other players. A client registers the addresses peers know it by; the
-    // address its packets come from is where theirs are forwarded.
-    struct RelayClient {
-        Endpoint real;
-        Clock::time_point until;
-    };
-    bool serve_relay_ = false;
-    std::map<Endpoint, RelayClient> relay_clients_;                    // by registered address
-    std::map<Endpoint, std::vector<Endpoint>> relay_client_addresses_; // by real address
-    // (sender's real, destination's real) -> the destination's address the sender used.
-    std::map<std::pair<Endpoint, Endpoint>, Endpoint> relay_client_names_;
-    Clock::time_point relay_clients_swept_{};
+    Links links_;
+    std::optional<Endpoint> server_;
+    Clock::time_point links_due_ = Clock::time_point::min();
 
     std::map<Endpoint, PeerTraffic> traffic_; // empty while no game traffic flows
     Clock::time_point traffic_since_{};
@@ -415,8 +349,10 @@ private:
     u64 signaling_dropped_ = 0;
 
     std::thread thread_;
+    std::thread thread6_;
     std::atomic<bool> stop_{false};
     Host::WakeHandle kick_;
+    Host::WakeHandle kick6_;
     Clock::time_point sleeping_until_ = Clock::time_point::min();
     std::vector<u8> receive_buffer_;
 };

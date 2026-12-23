@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 & (Join-Path $PSScriptRoot 'build.ps1') -BuildDir $BuildDir -LlvmDir $LlvmDir -VsDir $VsDir -Jobs $Jobs `
-    -Configure:$Configure -Targets shadps4_net_test -CMakeOptions '-DENABLE_TESTS=ON'
+    -Configure:$Configure -Targets shadps4_net_test, shadps4_net_lab -CMakeOptions '-DENABLE_TESTS=ON'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & (Join-Path $BuildDir 'tests\shadps4_net_test.exe') "--gtest_filter=$Filter" --gtest_brief=1
 exit $LASTEXITCODE

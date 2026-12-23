@@ -62,6 +62,10 @@ ImGui::InviteBanner::Answer TakeMessageAnswer(u64 id);
 // The message `id` closed, answered or not: it leaves the banner. Thread-safe.
 void EndMessage(u64 id);
 
+// News for the player, in the headset and on the window for a while, when nothing else is on show.
+// The game keeps its buttons. Registers the layer. Thread-safe.
+void ShowNotice(std::string text);
+
 // Add/remove the overlay layer. Call Register() once after ImGui init and Unregister() on
 // teardown.
 void Register();

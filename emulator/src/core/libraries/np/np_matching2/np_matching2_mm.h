@@ -4,14 +4,18 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "common/types.h"
+#include "core/libraries/net/net_p2p.h"
 #include "core/libraries/np/np_matching2/np_matching2.h"
 
 namespace ShadNet {
 class ShadNetClient;
+struct PlayerContact;
 struct RoomState;
 enum class CommandType : u16;
 enum class ErrorType : u8;
@@ -109,5 +113,13 @@ u32 GetMmServerAddr();
 u16 GetMmServerUdpPort();
 
 bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16* out_port);
+// Takes what the server tells of a player.
+void MeetPlayer(const ShadNet::PlayerContact& contact);
+// The address of the player with that online id; nothing for one the server never told of.
+std::optional<Net::P2PAddress> AddressOfPlayer(std::string_view online_id);
+// The address by which the title knows a player the server told of. `ip` and `port` (host order) are
+// all there is to find one by with a server that does not send contacts.
+Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id, const std::string& ip,
+                           u16 port);
 
 } // namespace Libraries::Np::NpMatching2

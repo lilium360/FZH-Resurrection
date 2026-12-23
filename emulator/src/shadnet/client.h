@@ -38,6 +38,7 @@ static constexpr ShadSocketHandle SHAD_INVALID_SOCK = -1;
 
 namespace shadnet {
 class ReportJoinRequest;
+class PlayerContact;
 }
 
 namespace ShadNet {
@@ -53,7 +54,7 @@ static constexpr u32 SHAD_PROTOCOL_VERSION = 1;
 // LoginRequest.features: what this client does beyond upstream shadNet's protocol.
 static constexpr u32 LoginFeatureRoomLifecycleEvents = 1;
 static constexpr u32 LoginFeatureResume = 2;
-static constexpr u32 LoginFeaturePeerAddress = 4;
+static constexpr u32 LoginFeatureLinks = 4;
 static constexpr u32 SHAD_MAX_PACKET_SIZE = 0x800000; // 8 MiB
 // WebSocket servers: a ping this often keeps the connection open through proxies, and a server
 // silent for the receive timeout is taken for gone.
@@ -156,8 +157,10 @@ enum class NotificationType : u16 {
     WebApiPushEvent = 17,    // Generic NP WebApi push event
     ServiceUnavailable = 18, // Server refused a service (e.g. matchmaking full)
     ClientRejected = 19,     // Server is signing this client out (e.g. version not accepted)
-    // Not in upstream shadNet: a player in one of our rooms has a new public UDP address.
+    // Not in upstream shadNet: how to reach a player in one of our rooms, and somebody about to use
+    // the relay we serve.
     PeerAddress = 1000,
+    RelayClient = 1001,
 };
 
 enum class ErrorType : uint8_t {
@@ -314,6 +317,34 @@ struct NotifyRoomEvent {
     std::vector<MatchingBinAttr> bin_attrs;
 };
 
+// How to reach another player: addresses to try and the key that only the two of us have.
+struct PlayerContact {
+    u64 account_id = 0;
+    std::string npid;
+    std::vector<u8> key;
+    std::vector<std::string> candidates; // "1.2.3.4:5" or "[2001:db8::1]:5"
+};
+PlayerContact MakePlayerContact(const shadnet::PlayerContact& pb);
+
+// A relay that another player serves, with our ticket for it.
+struct RelayInfo {
+    u64 account_id = 0;
+    std::string addr; // dotted IPv4
+    u16 port = 0;     // host order
+    u32 expires = 0;
+    std::vector<u8> ticket;
+};
+
+// What the server is told of our own addresses.
+struct OwnAddresses {
+    std::string addr; // dotted IPv4, as a STUN server sees it
+    u16 port = 0;     // host order
+    std::vector<std::string> home;
+    std::vector<std::string> more;
+    u32 nat_type = 0; // 1 open, 2 moderate, 3 strict; 0 not known yet
+    bool operator==(const OwnAddresses&) const = default;
+};
+
 // A room the player is in, as the server has it when a session is resumed.
 struct RoomState {
     u64 room_id = 0;
@@ -404,10 +435,12 @@ public:
     std::function<void()> onConnectionLost;
     // It is back. `rooms` are those the player is in, as they are now: events may have been missed.
     std::function<void(const std::vector<RoomState>& rooms)> onResumed;
-    // A player in one of our rooms has a new public UDP address: dotted IPv4, port in host order.
-    std::function<void(const std::string& npid, const std::string& addr, u16 port)> onPeerAddress;
-    // The answer to GetRelays: dotted IPv4 address and port (host order) of each relay.
-    std::function<void(const std::vector<std::pair<std::string, u16>>&)> onRelays;
+    // A player who enters one of our rooms, or who has new addresses.
+    std::function<void(const PlayerContact&)> onPlayerContact;
+    // The answer to GetRelays, and the key of the tickets for the relay we serve, if we do.
+    std::function<void(const std::vector<RelayInfo>&, const std::vector<u8>& key)> onRelays;
+    // Somebody at this address (dotted IPv4, port in host order) is about to use our relay.
+    std::function<void(const std::string& addr, u16 port)> onRelayClient;
     // Async reply callback.
     //   cmd    —command this reply is for (matches the request's cmd)
     //   pkt_id —packet id echoed back from the original request header
@@ -432,8 +465,7 @@ public:
     u64 LookupOnlineId(const std::string& npid);
     // Single-use authorization code for a game's backend (sceNpAuthGetAuthorizationCode)
     u64 GetAuthorizationCode(const std::string& client_id, const std::string& scope);
-    // Our public UDP address as a STUN server sees it. addr is dotted IPv4, port in host order.
-    u64 SetSignalingAddr(const std::string& addr, u16 port);
+    u64 SetSignalingAddr(const OwnAddresses& own);
     // Asks for the relays other players serve, saying whether we serve one ourselves and which
     // of the relays listed before answered us. The answer comes through onRelays.
     u64 GetRelays(bool serving, const std::vector<std::pair<std::string, u16>>& reachable);

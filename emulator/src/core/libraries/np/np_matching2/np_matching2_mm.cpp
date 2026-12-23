@@ -57,6 +57,9 @@ struct MmClientState {
     u32 server_addr = 0;
     u16 server_udp_port = 0;
     bool matching2_enabled = false;
+    // The server tells the players of each other with a key and every address (PlayerContact).
+    bool tells_contacts = false;
+    std::map<std::string, u64, std::less<>> account_ids; // of the players met, by online id
 
     std::mutex pending_mutex;
     std::map<u64, PendingRequest> pending;
@@ -125,9 +128,8 @@ void StepJoinReport(ShadNet::ShadNetClient& client) {
     if (!outcome) {
         return;
     }
-    const char* route = outcome->connections == 0 || !state ? ""
-                        : Net::IsP2PPeerRelayed(state->addr, state->port) ? "relay"
-                                                                          : "direct";
+    const auto way = state ? Net::GetP2PPlayerState({state->addr, state->port}) : std::nullopt;
+    const char* route = outcome->connections == 0 || !way ? "" : way->relayed ? "relay" : "direct";
     shadnet::ReportJoinRequest report;
     report.set_result(outcome->result);
     report.set_closed_by(outcome->closed_by);
@@ -151,37 +153,67 @@ void StepJoinReport(ShadNet::ShadNetClient& client) {
 // A relay just listed needs a few seconds to answer before the next request can report it.
 constexpr auto RelayListInterval = std::chrono::seconds{15};
 
+// As the console counts them. A router we asked to forward the port is still "moderate": nobody has
+// checked that it does.
+u32 NatType() {
+    switch (Net::GetP2PNatMapping()) {
+    case Net::NatMapping::Same:
+        return 2;
+    case Net::NatMapping::Varies:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+constexpr auto OwnAddressInterval = std::chrono::seconds{5};
+
 // A server reached over WebSocket has no UDP listener to see our address at: a public STUN
-// server is asked instead, from the P2P port, and the server is told the answer. It has no relay
-// either: the players serve it to each other and the server keeps the list.
+// server is asked instead, from the P2P port, and the server is told the answer, with the other
+// addresses that may lead here. It has no relay either: the players serve it to each other and the
+// server keeps the list.
 void PublicAddrThread(std::shared_ptr<ShadNet::ShadNetClient> client,
                       std::shared_ptr<std::atomic<bool>> stop) {
     Common::SetCurrentThreadName("Np:PublicAddr");
-    u32 reported_addr = 0;
-    u16 reported_port = 0;
-    const bool serving = Net::ServeP2PRelay(true);
+    ShadNet::OwnAddresses own;
+    ShadNet::OwnAddresses reported;
+    const bool serving = Net::P2PRelayWanted();
     auto next_relay_list = std::chrono::steady_clock::time_point{};
+    auto next_look = std::chrono::steady_clock::time_point{};
     // After signing in again the address is known already and the server is told at once: until it
     // has one, nobody can find us. The line may have changed too, so STUN is asked again.
     Net::AskP2PStunNow();
     bool known = false;
     while (!stop->load() && client->IsConnected()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (Net::TakeP2PTrouble()) {
+            Net::AskP2PStunNow();
+            next_look = now;
+        }
         u32 addr = 0;
         u16 port = 0;
         const bool answered = Net::P2PStunStep(&addr, &port);
         if (answered || (!std::exchange(known, true) && Net::GetP2PObservedAddress(&addr, &port))) {
             SignalingHandler::SetExternalAddress(addr, port);
-            if (addr != reported_addr || port != reported_port) {
-                reported_addr = addr;
-                reported_port = port;
-                const std::string dotted = DottedAddr(addr);
-                LOG_INFO(Lib_NpMatching2, "Public UDP address {}:{} (STUN), reported to the server",
-                         dotted, Net::sceNetNtohs(port));
-                client->SetSignalingAddr(dotted, Net::sceNetNtohs(port));
-            }
+            own.addr = DottedAddr(addr);
+            own.port = Net::sceNetNtohs(port);
+            next_look = now;
         }
-        if (const auto now = std::chrono::steady_clock::now();
-            reported_port != 0 && now >= next_relay_list) {
+        if (now >= next_look) {
+            next_look = now + OwnAddressInterval;
+            own.home = Net::GetP2PHomeAddresses();
+            own.more = Net::GetP2PMoreAddresses();
+        }
+        own.nat_type = NatType();
+        if (own.port != 0 && own != reported) {
+            reported = own;
+            LOG_INFO(Lib_NpMatching2,
+                     "Public UDP address {}:{} (STUN), {} at home, {} more, NAT type {}: reported "
+                     "to the server",
+                     own.addr, own.port, own.home.size(), own.more.size(), own.nat_type);
+            client->SetSignalingAddr(own);
+        }
+        if (reported.port != 0 && now >= next_relay_list) {
             next_relay_list = now + RelayListInterval;
             std::vector<std::pair<std::string, u16>> reachable;
             for (const auto& [relay_addr, relay_port] : Net::GetP2PReachableRelays()) {
@@ -741,8 +773,10 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
             mc.flag_attr = n.member_flag_attr;
             mc.group_id = static_cast<OrbisNpMatching2RoomGroupId>(n.member_group_id);
             mc.join_date = n.member_join_date;
-            mc.addr = IpStringToAddr(n.member_addr);
-            mc.port = Libraries::Net::sceNetHtons(static_cast<u16>(n.member_port));
+            const auto address = MeetMember(n.member_account_id, n.member_npid, n.member_addr,
+                                            static_cast<u16>(n.member_port));
+            mc.addr = address.addr;
+            mc.port = address.port;
             SetNpId(mc.np_id, n.member_npid);
             mc.account_id = static_cast<Libraries::Np::OrbisNpAccountId>(n.member_account_id);
             mc.platform = static_cast<Libraries::Np::OrbisNpPlatformType>(n.member_platform);
@@ -1162,13 +1196,6 @@ void CatchUpWithRooms(const std::vector<ShadNet::RoomState>& rooms) {
             HandleRoomEvent(event);
         }
     }
-    for (const auto& room : rooms) {
-        for (const auto& member : room.members) {
-            SignalingHandler::PeerAddressChanged(
-                member.member_npid, IpStringToAddr(member.member_addr),
-                Net::sceNetHtons(static_cast<u16>(member.member_port)));
-        }
-    }
     Net::AskP2PStunNow(); // our own address may have changed with the line
 }
 
@@ -1281,8 +1308,9 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
             }
         }
         g_mm.server_udp_port = matching2_enabled ? Libraries::Net::sceNetHtons(udp_port) : 0;
+        g_mm.tells_contacts = websocket;
         if (websocket) {
-            // Nothing listens on UDP there: no ping to it, and no relay next to it.
+            // Nothing listens on UDP there: no ping to it.
             g_mm.server_addr = 0;
             g_mm.server_udp_port = 0;
         }
@@ -1315,25 +1343,42 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
     NpSignaling::Transport::SetMatching2Enabled(matching2_enabled);
     NpSignaling::Transport::SetMmServerEndpoint(server_addr, server_udp_port);
     if (matching2_enabled) {
-        Net::ConfigureP2PRelay(server_addr, server_udp_port);
+        Net::SetP2PSelf(client->GetUserId());
+        Net::SetP2PServer(server_addr, server_udp_port);
+        if (const char* relay = std::getenv("SHADPS4_P2P_RELAY");
+            relay != nullptr && relay[0] != '\0' && std::string_view{relay} != "off") {
+            LOG_WARNING(Lib_NpMatching2, "The relay {} is not used: only players serve them now",
+                        relay);
+        }
     } else {
         StopMatching2SignalingRuntime();
     }
     client->onRoomEvent = [](const ShadNet::NotifyRoomEvent& n) { HandleRoomEvent(n); };
     client->onRoomMessage = [](const ShadNet::NotifyRoomMessage& n) { HandleRoomMessage(n); };
-    client->onPeerAddress = [](const std::string& npid, const std::string& addr, u16 port) {
-        SignalingHandler::PeerAddressChanged(npid, IpStringToAddr(addr), Net::sceNetHtons(port));
-    };
+    client->onPlayerContact = [](const ShadNet::PlayerContact& contact) { MeetPlayer(contact); };
     if (!websocket) {
-        Net::ServeP2PRelay(false);
+        Net::ServeP2PRelay({});
+        Net::SetP2PRelays({});
     }
     if (matching2_enabled && websocket) {
-        client->onRelays = [](const std::vector<std::pair<std::string, u16>>& relays) {
-            std::vector<std::pair<u32, u16>> list;
-            for (const auto& [addr, port] : relays) {
-                list.emplace_back(IpStringToAddr(addr), Net::sceNetHtons(port));
+        client->onRelays = [](const std::vector<ShadNet::RelayInfo>& relays,
+                              const std::vector<u8>& key) {
+            std::vector<Net::P2PRelay> list;
+            for (const auto& relay : relays) {
+                Net::P2PRelay entry{.account_id = relay.account_id,
+                                    .addr = IpStringToAddr(relay.addr),
+                                    .port = Net::sceNetHtons(relay.port),
+                                    .expires = relay.expires};
+                if (relay.ticket.size() == entry.ticket.size()) {
+                    std::ranges::copy(relay.ticket, entry.ticket.begin());
+                    list.push_back(entry);
+                }
             }
-            Net::SetP2PPlayerRelays(list);
+            Net::SetP2PRelays(list);
+            Net::ServeP2PRelay(key);
+        };
+        client->onRelayClient = [](const std::string& addr, u16 port) {
+            Net::PunchP2P(IpStringToAddr(addr), Net::sceNetHtons(port));
         };
         auto stop = std::make_shared<std::atomic<bool>>(false);
         {
@@ -1358,7 +1403,8 @@ void ClearMmShadNetClient() {
     if (old_client) {
         old_client->onRoomEvent = nullptr;
         old_client->onRoomMessage = nullptr;
-        old_client->onPeerAddress = nullptr;
+        old_client->onPlayerContact = nullptr;
+        old_client->onRelayClient = nullptr;
     }
     NpSignaling::Transport::SetTransportHooks({});
     NpSignaling::Transport::SetPeerResolver(nullptr);
@@ -1949,21 +1995,53 @@ bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16
     if (proto.empty() || !rep.ParseFromString(proto)) {
         return false;
     }
-    const std::string addr_str = rep.target_ip();
-    const u16 port_host = static_cast<u16>(rep.target_port());
-    if (addr_str.empty() || port_host == 0) {
+    u64 account_id = 0;
+    if (rep.has_contact()) {
+        MeetPlayer(ShadNet::MakePlayerContact(rep.contact()));
+        account_id = rep.contact().account_id();
+    } else {
+        std::lock_guard lock(g_mm.mutex);
+        const auto known = g_mm.account_ids.find(target_online_id);
+        account_id = known == g_mm.account_ids.end() ? 0 : known->second;
+    }
+    const auto port = static_cast<u16>(rep.target_port());
+    const auto address = MeetMember(account_id, target_online_id, rep.target_ip(), port);
+    if (account_id == 0 || !Net::HasP2PContact(account_id)) {
         return false;
     }
-
-    u32 addr_nbo = 0;
-    if (Libraries::Net::sceNetInetPton(Net::ORBIS_NET_AF_INET, addr_str.c_str(), &addr_nbo) <= 0) {
-        return false;
-    }
-    *out_addr = addr_nbo;
-    *out_port = Libraries::Net::sceNetHtons(port_host);
-    LOG_INFO(Lib_NpMatching2, "received peer='{}' ip={} port={} addr_nbo={:#x} port_nbo={:#x}",
-             target_online_id, addr_str, port_host, addr_nbo, *out_port);
+    *out_addr = address.addr;
+    *out_port = address.port;
+    LOG_INFO(Lib_NpMatching2, "'{}' is player {}", target_online_id, account_id);
     return true;
+}
+
+void MeetPlayer(const ShadNet::PlayerContact& contact) {
+    {
+        std::lock_guard lock(g_mm.mutex);
+        g_mm.account_ids[contact.npid] = contact.account_id;
+    }
+    Net::SetP2PContact(contact.account_id, contact.key, contact.candidates);
+}
+
+std::optional<Net::P2PAddress> AddressOfPlayer(std::string_view online_id) {
+    std::lock_guard lock(g_mm.mutex);
+    const auto known = g_mm.account_ids.find(online_id);
+    return known == g_mm.account_ids.end() ? std::nullopt
+                                           : std::optional{Net::P2PAddressOf(known->second)};
+}
+
+Net::P2PAddress MeetMember(u64 account_id, std::string_view online_id, const std::string& ip,
+                           u16 port) {
+    bool tells_contacts = false;
+    {
+        std::lock_guard lock(g_mm.mutex);
+        g_mm.account_ids.insert_or_assign(std::string(online_id), account_id);
+        tells_contacts = g_mm.tells_contacts;
+    }
+    if (!tells_contacts && port != 0) {
+        Net::SetP2PContact(account_id, IpStringToAddr(ip), Net::sceNetHtons(port));
+    }
+    return Net::P2PAddressOf(account_id);
 }
 
 } // namespace Libraries::Np::NpMatching2

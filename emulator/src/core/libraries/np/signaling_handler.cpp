@@ -12,6 +12,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <fmt/format.h>
 
 #include "common/logging/log.h"
 #include "common/singleton.h"
@@ -21,9 +22,11 @@
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_matching2/np_matching2_internal.h"
+#include "core/libraries/np/np_matching2/np_matching2_mm.h"
 #include "core/libraries/np/np_matching2/np_matching2_signaling.h"
 #include "core/libraries/np/np_signaling/np_signaling_state.h"
 #include "core/libraries/np/np_signaling/np_signaling_transport.h"
+#include "imgui/invitation_prompt_layer.h"
 
 namespace Libraries::Np::SignalingHandler {
 namespace {
@@ -64,7 +67,7 @@ bool ShouldConnectToPeer(const NpMatching2::RoomCache& room,
 }
 
 bool ResolvePeerEndpoint(const NpMatching2::MemberCache& member, u32* out_addr, u16* out_port) {
-    if (member.addr != 0 && member.port != 0) {
+    if (Net::HasP2PContact(member.account_id)) {
         *out_addr = member.addr;
         *out_port = member.port;
         return true;
@@ -99,7 +102,6 @@ void HandleStunEcho(const NpSignaling::StunEcho& echo) {
 
     auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
     netinfo->SetExternalIp(echo.ext_ip);
-    // The relay fallback registers under the address peers are told to send to.
     Net::SetP2PObservedAddress(echo.ext_ip, echo.ext_port);
 }
 
@@ -485,9 +487,6 @@ NpSignaling::SignalingHandshake MakeHandshakeLocked(const NpSignaling::PeerTrans
     pkt.from_conn_id = static_cast<u32>(transport.transport_id);
     std::memcpy(pkt.online_id_from, transport.local_online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
     std::memcpy(pkt.online_id_to, transport.online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
-    auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
-    pkt.mapped_addr = netinfo->GetExternalIp();
-    pkt.mapped_port = 0;
     return pkt;
 }
 
@@ -518,9 +517,6 @@ NpSignaling::SignalingControl MakeControlLocked(const NpSignaling::ConnectionInf
         std::memcpy(pkt.online_id_from, transport->local_online_id.data,
                     ORBIS_NP_ONLINEID_MAX_LENGTH);
         std::memcpy(pkt.online_id_to, transport->online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
-        auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
-        pkt.mapped_addr = netinfo->GetExternalIp();
-        pkt.mapped_port = 0;
         return pkt;
     }
     NpSignaling::SignalingControl pkt{};
@@ -534,9 +530,6 @@ NpSignaling::SignalingControl MakeControlLocked(const NpSignaling::PeerTransport
     pkt.from_conn_id = static_cast<u32>(transport.transport_id);
     std::memcpy(pkt.online_id_from, transport.local_online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
     std::memcpy(pkt.online_id_to, transport.online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH);
-    auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
-    pkt.mapped_addr = netinfo->GetExternalIp();
-    pkt.mapped_port = 0;
     return pkt;
 }
 
@@ -869,10 +862,18 @@ void ProcessPendingActivations() {
     }
 }
 
+// A packet says whose it is; the address, which only that player can write from, has to agree.
+bool IsFrom(std::string_view online_id, u32 addr, u16 port) {
+    return NpMatching2::AddressOfPlayer(online_id) == Net::P2PAddress{addr, port};
+}
+
 void HandleHandshakePacket(u32 from_addr, u16 from_port,
                            const NpSignaling::SignalingHandshake& pkt) {
     const std::string from_id = PacketOnlineIdString(pkt.online_id_from);
     const NpSignaling::HandshakeKind kind = static_cast<NpSignaling::HandshakeKind>(pkt.kind);
+    if (!IsFrom(from_id, from_addr, from_port)) {
+        return;
+    }
 
     s32 establish_transport = 0;
     NpSignaling::SignalingHandshake reply{};
@@ -884,10 +885,10 @@ void HandleHandshakePacket(u32 from_addr, u16 from_port,
 
         const s32 transport_id = FindTransportByOnlineIdLocked(from_id);
         if (transport_id != 0) {
-            NpHandler::GetInstance()
-                .GetSignalingState()
-                .peer_transports[transport_id]
-                .last_peer_rx_us = NpSignaling::NowUs();
+            auto& transport =
+                NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
+            transport.last_peer_rx_us = NpSignaling::NowUs();
+            transport.peer_transport_id = pkt.from_conn_id;
         }
 
         if (kind == NpSignaling::HandshakeKind::Offer) {
@@ -896,7 +897,7 @@ void HandleHandshakePacket(u32 from_addr, u16 from_port,
             }
             auto& transport =
                 NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
-            transport.addr = pkt.mapped_addr != 0 ? pkt.mapped_addr : from_addr;
+            transport.addr = from_addr;
             transport.port = from_port;
             transport.peer_activated = true;
             if (transport.state != NpSignaling::ConnState::Established) {
@@ -911,7 +912,7 @@ void HandleHandshakePacket(u32 from_addr, u16 from_port,
             auto& transport =
                 NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
             transport.peer_activated = true;
-            transport.addr = pkt.mapped_addr != 0 ? pkt.mapped_addr : from_addr;
+            transport.addr = from_addr;
             transport.port = from_port;
             if (transport.state == NpSignaling::ConnState::SendingOffer ||
                 transport.state == NpSignaling::ConnState::WaitAccept ||
@@ -967,6 +968,9 @@ void HandleHandshakePacket(u32 from_addr, u16 from_port,
 void HandleControlPacket(u32 from_addr, u16 from_port, const NpSignaling::SignalingControl& pkt) {
     const std::string from_id = PacketOnlineIdString(pkt.online_id_from);
     const NpSignaling::ControlKind kind = static_cast<NpSignaling::ControlKind>(pkt.kind);
+    if (!IsFrom(from_id, from_addr, from_port)) {
+        return;
+    }
 
     s32 establish_transport = 0;
     s32 dead_conn = 0;
@@ -980,6 +984,17 @@ void HandleControlPacket(u32 from_addr, u16 from_port, const NpSignaling::Signal
         NpSignaling::SignalingMutexGuard lock;
 
         s32 transport_id = FindTransportByOnlineIdLocked(from_id);
+        if (transport_id != 0) {
+            const auto& transport =
+                NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
+            // One that ended a connection the two had before must not end this one.
+            if (kind == NpSignaling::ControlKind::Close && transport.peer_transport_id != 0 &&
+                transport.peer_transport_id != pkt.from_conn_id) {
+                LOG_INFO(Lib_NpSignaling, "'{}' closes an earlier connection, not this one",
+                         from_id);
+                return;
+            }
+        }
 
         if (kind == NpSignaling::ControlKind::ActivationRequest) {
             const std::string to_id = PacketOnlineIdString(pkt.online_id_to);
@@ -1007,7 +1022,7 @@ void HandleControlPacket(u32 from_addr, u16 from_port, const NpSignaling::Signal
             if (transport_id == 0) {
                 transport_id = EnsureTransportLocked(
                     local_online_id, peer_online_id, peer_npid,
-                    pkt.mapped_addr != 0 ? pkt.mapped_addr : from_addr, from_port);
+                    from_addr, from_port);
                 if (transport_id < 0) {
                     return;
                 }
@@ -1015,7 +1030,7 @@ void HandleControlPacket(u32 from_addr, u16 from_port, const NpSignaling::Signal
             auto& transport =
                 NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
             transport.peer_activated = true;
-            transport.addr = pkt.mapped_addr != 0 ? pkt.mapped_addr : from_addr;
+            transport.addr = from_addr;
             transport.port = from_port;
             if (transport.state == NpSignaling::ConnState::Inactive) {
                 SetTransportStateLocked(transport, NpSignaling::ConnState::WaitOffer);
@@ -1068,9 +1083,6 @@ void HandleControlPacket(u32 from_addr, u16 from_port, const NpSignaling::Signal
             auto& transport =
                 NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
             transport.peer_activated = true;
-            if (pkt.mapped_addr != 0) {
-                transport.addr = pkt.mapped_addr;
-            }
             const s32 conn_id = FindConnectionByOnlineIdLocked(from_id);
             if (conn_id != 0) {
                 const auto& ci = NpHandler::GetInstance().GetSignalingState().connections[conn_id];
@@ -1228,6 +1240,54 @@ void SyncMatching2Peers() {
     }
 }
 
+// The title says nothing when a player cannot be reached: somebody who accepted an invitation stays
+// in the menu as if they had not, and the host never hears of them. Only for those two: two guests
+// who do not reach each other can still play.
+void TellPlayerThereIsNoWay(s32 transport_id) {
+    std::string name;
+    Net::P2PAddress address;
+    {
+        NpSignaling::SignalingMutexGuard lock;
+        const auto* transport = GetTransportLocked(transport_id);
+        if (!transport) {
+            return;
+        }
+        name = OnlineIdString(transport->online_id);
+        address = {transport->addr, transport->port};
+    }
+    const auto way = Net::GetP2PPlayerState(address);
+    if (!way || way->connected) {
+        return; // the way is there: it is the other's emulator that does not answer
+    }
+    bool we_host = false;
+    bool they_host = false;
+    for (u32 id = 1; id <= NpMatching2::ContextManager::kMaxContexts; ++id) {
+        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
+            static_cast<NpMatching2::OrbisNpMatching2ContextId>(id));
+        if (!ctx) {
+            continue;
+        }
+        auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id);
+        cache->ForEachRoom([&](NpMatching2::OrbisNpMatching2RoomId, NpMatching2::RoomCache& room) {
+            for (const auto& [member_id, peer] : room.peers) {
+                if (peer.conn_id == transport_id) {
+                    we_host |= room.my_member_id == room.owner_member_id;
+                    they_host |= member_id == room.owner_member_id;
+                }
+            }
+        });
+    }
+    if (they_host) {
+        ImGui::InvitationPrompt::ShowNotice(
+            fmt::format("Cannot reach {}. No direct path or connection relay available. Try "
+                        "joining again or let another player host.",
+                        name));
+    } else if (we_host) {
+        ImGui::InvitationPrompt::ShowNotice(fmt::format(
+            "{} cannot reach your network. No direct path or connection relay available.", name));
+    }
+}
+
 void StepPendingConnections() {
     const s64 now = NpSignaling::NowUs();
     std::vector<s32> resend;
@@ -1261,6 +1321,7 @@ void StepPendingConnections() {
         StartTransportHandshakeInitiator(transport_id);
     }
     for (const s32 transport_id : timeout) {
+        TellPlayerThereIsNoWay(transport_id);
         bool shared = false;
         {
             NpSignaling::SignalingMutexGuard lock;
@@ -1277,6 +1338,21 @@ void StepPendingConnections() {
     }
 }
 
+// The players whose ways the P2P transport keeps open: those with a connection, up or being made.
+void KeepWaysToPeers() {
+    std::vector<Net::P2PAddress> players;
+    {
+        NpSignaling::SignalingMutexGuard lock;
+        for (const auto& [transport_id, transport] :
+             NpHandler::GetInstance().GetSignalingState().peer_transports) {
+            if (transport.state != NpSignaling::ConnState::Inactive && transport.addr != 0) {
+                players.push_back({transport.addr, transport.port});
+            }
+        }
+    }
+    Net::KeepP2PPlayers(players);
+}
+
 void ThreadMain() {
     LOG_DEBUG(Lib_NpSignaling, "Signaling runtime thread started");
     auto& state = NpHandler::GetInstance().GetSignalingState();
@@ -1290,6 +1366,7 @@ void ThreadMain() {
         const auto now = std::chrono::steady_clock::now();
         DrainControlPackets();
         DrainSignalingPackets();
+        KeepWaysToPeers();
         StepPendingConnections();
         SendEchoPings();
         SyncMatching2Peers();
@@ -1303,6 +1380,7 @@ void ThreadMain() {
 
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    Net::KeepP2PPlayers({});
     LOG_DEBUG(Lib_NpSignaling, "Signaling runtime thread stopped");
 }
 
@@ -1785,43 +1863,6 @@ void ReleaseUnusedTransport(s32 transport_id) {
 
 void StartMatching2(NpMatching2::ContextObject& ctx) {
     StartMatching2Peers(ctx, false);
-}
-
-void PeerAddressChanged(std::string_view online_id, u32 addr, u16 port) {
-    if (addr == 0 || port == 0) {
-        return;
-    }
-    for (u32 id = 1; id <= NpMatching2::ContextManager::kMaxContexts; ++id) {
-        const auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
-            static_cast<NpMatching2::OrbisNpMatching2ContextId>(id));
-        if (!ctx) {
-            continue;
-        }
-        bool start = false;
-        {
-            auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id);
-            cache->ForEachRoom([&](NpMatching2::OrbisNpMatching2RoomId room_id,
-                                   NpMatching2::RoomCache& room) {
-                for (auto& [member_id, member] : room.members) {
-                    if (OnlineIdString(member.np_id.handle) != online_id ||
-                        (member.addr == addr && member.port == port)) {
-                        continue;
-                    }
-                    member.addr = addr;
-                    member.port = port;
-                    const auto peer = room.peers.find(member_id);
-                    const bool up =
-                        peer != room.peers.end() && peer->second.status == kMatching2ConnActive;
-                    start |= !up;
-                    LOG_INFO(Lib_NpMatching2, "'{}' of room {} has a new address, connection {}",
-                             online_id, room_id, up ? "up on the old one" : "started from it");
-                }
-            });
-        }
-        if (start) {
-            StartMatching2(*ctx);
-        }
-    }
 }
 
 void StopMatching2(NpMatching2::ContextObject& ctx, NpMatching2::OrbisNpMatching2RoomId room_id,

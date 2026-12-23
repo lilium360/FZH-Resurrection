@@ -4,8 +4,10 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include "common/types.h"
@@ -37,14 +39,16 @@ public:
     // External port the IGD mapped for us. Matches the internal port unless the router remapped it.
     u16 GetExternalPort() const;
 
-    void AddMapping(u16 port);
-    void RemoveMapping(u16 port);
-
-    // Forwards `port` once discovery has finished (waiting up to 10 s for it), on a background
-    // thread so the caller never waits for the router. Replaces an earlier request's mapping.
+    // Has the router forward `port`, by PCP, NAT-PMP or UPnP, whichever it knows, and keeps it so on a
+    // background thread: the forwarding is asked for with an end, so that a crash leaves nothing
+    // behind, and again before it ends. A router that refuses is asked again later. Replaces an
+    // earlier request.
     void MapPortAsync(u16 port);
-    // Removes what MapPortAsync forwarded, if it is `port`.
+    // Ends what MapPortAsync asked for, if it is `port`.
     void UnmapPort(u16 port);
+    // The process is about to end: takes back what is forwarded, but does not wait long for a router
+    // that is slow to answer. The forwarding ends by itself then.
+    void Leave();
 
 private:
     UPnPClient() = default;
@@ -53,6 +57,13 @@ private:
     UPnPClient& operator=(const UPnPClient&) = delete;
 
     void DiscoverThread();
+    void KeepForwarded(u16 port);
+    // When to ask again; nullopt when the router refused.
+    std::optional<std::chrono::seconds> AskPcp(u16 port);
+    std::optional<std::chrono::seconds> AskUpnp(u16 port);
+    void RemoveLeftovers(u16 port);
+    void RemoveMapping(u16 external_port);
+    void StopMapping();
 
     std::atomic<bool> m_started{false};
     std::atomic<bool> m_p2p_features_enabled{true};
@@ -60,7 +71,6 @@ private:
     std::atomic<bool> m_available{false};
     std::atomic<u32> m_external_ip_nbo{0};
     std::atomic<u16> m_external_port{0};
-    std::atomic<u16> m_mapped_port{0}; // forwarded by MapPortAsync, removed on exit
     char m_external_ip_str[16]{};
 
     char m_lan_addr[64]{};
@@ -72,6 +82,13 @@ private:
     std::thread m_thread;
     std::mutex m_map_mutex; // serializes MapPortAsync / UnmapPort
     std::thread m_map_thread;
+    u16 m_map_port = 0;
+    // What the thread got: by PCP or NAT-PMP from this router, or this external port by UPnP.
+    std::string m_pcp_router;
+    u16 m_upnp_port = 0;
+    std::mutex m_stop_mutex;
+    std::condition_variable m_stop_cv;
+    std::atomic<bool> m_map_stop{false};
 };
 
 } // namespace Libraries::Net

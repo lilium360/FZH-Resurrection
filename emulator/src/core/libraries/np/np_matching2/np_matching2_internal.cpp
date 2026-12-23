@@ -17,7 +17,9 @@
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_matching2/np_matching2_internal.h"
+#include "core/libraries/np/np_matching2/np_matching2_mm.h"
 #include "shadnet.pb.h"
+#include "shadnet/client.h"
 
 namespace Libraries::Np::NpMatching2 {
 
@@ -211,6 +213,9 @@ void BuildCreateJoinRoomPayloadCommon(ContextObject& ctx, CallbackPayload& p,
     for (const auto& g : p.room_groups) {
         rc.groups[g.id] = g;
     }
+    for (const auto& contact : resp.contacts()) {
+        MeetPlayer(ShadNet::MakePlayerContact(contact));
+    }
     const int member_count = resp.members_size();
     for (int i = 0; i < member_count; ++i) {
         const auto& m = resp.members(i);
@@ -228,8 +233,10 @@ void BuildCreateJoinRoomPayloadCommon(ContextObject& ctx, CallbackPayload& p,
         mc.flag_attr = m.flag_attr();
         mc.group_id = static_cast<OrbisNpMatching2RoomGroupId>(m.group_id());
         mc.join_date = m.join_date();
-        mc.addr = IpStringToAddr(m.addr());
-        mc.port = Libraries::Net::sceNetHtons(static_cast<u16>(m.port()));
+        const auto address =
+            MeetMember(m.account_id(), m.npid(), m.addr(), static_cast<u16>(m.port()));
+        mc.addr = address.addr;
+        mc.port = address.port;
         SetNpId(mc.np_id, m.npid());
         mc.account_id = static_cast<Libraries::Np::OrbisNpAccountId>(m.account_id());
         mc.platform = static_cast<Libraries::Np::OrbisNpPlatformType>(m.platform());

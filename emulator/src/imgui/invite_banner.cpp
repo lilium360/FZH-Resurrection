@@ -182,7 +182,7 @@ float PanelHeight(const Content& k) {
 }
 
 bool Centred(const Content& k) {
-    return k.kind == Kind::Message || k.kind == Kind::Picker;
+    return (k.kind == Kind::Message && !k.message.passing) || k.kind == Kind::Picker;
 }
 
 u32 QuadRows(const Content& k) {

@@ -197,14 +197,11 @@ void* BuildSignalingGetPingInfoPayload(ContextObject& ctx, CallbackPayload& p,
     return p.request_data;
 }
 
-// Our own address combined with the external IP from the STUN echo plus our P2P port
+// Our own address, as the other players' titles know it.
 static void FillMappedAddr(OrbisNpMatching2SignalingConnectionInfoAddr& out) {
-    u32 addr = Common::Singleton<NetUtil::NetUtilInternal>::Instance()->GetExternalIp();
-    if (addr == 0) {
-        addr = Net::GetP2PAdvertisedAddr();
-    }
-    out.addr = addr;
-    out.port = Net::sceNetHtons(Net::GetP2PAdvertisedPort());
+    const auto own = Net::GetP2POwnAddress();
+    out.addr = own.addr;
+    out.port = own.port;
 }
 
 s32 FillMatching2ConnectionInfo(const ContextObject& ctx, OrbisNpMatching2RoomId roomId,

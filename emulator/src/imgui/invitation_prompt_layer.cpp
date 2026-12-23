@@ -151,12 +151,22 @@ bool g_message_capture = false;
 // so that it never sees the rest of that press.
 u32 g_release_after = 0;
 
+constexpr double kNoticeSeconds = 12.0;
+struct Notice {
+    std::string text;
+    std::string key; // set once it is on show
+    double since = 0.0;
+};
+std::deque<Notice> g_notices;
+u64 g_notices_shown = 0;
+
 class InvitationPromptUI final : public ImGui::Layer {
 public:
     void Draw() override;
     bool ShouldKeepDrawing() override {
         std::lock_guard lock(g_mutex);
         return !g_prompts.empty() || g_offer.has_value() || g_message.has_value() ||
+               !g_notices.empty() ||
                ImGui::InviteBanner::IsActive();
     }
 };
@@ -405,6 +415,34 @@ bool DrawMessage() {
     return true;
 }
 
+// The oldest notice, once the banner is free. True while it is on show: an invitation that comes
+// meanwhile is announced after it.
+bool DrawNotice() {
+    std::lock_guard lock(g_mutex);
+    if (g_notices.empty()) {
+        return false;
+    }
+    Notice& n = g_notices.front();
+    const std::string on_show = ImGui::InviteBanner::OfferedKey();
+    if (n.key.empty()) {
+        if (!on_show.empty() || ImGui::InviteBanner::IsActive()) {
+            return false;
+        }
+        n.key = "notice:" + std::to_string(++g_notices_shown);
+        n.since = ImGui::GetTime();
+        ImGui::InviteBanner::ShowMessage(n.key, {.text = n.text, .passing = true});
+    } else if (on_show != n.key) { // a message of the game took its place
+        g_notices.pop_front();
+        return false;
+    } else if (ImGui::GetTime() - n.since >= kNoticeSeconds) {
+        ImGui::InviteBanner::Leave();
+        g_notices.pop_front();
+        return false;
+    }
+    ImGui::InviteBanner::DrawDesktop();
+    return true;
+}
+
 // The friends SHADPS4_DBG_INVITE_TO names (online IDs, separated by commas), or the first one.
 std::vector<std::string> DbgInviteTo() {
     std::vector<std::string> names;
@@ -614,6 +652,14 @@ bool DrawOffer() {
 
 } // namespace
 
+void ShowNotice(std::string text) {
+    Register();
+    std::lock_guard lock(g_mutex);
+    if (g_notices.size() < 3) {
+        g_notices.push_back({.text = std::move(text)});
+    }
+}
+
 void PresentMessage(u64 id, const ImGui::InviteBanner::Message& message) {
     Register();
     std::lock_guard lock(g_mutex);
@@ -717,6 +763,9 @@ void InvitationPromptUI::Draw() {
         return;
     }
     if (DrawOffer()) {
+        return;
+    }
+    if (DrawNotice()) {
         return;
     }
     MaybeRaiseFake();

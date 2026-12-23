@@ -238,7 +238,7 @@ bool ShadNetClient::SendLogin(const std::string& resume_token) {
     req.set_title_name(std::string(Common::ElfInfo::Instance().Title()));
     // Appear-Offline preference. shadNet handles us as offline for everyone else while set.
     req.set_appear_offline(m_appear_offline);
-    req.set_features(LoginFeatureRoomLifecycleEvents | LoginFeatureResume | LoginFeaturePeerAddress);
+    req.set_features(LoginFeatureRoomLifecycleEvents | LoginFeatureResume | LoginFeatureLinks);
     // The launcher that started us: the two are released together, and the server may ask for a
     // minimum version of it.
     if (const char* version = std::getenv("SHADPS4_CLIENT_VERSION")) {
@@ -732,10 +732,17 @@ u64 ShadNetClient::GetAuthorizationCode(const std::string& client_id, const std:
     return SubmitRequest(CommandType::GetAuthorizationCode, MakeProtoPayload(req));
 }
 
-u64 ShadNetClient::SetSignalingAddr(const std::string& addr, u16 port) {
+u64 ShadNetClient::SetSignalingAddr(const OwnAddresses& own) {
     shadnet::SetSignalingAddrRequest req;
-    req.set_addr(addr);
-    req.set_port(port);
+    req.set_addr(own.addr);
+    req.set_port(own.port);
+    for (const auto& address : own.home) {
+        req.add_home_addrs(address);
+    }
+    for (const auto& address : own.more) {
+        req.add_public_addrs(address);
+    }
+    req.set_nat_type(own.nat_type);
     return SubmitRequest(CommandType::SetSignalingAddr, MakeProtoPayload(req));
 }
 
@@ -856,12 +863,16 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
                 LOG_DEBUG(ShadNet, "No relay list from the server");
                 break;
             }
-            std::vector<std::pair<std::string, u16>> relays;
+            std::vector<RelayInfo> relays;
             for (const auto& relay : pb.relays()) {
-                relays.emplace_back(relay.addr(), static_cast<u16>(relay.port()));
+                relays.push_back({.account_id = relay.account_id(),
+                                  .addr = relay.addr(),
+                                  .port = static_cast<u16>(relay.port()),
+                                  .expires = relay.expires(),
+                                  .ticket = {relay.ticket().begin(), relay.ticket().end()}});
             }
             if (onRelays) {
-                onRelays(relays);
+                onRelays(relays, {pb.relay_key().begin(), pb.relay_key().end()});
             }
             break;
         }
@@ -898,6 +909,13 @@ void ShadNetClient::DispatchPacket(PacketType type, u16 cmd_raw, u64 pkt_id,
         LOG_WARNING(ShadNet, "Unexpected Request from server");
         break;
     }
+}
+
+PlayerContact MakePlayerContact(const shadnet::PlayerContact& pb) {
+    return {.account_id = pb.account_id(),
+            .npid = pb.npid(),
+            .key = {pb.key().begin(), pb.key().end()},
+            .candidates = {pb.candidates().begin(), pb.candidates().end()}};
 }
 
 // Login reply
@@ -974,6 +992,11 @@ void ShadNetClient::HandleResumeReply(const std::vector<u8>& payload) {
     if (onResumed) {
         std::vector<RoomState> rooms;
         for (const auto& r : pb.rooms()) {
+            for (const auto& contact : r.contacts()) {
+                if (onPlayerContact) {
+                    onPlayerContact(MakePlayerContact(contact));
+                }
+            }
             RoomState& room = rooms.emplace_back();
             room.room_id = r.room_data().room_id();
             room.owner_member_id = r.owner_member_id();
@@ -1139,8 +1162,18 @@ void ShadNetClient::HandleNotification(u16 cmd_raw, const std::vector<u8>& paylo
             LOG_WARNING(ShadNet, "PeerAddress parse error");
             break;
         }
-        if (onPeerAddress)
-            onPeerAddress(pb.npid(), pb.addr(), static_cast<u16>(pb.port()));
+        if (onPlayerContact)
+            onPlayerContact(MakePlayerContact(pb.contact()));
+        break;
+    }
+    case NotificationType::RelayClient: {
+        shadnet::NotifyRelayClient pb;
+        if (!pb.ParseFromString(blob)) {
+            LOG_WARNING(ShadNet, "RelayClient parse error");
+            break;
+        }
+        if (onRelayClient)
+            onRelayClient(pb.addr(), static_cast<u16>(pb.port()));
         break;
     }
     case NotificationType::FriendQuery: {

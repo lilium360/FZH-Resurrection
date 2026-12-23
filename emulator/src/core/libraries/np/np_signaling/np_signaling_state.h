@@ -133,6 +133,7 @@ enum class ConnState : s32 {
 };
 
 struct PeerTransport {
+    u32 peer_transport_id = 0; // the other side's number for the same connection
     s32 transport_id = 0;
 
     u32 addr = 0;
