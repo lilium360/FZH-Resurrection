@@ -18,6 +18,7 @@ namespace Core::Vr {
 
 namespace {
 
+using ImGui::InviteBanner::Kind;
 using ImGui::InviteBanner::QuadHeight;
 using ImGui::InviteBanner::QuadWidth;
 
@@ -34,29 +35,49 @@ float Env(const char* name, float fallback, float lo, float hi) {
     return std::isfinite(parsed) ? std::clamp(parsed, lo, hi) : fallback;
 }
 
-struct Placement {
-    bool enabled;
+struct Place {
     float width_deg;
     float up_deg;
     float distance;
-    float centred_up_deg;
 };
 
-const Placement& Place() {
+struct Placement {
+    bool enabled;
+    Place invitation;
+    // Messages of the game and notices. They mostly come over a loading screen, black but for the
+    // game's tip: before the eyes and near, they filled the view.
+    Place message;
+    // In front of the eyes: the player opened it to choose from.
+    Place picker;
+
+    const Place& Of(Kind kind) const {
+        return kind == Kind::Picker ? picker : kind == Kind::Message ? message : invitation;
+    }
+};
+
+const Placement& Places() {
     static const Placement placement = [] {
         const char* off = std::getenv("SHADPS4_XR_BANNER");
         Placement p{
             .enabled = off == nullptr || std::string_view{off} != "0",
-            .width_deg = Env("SHADPS4_XR_BANNER_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
-            .up_deg = Env("SHADPS4_XR_BANNER_UP_DEG", 10.0f, -60.0f, 60.0f),
-            .distance = Env("SHADPS4_XR_BANNER_DISTANCE", 2.0f, 0.3f, 20.0f),
-            .centred_up_deg = Env("SHADPS4_XR_PANEL_UP_DEG", -4.0f, -60.0f, 60.0f),
+            .invitation = {Env("SHADPS4_XR_BANNER_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
+                           Env("SHADPS4_XR_BANNER_UP_DEG", 10.0f, -60.0f, 60.0f),
+                           Env("SHADPS4_XR_BANNER_DISTANCE", 2.0f, 0.3f, 20.0f)},
+            .message = {Env("SHADPS4_XR_MESSAGE_WIDTH_DEG", 24.0f, 5.0f, 120.0f),
+                        Env("SHADPS4_XR_MESSAGE_UP_DEG", 12.0f, -60.0f, 60.0f),
+                        Env("SHADPS4_XR_MESSAGE_DISTANCE", 3.0f, 0.3f, 20.0f)},
+            .picker = {Env("SHADPS4_XR_PANEL_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
+                       Env("SHADPS4_XR_PANEL_UP_DEG", -4.0f, -60.0f, 60.0f),
+                       Env("SHADPS4_XR_PANEL_DISTANCE", 2.0f, 0.3f, 20.0f)},
+        };
+        const auto shown = [](const Place& at) {
+            return fmt::format("{:.0f} degrees wide, {:.0f} up, {:.1f} m away", at.width_deg,
+                               at.up_deg, at.distance);
         };
         LOG_INFO(Core_Vr,
-                 "Invitation banner in the headset: {}, {:.0f} degrees wide, {:.0f} degrees up "
-                 "({:.0f} for the friend picker and the game's messages), {:.2f} m away",
-                 p.enabled ? "on" : "off (SHADPS4_XR_BANNER=0)", p.width_deg, p.up_deg,
-                 p.centred_up_deg, p.distance);
+                 "Banner in the headset: {}; invitations {}; messages {}; the friend picker {}",
+                 p.enabled ? "on" : "off (SHADPS4_XR_BANNER=0)", shown(p.invitation),
+                 shown(p.message), shown(p.picker));
         return p;
     }();
     return placement;
@@ -71,7 +92,7 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
         return nullptr;
     }
     if (swapchain == XR_NULL_HANDLE) {
-        if (!ImGui::InviteBanner::IsActive() || !Place().enabled) {
+        if (!ImGui::InviteBanner::IsActive() || !Places().enabled) {
             return nullptr;
         }
         if (!Create(session, graphics, queue_mutex)) {
@@ -96,8 +117,8 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
     u64 next_key = key;
     float lift = 0.0f;
     u32 rows = QuadHeight;
-    bool centred = false;
-    if (!ImGui::InviteBanner::ComposeQuad(mapped, bgra, fresh, next_key, lift, rows, centred)) {
+    Kind kind = Kind::Invitation;
+    if (!ImGui::InviteBanner::ComposeQuad(mapped, bgra, fresh, next_key, lift, rows, kind)) {
         if (showing) {
             showing = false;
             LOG_INFO(Core_Vr,
@@ -129,16 +150,15 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
                                       std::chrono::steady_clock::now() - started)
                                       .count());
 
-    const Placement& p = Place();
-    // A panel that waits for the player stands in front of the eyes; the banner announcing an
-    // invitation stays at the top, out of the way.
-    const float up = (centred ? p.centred_up_deg : p.up_deg) * 0.017453293f;
+    const Place& p = Places().Of(kind);
+    const float up = p.up_deg * 0.017453293f;
     const float width = 2.0f * p.distance * std::tan(p.width_deg * 0.017453293f / 2.0f);
     // Only the rows the panel fills. At the top, a taller panel keeps the banner's top edge and
     // grows downwards.
     const float height = width * static_cast<float>(rows) / QuadWidth;
     const float banner_height = width * static_cast<float>(BannerRows) / QuadWidth;
-    const float raise = lift * height - (centred ? 0.0f : (height - banner_height) / 2.0f);
+    const float raise =
+        lift * height - (kind == Kind::Picker ? 0.0f : (height - banner_height) / 2.0f);
     layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     layer.space = view_space;
     layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;

@@ -64,7 +64,8 @@ void Prepare();
 /// Called when the title's executable is in memory, before any of it runs: the sizes the title
 /// draws at, and the memory it sets aside for that, are written into it where they are larger,
 /// and its physics are made to take each step with the time step its bodies were moved for
-/// (SHADPS4_TITLE_PHYSICS_STEP=0 leaves them as the console has them).
+/// (SHADPS4_TITLE_PHYSICS_STEP=0 leaves them as the console has them). In Firewall Zero Hour 1.83
+/// the shop stops taking a list that is on its way for a network error (firewall_shop_list.h).
 void OnGameLoaded(VAddr base, u64 size);
 
 /// The NP Communication IDs of the title as its sce_sys/npbind.dat lists them, for a game folder

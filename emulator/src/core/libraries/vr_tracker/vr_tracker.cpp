@@ -13,7 +13,6 @@
 #include <vector>
 #ifdef _MSC_VER
 #include <intrin.h>
-#include <windows.h>
 #endif
 
 #include "common/logging/log.h"
@@ -23,6 +22,7 @@
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/move/move.h"
 #include "core/libraries/vr_tracker/vr_tracker.h"
 #include "core/libraries/vr_tracker/vr_tracker_error.h"
 #include "core/memory.h"
@@ -245,38 +245,9 @@ s32 PS4_SYSV_ABI sceVrTrackerInit(const OrbisVrTrackerInitParam* param) {
 s32 PS4_SYSV_ABI sceVrTrackerRegisterDevice(const OrbisVrTrackerDeviceType device_type,
                                             const s32 handle) {
     LOG_TRACE(Lib_VrTracker, "redirected to sceVrTrackerRegisterDeviceInternal");
-    LOG_INFO(Lib_VrTracker, "Move probe: RegisterDevice type {} called from {}",
-             static_cast<u32>(device_type), __builtin_return_address(0));
-    {
-        // Crude guest call chain: every word on the stack above us that points into the
-        // title's code (eboot at 0x800000000, text 0x4B7C5FC long).
-        // Start at our own return address slot (the guest's stack pointer at its call), read
-        // through a volatile pointer so the compiler cannot drop the scan as out-of-bounds.
-        const volatile u64* sp =
-            reinterpret_cast<const volatile u64*>(_AddressOfReturnAddress());
-        std::string chain;
-        int found = 0;
-        // Never read past the end of the stack's memory region (the last run faulted there).
-        int limit = 0;
-        {
-            MEMORY_BASIC_INFORMATION info{};
-            if (VirtualQuery(const_cast<u64*>(sp), &info, sizeof(info)) == sizeof(info) &&
-                info.State == MEM_COMMIT) {
-                const auto end = reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
-                limit = static_cast<int>(
-                    std::min<uintptr_t>(0x800, (end - reinterpret_cast<uintptr_t>(sp)) / 8));
-            }
-        }
-        for (int i = 0; i < limit && found < 24; ++i) {
-            const u64 v = sp[i];
-            if (v > 0x800000000ULL && v < 0x804B7C5FCULL) {
-                chain += fmt::format(" {:#x}", v);
-                ++found;
-            }
-        }
-        LOG_INFO(Lib_VrTracker, "Move probe: stack:{}", chain);
-    }
-    if (__builtin_return_address(0) == reinterpret_cast<void*>(0x802939844ULL)) {
+    // (Only for the full VR mode: without it the title is left as it is.)
+    if (Libraries::Move::FullModeWanted() &&
+        __builtin_return_address(0) == reinterpret_cast<void*>(0x802939844ULL)) {
         // Firewall's tracker manager (its register step at 0x29397c0) only registers so many
         // tracked controllers (count at +0xd80): the gun and one Move fill it, and the second
         // Move is never offered. Its caller keeps the manager in rbx, which the register step
@@ -310,8 +281,6 @@ s32 PS4_SYSV_ABI sceVrTrackerRegisterDevice(const OrbisVrTrackerDeviceType devic
 s32 PS4_SYSV_ABI sceVrTrackerRegisterDevice2(const OrbisVrTrackerDeviceType device_type,
                                              const s32 handle) {
     LOG_TRACE(Lib_VrTracker, "redirected to sceVrTrackerRegisterDeviceInternal");
-    LOG_INFO(Lib_VrTracker, "Move probe: RegisterDevice2 type {} called from {}",
-             static_cast<u32>(device_type), __builtin_return_address(0));
     return sceVrTrackerRegisterDeviceInternal(device_type, handle, -1, 1);
 }
 

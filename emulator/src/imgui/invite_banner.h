@@ -33,7 +33,7 @@ struct Message {
     std::string decline_label;
     // 0..1 along the line at the bottom; below zero, no line.
     float progress = -1.0f;
-    // News that nobody has to answer: shown at the top like an invitation, not before the eyes.
+    // News that nobody has to answer: at the top of the window, not in its middle.
     bool passing = false;
     // The window's picture names Enter and Esc, for who sits at the PC. The headset's names the
     // buttons of what the player holds.
@@ -91,9 +91,7 @@ constexpr u32 QuadHeight = 504;
 // panel heights, `rows` how many of the picture's rows the panel fills, from the top, and when
 // the state differs from `key` the banner is written to `pixels` (QuadWidth x QuadHeight, sRGB,
 // alpha premultiplied in linear light, RGBA or BGRA) and `key` is updated. `fresh`: `pixels`
-// holds nothing written before. `centred`: the panel waits for the player (a message dialog of
-// the game, the friend picker) and is shown in front of the eyes rather than at the top.
-bool ComposeQuad(u8* pixels, bool bgra, bool fresh, u64& key, float& lift, u32& rows,
-                 bool& centred);
+// holds nothing written before. `kind`: what is on show, which decides where it is placed.
+bool ComposeQuad(u8* pixels, bool bgra, bool fresh, u64& key, float& lift, u32& rows, Kind& kind);
 
 } // namespace ImGui::InviteBanner

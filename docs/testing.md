@@ -65,9 +65,9 @@ starts a comment. Inputs: button names (`cross`, `circle`, `square`, `triangle`,
 `left`, `right`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, `options`, `touchpad`), sticks (`lx=`, `ly=`,
 `rx=`, `ry=`, 0..255, 128 centred), `worn=1` (headset on), `padrot=yaw,pitch,roll` (controller
 direction in degrees, kept until changed), `pad=x,y,z,yaw,pitch,roll` (its place too, metres from
-the resting head). The emulator's `src/input/scripted_input.h` lists the
-rest. With `FZH_LIVE_INPUT=<file>`, `run.ps1` passes a script the emulator re-reads whenever it
-changes, to drive a running game.
+the resting head), `offhand=x,y,z,yaw,pitch,roll` (the headset's other controller). The emulator's
+`src/input/scripted_input.h` lists the rest. With `FZH_LIVE_INPUT=<file>`, `run.ps1` passes a script
+the emulator re-reads whenever it changes, to drive a running game.
 
 | Script | What it does |
 |---|---|
@@ -322,7 +322,7 @@ Worker's `Status` entrypoint, table `join_report`).
 
 The headset presentations can be tested without one: `SHADPS4_DBG_INVITE_BANNER=1` shows the
 friend picker in place of the invitation dialog's window, `SHADPS4_DBG_MSG_BANNER=1` shows the
-game's message dialogs as the centred panel in place of their window (`2`: with the names of the
+game's message dialogs as the banner's panel in place of their window (`2`: with the names of the
 headset's buttons); both are drawn on the PC window as well. The question a host gets when the window is
 closed is always that panel: the window names Enter and Esc, the headset its own buttons. Scripted pad input drives them: `up` / `down` (or `ly=`) move the picker's
 highlight, `cross` checks a friend or, on the last row, sends, `circle` closes; on a message

@@ -184,6 +184,7 @@ float PanelHeight(const Content& k) {
            PickerSendH + PickerHintsH;
 }
 
+// On the desktop window; the headset has its own places.
 bool Centred(const Content& k) {
     return (k.kind == Kind::Message && !k.message.passing) || k.kind == Kind::Picker;
 }
@@ -1541,10 +1542,9 @@ bool IsActive() {
     return g.phase != Phase::Hidden;
 }
 
-bool ComposeQuad(u8* pixels, bool bgra, bool fresh, u64& key, float& lift, u32& rows,
-                 bool& centred) {
+bool ComposeQuad(u8* pixels, bool bgra, bool fresh, u64& key, float& lift, u32& rows, Kind& kind) {
     std::scoped_lock lock{g_mutex};
-    centred = Centred(g.content);
+    kind = g.content.kind;
     return ComposeLocked(pixels, bgra, fresh, key, lift, rows);
 }
 

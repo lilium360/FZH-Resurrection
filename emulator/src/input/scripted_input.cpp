@@ -41,6 +41,8 @@ struct Step {
     std::optional<Core::Vr::Pose> head;
     std::optional<Core::Vr::Pose> pad;
     std::optional<Core::Vr::Quat> pad_rotation;
+    // The headset's other controller, for the hand that does not hold the gun.
+    std::optional<Core::Vr::Pose> off_hand;
     // Where a host sees the hands hold the controller: x, y, z and heading in degrees.
     std::optional<std::array<float, 4>> hands;
     bool hands_lost{};
@@ -128,6 +130,10 @@ std::vector<Step> ParseScript(const std::filesystem::path& script) {
             }
             if (token.starts_with("pad=")) {
                 step.pad = ParsePose(token.substr(4));
+                continue;
+            }
+            if (token.starts_with("offhand=")) {
+                step.off_hand = ParsePose(token.substr(8));
                 continue;
             }
             if (token.starts_with("padrot=")) {
@@ -239,6 +245,7 @@ void Replay(std::vector<Step> steps, std::filesystem::path live_script) {
         const Step* head_step = nullptr;
         const Step* pad_step = nullptr;
         const Step* hands_step = nullptr;
+        const Step* off_hand_step = nullptr;
         std::optional<std::array<float, 2>> touch;
         std::array<float, 2> finger{};
         PadGestures::Controls controls;
@@ -252,6 +259,10 @@ void Replay(std::vector<Step> steps, std::filesystem::path live_script) {
                 if ((step.pad || step.pad_rotation) &&
                     (pad_step == nullptr || step.start >= pad_step->start)) {
                     pad_step = &step;
+                }
+                if (step.off_hand &&
+                    (off_hand_step == nullptr || step.start >= off_hand_step->start)) {
+                    off_hand_step = &step;
                 }
                 if ((step.hands || step.hands_lost) &&
                     (hands_step == nullptr || step.start >= hands_step->start)) {
@@ -322,6 +333,18 @@ void Replay(std::vector<Step> steps, std::filesystem::path live_script) {
                 vr.UpdatePad({.pose = *pad_step->pad, .tracked = true});
             } else {
                 vr.UpdatePadOrientation(*pad_step->pad_rotation, {});
+            }
+        }
+
+        if (off_hand_step != nullptr) {
+            vr.UpdateOffHand({.pose = *off_hand_step->off_hand, .tracked = true});
+            if (pad_step != nullptr && pad_step->pad) {
+                // The gun hand, behind the tip that "pad=" places (SHADPS4_XR_PAD_OFFSET).
+                Core::Vr::Pose hand = *pad_step->pad;
+                const auto back = Core::Vr::Rotate(hand.orientation, {0.0f, -0.07f, 0.30f});
+                hand.position = {hand.position.x + back.x, hand.position.y + back.y,
+                                 hand.position.z + back.z};
+                vr.UpdateMainHand({.pose = hand, .tracked = true});
             }
         }
 
