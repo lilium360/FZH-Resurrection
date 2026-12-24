@@ -665,9 +665,9 @@ fn write_launch_record(state: &AppState, plan: &LaunchPlan) {
     let _ = std::fs::write(dir.join("last-launch.txt"), text);
 }
 
-/// The emulator's environment for a launch: the settings', the tuning folder and the file that says
-/// whether the player appears offline.
-fn launch_environment(settings: &Settings, mode: LaunchMode, warmup_script: &Path, tuning: &Path, appear_offline: &Path) -> Vec<(&'static str, String)> {
+/// The emulator's environment for a launch: the settings', the tuning folder and the files the game
+/// follows while it runs (whether the player appears offline, how the gun sits in the hand).
+fn launch_environment(settings: &Settings, mode: LaunchMode, warmup_script: &Path, tuning: &Path, appear_offline: &Path, grip: &Path) -> Vec<(&'static str, String)> {
     let mut env = match mode {
         LaunchMode::Warmup => settings.warmup_environment(&warmup_script.display().to_string()),
         LaunchMode::Prepare => settings.prepare_environment(),
@@ -675,6 +675,7 @@ fn launch_environment(settings: &Settings, mode: LaunchMode, warmup_script: &Pat
     };
     env.push(("SHADPS4_VR_TUNING_DIR", tuning.display().to_string()));
     env.push(("SHADPS4_APPEAR_OFFLINE_FILE", appear_offline.display().to_string()));
+    env.push(("SHADPS4_XR_GRIP_FILE", grip.display().to_string()));
     // The game signs in with the version of the launcher that started it (`LoginRequest.client_version`).
     env.push(("SHADPS4_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_string()));
     env
@@ -746,7 +747,7 @@ pub(crate) fn prepare_launch(app: &AppHandle, mode: LaunchMode) -> Res<LaunchPla
         let users_json = layout.users_json();
         let creds = account::credentials(&env(app)).ok_or_else(not_signed_in)?;
         instance::write_json(&users_json, &users::set_account(instance::read_json(&users_json), &creds))?;
-        state.account.write_appear_offline(&env(app))?;
+        state.account.write_followed(&env(app))?;
     }
     let log_file = layout.log_file();
     if log_file.is_file() {
@@ -755,7 +756,7 @@ pub(crate) fn prepare_launch(app: &AppHandle, mode: LaunchMode) -> Res<LaunchPla
     for name in ["shad_log.tail.txt", "shad_log.tail.old.txt"] {
         let _ = std::fs::remove_file(log_file.with_file_name(name));
     }
-    let env = launch_environment(&settings, mode, &layout.warmup_script, &layout.tuning_dir(), &layout.appear_offline_file());
+    let env = launch_environment(&settings, mode, &layout.warmup_script, &layout.tuning_dir(), &layout.appear_offline_file(), &layout.grip_file());
     if mode != LaunchMode::Prepare {
         if let Some(line) = tuning_note(&layout.tuning_dir()) {
             log(app, line);
@@ -1130,14 +1131,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_launch_names_the_tuning_folder_the_appear_offline_file_and_the_version() {
+    fn every_launch_names_the_tuning_folder_the_followed_files_and_the_version() {
         let tuning = Path::new("C:\\data\\tuning");
         let appear = Path::new("C:\\data\\run\\appear-offline.txt");
+        let grip = Path::new("C:\\data\\run\\aim-grip.txt");
         for mode in [LaunchMode::Play, LaunchMode::Warmup, LaunchMode::Prepare] {
-            let env = launch_environment(&Settings::default(), mode, Path::new("w.txt"), tuning, appear);
+            let env = launch_environment(&Settings::default(), mode, Path::new("w.txt"), tuning, appear, grip);
             let set: Vec<_> = env.iter().filter(|(k, _)| *k == "SHADPS4_VR_TUNING_DIR").collect();
             assert_eq!(set, [&("SHADPS4_VR_TUNING_DIR", "C:\\data\\tuning".to_string())], "{mode:?}");
             assert!(env.contains(&("SHADPS4_APPEAR_OFFLINE_FILE", appear.display().to_string())), "{mode:?}");
+            assert!(env.contains(&("SHADPS4_XR_GRIP_FILE", grip.display().to_string())), "{mode:?}");
             assert!(env.contains(&("SHADPS4_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_string())), "{mode:?}");
         }
     }

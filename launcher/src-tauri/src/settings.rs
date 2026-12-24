@@ -191,6 +191,12 @@ pub struct Settings {
     /// arm, reloading by hand, equipment taken from the body, the view raised when looking down and the fixed controls of
     /// the emulator's `FullVr` in place of the button map. Off: the game plays as it always has.
     pub mod_manual_reload: bool,
+    /// Mod, with the full VR mode only: the player's body faces the way their chest does, not half
+    /// way to the gun (`SHADPS4_VR_BODY_FORWARD=1`).
+    pub mod_body_forward: bool,
+    /// Mod, with the full VR mode only: of their own body the player sees the hands and wrists
+    /// (`SHADPS4_VR_HANDS_ONLY=1`).
+    pub mod_hands_only: bool,
     /// The full VR mode's gun hand, "right" or "left" (`SHADPS4_XR_PAD_HAND`): with "left" the game
     /// plays left-handed and every control and place is mirrored. Without the mode the gun is in the
     /// right hand.
@@ -258,6 +264,8 @@ impl Default for Settings {
             mod_free_turn: false,
             mod_controller_icons: false,
             mod_manual_reload: false,
+            mod_body_forward: true,
+            mod_hands_only: false,
             gun_hand: "right".into(),
             dust: false,
             clean_picture: true,
@@ -369,6 +377,8 @@ impl Settings {
             mod_free_turn: self.mod_free_turn,
             mod_controller_icons: self.mod_controller_icons,
             mod_manual_reload: self.mod_manual_reload,
+            mod_body_forward: self.mod_body_forward,
+            mod_hands_only: self.mod_hands_only,
             gun_hand: choice("meta.gunHand.label", "Gun hand", &self.gun_hand, GUN_HANDS)?,
             dust: self.dust,
             clean_picture: self.clean_picture,
@@ -498,6 +508,17 @@ impl Settings {
         !self.scripted_pad && self.mod_manual_reload && self.gun_hand == "left"
     }
 
+    /// How the gun sits in the hand, as the running game reads it (`SHADPS4_XR_GRIP_FILE`, the
+    /// emulator's `PadGrip`): the six grip values in one line.
+    pub fn grip_line(&self) -> String {
+        let g = if self.scripted_pad {
+            [0.0; 6]
+        } else {
+            [self.grip_right, self.grip_up, self.grip_forward, self.grip_pitch, self.grip_yaw, self.grip_roll]
+        };
+        format!("{:.3} {:.3} {:.3} {:.1} {:.1} {:.1}\n", g[0], g[1], g[2], g[3], g[4], g[5])
+    }
+
     /// Emulator arguments after `-g <eboot>`: `--show-fps` for the FPS counter.
     pub fn extra_args(&self) -> Vec<&'static str> {
         if self.fps_counter { vec!["--show-fps"] } else { Vec::new() }
@@ -541,7 +562,10 @@ impl Settings {
                 "0,0,0".into()
             },
         ));
-        env.push(("SHADPS4_VR_FULL_MODE", if aim && self.mod_manual_reload { "1" } else { "" }.into()));
+        let full = aim && self.mod_manual_reload;
+        env.push(("SHADPS4_VR_FULL_MODE", if full { "1" } else { "" }.into()));
+        env.push(("SHADPS4_VR_BODY_FORWARD", if full && self.mod_body_forward { "1" } else { "" }.into()));
+        env.push(("SHADPS4_VR_HANDS_ONLY", if full && self.mod_hands_only { "1" } else { "" }.into()));
         env.push(("SHADPS4_VR_DUST", if self.dust { "1" } else { "" }.into()));
         env.push(("SHADPS4_XR_BINDINGS", self.bindings()));
         env.push(("SHADPS4_XR_DPAD_SHIFT", self.dpad_shift.clone()));
@@ -1107,6 +1131,37 @@ mod tests {
         let all = Settings { mod_manual_reload: true, dust: true, ..Settings::default() };
         let warm: std::collections::HashMap<_, _> = all.warmup_environment("w.txt").into_iter().collect();
         assert_eq!(names.map(|n| warm[n].as_str()), ["", "1"]);
+    }
+
+    #[test]
+    fn the_body_options_count_with_the_mode_only() {
+        let names = ["SHADPS4_VR_BODY_FORWARD", "SHADPS4_VR_HANDS_ONLY"];
+        let flags = |s: &Settings| {
+            let e = env_map(s);
+            names.map(|n| e[n].clone())
+        };
+        let both = Settings { mod_hands_only: true, ..Settings::default() };
+        assert!(both.mod_body_forward);
+        assert_eq!(flags(&both), ["", ""]);
+        let mode = Settings { mod_manual_reload: true, ..Settings::default() };
+        assert_eq!(flags(&mode), ["1", ""]);
+        assert_eq!(flags(&Settings { mod_hands_only: true, ..mode.clone() }), ["1", "1"]);
+        assert_eq!(flags(&Settings { mod_body_forward: false, ..mode.clone() }), ["", ""]);
+        // A warm-up round has no headset controllers.
+        let all = Settings { mod_hands_only: true, ..mode };
+        let warm: std::collections::HashMap<_, _> = all.warmup_environment("w.txt").into_iter().collect();
+        assert_eq!(names.map(|n| warm[n].as_str()), ["", ""]);
+        // Settings of an earlier launcher.
+        let stored = Settings::from_stored(&json!({"modManualReload": true}));
+        assert!(stored.mod_body_forward && !stored.mod_hands_only);
+    }
+
+    #[test]
+    fn the_grip_line_is_what_the_emulator_reads() {
+        assert_eq!(Settings::default().grip_line(), "0.000 0.070 0.300 0.0 0.0 0.0\n");
+        let tuned = Settings { grip_right: -0.012, grip_pitch: -3.5, grip_roll: 90.0, ..Settings::default() };
+        assert_eq!(tuned.grip_line(), "-0.012 0.070 0.300 -3.5 0.0 90.0\n");
+        assert_eq!(Settings { scripted_pad: true, ..tuned }.grip_line(), "0.000 0.000 0.000 0.0 0.0 0.0\n");
     }
 
     #[test]

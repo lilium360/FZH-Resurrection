@@ -206,6 +206,14 @@ fn write_appear_offline(env: &EnvRef, on: bool) -> Res<()> {
         .map_err(|e| BackendError::io_path(path.display(), e))
 }
 
+/// Written in place too. A game that reads half a line waits for the whole of it.
+fn write_grip(env: &EnvRef, settings: &Settings) -> Res<()> {
+    let path = env.layout().grip_file();
+    std::fs::create_dir_all(env.layout().run_dir())
+        .and_then(|()| std::fs::write(&path, settings.grip_line()))
+        .map_err(|e| BackendError::io_path(path.display(), e))
+}
+
 fn emit_friends(env: &EnvRef, f: &FriendsState) {
     env.emit("friends", serde_json::to_value(f).unwrap_or(Value::Null));
 }
@@ -748,13 +756,18 @@ impl Account {
         } else {
             self.change_server(env, &from, &to, write)?;
         }
+        if env.layout().grip_file().is_file() {
+            write_grip(env, &settings)?;
+        }
         Ok(settings)
     }
 
-    /// The file the game follows, as the settings have it.
-    pub fn write_appear_offline(&self, env: &EnvRef) -> Res<()> {
+    /// The files the game follows, as the settings have them.
+    pub fn write_followed(&self, env: &EnvRef) -> Res<()> {
         let _g = self.settings.lock().unwrap();
-        write_appear_offline(env, store::load_settings(&env.layout().settings_json()).appear_offline)
+        let settings = store::load_settings(&env.layout().settings_json());
+        write_grip(env, &settings)?;
+        write_appear_offline(env, settings.appear_offline)
     }
 
     /// Friends see the player as offline, or online again. A running game follows the file; the
@@ -1495,7 +1508,7 @@ mod tests {
         pc.go(A, "ws://play.example");
         pc.signed_in("ws://play.example", "Synthetic_1", "pw");
         let account = &pc.test.account;
-        account.write_appear_offline(&pc.env).unwrap();
+        account.write_followed(&pc.env).unwrap();
         assert_eq!(pc.appears_offline(), (false, "0".into()));
         account.suspend(&pc.env);
         account.set_appear_offline(&pc.env, true).unwrap();
@@ -1556,6 +1569,22 @@ mod tests {
         let saved = pc.test.account.save_settings(&pc.env, Settings::default()).unwrap();
         assert!(saved.appear_offline, "also with a change of server");
         assert!(pc.appears_offline().0);
+    }
+
+    #[test]
+    fn a_grip_saved_during_the_game_reaches_it() {
+        let pc = Pc::new("grip-file");
+        pc.go(A, "ws://play.example");
+        let file = pc.test.layout.grip_file();
+        let account = &pc.test.account;
+        // Nothing to follow before the first launch.
+        account.save_settings(&pc.env, Settings::default()).unwrap();
+        assert!(!file.exists());
+        account.write_followed(&pc.env).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), Settings::default().grip_line());
+        let tuned = Settings { grip_up: 0.052, grip_yaw: 2.5, ..Settings::default() };
+        account.save_settings(&pc.env, tuned.clone()).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), tuned.grip_line());
     }
 
     #[test]
