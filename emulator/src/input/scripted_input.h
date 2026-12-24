@@ -15,7 +15,8 @@ namespace Input {
 /// options, touchpad) or an axis assignment (lx=, ly=, rx=, ry= in 0..255, 128 is centred).
 /// For VR titles a line may also carry "head=x,y,z[,yaw,pitch,roll]" and
 /// "pad=x,y,z[,yaw,pitch,roll]" (metres and degrees, relative to the resting head position) or
-/// "padrot=yaw,pitch,roll"; those poses stay in effect until a later line replaces them.
+/// "padrot=yaw,pitch,roll", and "offhand=x,y,z[,yaw,pitch,roll]" for the headset's other
+/// controller; those poses stay in effect until a later line replaces them.
 /// "hands=x,y,z[,heading]" stands for a host that sees where the controller is held but not how
 /// it is turned ("hands=off" for losing sight of it), "touch=x,y" (0..1) for a finger on the
 /// touchpad while the line lasts, "finger=x,y" (-1..1) for the right stick as it moves that

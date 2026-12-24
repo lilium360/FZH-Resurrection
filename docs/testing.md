@@ -65,9 +65,9 @@ starts a comment. Inputs: button names (`cross`, `circle`, `square`, `triangle`,
 `left`, `right`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, `options`, `touchpad`), sticks (`lx=`, `ly=`,
 `rx=`, `ry=`, 0..255, 128 centred), `worn=1` (headset on), `padrot=yaw,pitch,roll` (controller
 direction in degrees, kept until changed), `pad=x,y,z,yaw,pitch,roll` (its place too, metres from
-the resting head). The emulator's `src/input/scripted_input.h` lists the
-rest. With `FZH_LIVE_INPUT=<file>`, `run.ps1` passes a script the emulator re-reads whenever it
-changes, to drive a running game.
+the resting head), `offhand=x,y,z,yaw,pitch,roll` (the headset's other controller). The emulator's
+`src/input/scripted_input.h` lists the rest. With `FZH_LIVE_INPUT=<file>`, `run.ps1` passes a script
+the emulator re-reads whenever it changes, to drive a running game.
 
 | Script | What it does |
 |---|---|
