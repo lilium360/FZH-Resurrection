@@ -143,7 +143,8 @@
       "subtitle": "Optional changes to the game. All off by default.",
       "comfort": "Comfort",
       "interface": "Interface",
-      "vrControls": "VR controls"
+      "vrControls": "VR controls",
+      "needsFullVr": "This option needs Full VR controls."
     },
     "gamepad": {
       "title": "Controllers",
@@ -156,7 +157,8 @@
       "bindingsReset": "Restore defaults",
       "duplicate": "Two game buttons use the same controller button: pressing it presses both.",
       "unbound": "A game button set to None cannot be pressed in the game.",
-      "viewReset": "Both sticks pressed in together recentre the view.",
+      "viewReset": "Both sticks pressed in together recentre the view; hold them for one second to open the rifle calibration in the headset.",
+      "calibrationLive": "With the game running, Save moves the rifle at once. Or hold both sticks in the headset to adjust there.",
       "fixed": "Full VR controls",
       "fixedNote": "Full VR controls are on (Mods screen), so the button map does not apply. Gun in the right hand. Equipment: squeeze the left grip at the left of your chest for the first slot, at the right for the second; let go to throw or place, let go back in the same place to cancel. A placed C4 is set off with the left trigger while you hold it there. After death or in Eagle Eye the right stick switches cameras, down leaves, and A shows the next objective.",
       "fixedRows": [
@@ -389,7 +391,8 @@
     "fpsCounter": { "label": "FPS counter", "note": "Frames per second, shown in the game window." },
     "modFreeTurn": { "label": "Disable the FACE CAMERA warning", "note": "Removes the FACE CAMERA text and arrows that cover the view when you turn your back. Applies the next time the game starts." },
     "modControllerIcons": { "label": "Controller button icons", "note": "The game shows your controller buttons, as set in the button map (or as the fixed layout of Full VR controls has them), in place of the PlayStation ones. The tutorial keeps its PlayStation pictures. Applies the next time the game starts." },
-    "modManualReload": { "label": "Full VR controls", "note": "On: your hands do the work. Your left arm follows your controller, you reload by hand (pull the magazine, take one from your chest, push it in; B drops it), you take equipment from the sides of your chest with the left grip and let go to throw or place it, the view rises a little when you look down so your body does not cover it, and the buttons follow a fixed layout shown on the Controllers screen. Off: the game plays as it always has, with your button map. Applies the next time the game starts." },
+    "modManualReload": { "label": "Full VR controls", "note": "On: your hands do the work. Your left arm follows your controller, you reload by hand (pull the magazine, take one from your chest, push it in; B drops it), you take equipment from the sides of your chest with the left grip and let go to throw or place it, when you look down your chest faces the same way you do with the equipment straight in front of you and the view rises so your body does not cover it (other players see no difference), and the buttons follow a fixed layout shown on the Controllers screen. Off: the game plays as it always has, with your button map. Applies the next time the game starts." },
+    "modHandsOnly": { "label": "Hands and equipment only", "note": "On: your own body disappears from your view; hands, wrists with the tablet, weapons, equipment and magazines stay. Other players still see the whole character and shots land as always. Applies the next time the game starts." },
     "checkUpdates": { "label": "Check for updates", "note": "On: the launcher looks for a new version when it starts. Off: it never looks." },
     "frameStats": { "label": "Frame diagnostics", "note": "Logs frame timing for troubleshooting." },
     "usePrivateServer": { "label": "Use a private server", "note": "Off: you play on the community server." },

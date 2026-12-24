@@ -32,6 +32,12 @@ import { BIND_KEYS, GRIP_KEYS, fixedControls, licences, type ScreenId } from "./
 import { APP, DP, F, PR, S, SAVED, UPD, app, srvName } from "./state";
 
 /** The recovery email is hidden until shadNet can use it; the code path stays. */
+/** The full VR mode's switch, and under it the one that only counts with it: dimmed, with the reason, while it is off. */
+const vrBox = (): string => {
+  const off = !S.modManualReload;
+  return `<div class="b-rows"><h6>${th("screen.mods.vrControls")}</h6>${row("modManualReload")}<div class="b-under">${off ? `<p class="b-note">${th("screen.mods.needsFullVr")}</p>` : ""}${row("modHandsOnly", off)}</div></div>`;
+};
+
 export const SHOW_EMAIL = false;
 
 const btn = (attrs: string, key: string, cls = "btn") => `<button class="${cls}" ${attrs}>${th(key)}</button>`;
@@ -98,7 +104,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
     return (
       head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) +
       `<div class="b-two" style="margin-top:22px"><div class="b-col"><div class="b-rows"><div class="b-calh"><h6>${th("screen.gamepad.calibration")}</h6>${btn("data-grip", "screen.gamepad.reset", "btn sm")}</div>
-   ${GRIP_KEYS.map((k) => row(k)).join("")}</div>${box(th("screen.gamepad.movement"), ["walkDirection"])}</div>
+   <p class="b-note b-sub">${th("screen.gamepad.calibrationLive")}</p>${GRIP_KEYS.map((k) => row(k)).join("")}</div>${box(th("screen.gamepad.movement"), ["walkDirection"])}</div>
    <div class="b-col">${
      SAVED.modManualReload
        ? `<div class="b-rows"><h6>${th("screen.gamepad.fixed")}</h6>${row("gunHand")}<p class="b-note b-sub">${th(S.gunHand === "left" ? "screen.gamepad.fixedNoteLeft" : "screen.gamepad.fixedNote")}</p>${fixedControls(S.gunHand === "left")
@@ -114,7 +120,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
   mods() {
     return (
       head(th("screen.mods.title"), th("screen.mods.subtitle")) +
-      `<div class="b-two even" style="margin-top:22px"><div class="b-col">${box(th("screen.mods.comfort"), ["modFreeTurn"])}${box(th("screen.mods.interface"), ["modControllerIcons"])}</div><div class="b-col">${box(th("screen.mods.vrControls"), ["modManualReload"])}</div></div>`
+      `<div class="b-two even" style="margin-top:22px"><div class="b-col">${box(th("screen.mods.comfort"), ["modFreeTurn"])}${box(th("screen.mods.interface"), ["modControllerIcons"])}</div><div class="b-col">${vrBox()}</div></div>`
     );
   },
 

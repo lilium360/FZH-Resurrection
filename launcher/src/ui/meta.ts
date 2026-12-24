@@ -84,6 +84,7 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
   modFreeTurn: { t: "tog" },
   modControllerIcons: { t: "tog" },
   modManualReload: { t: "tog", x: "experimental" },
+  modHandsOnly: { t: "tog", x: "experimental" },
   dust: { t: "tog" },
   cleanPicture: { t: "tog" },
   checkUpdates: { t: "tog" },

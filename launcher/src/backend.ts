@@ -111,6 +111,8 @@ export interface Settings {
   modControllerIcons: boolean;
   /** Mod: the full VR mode (free arm, reloading by hand, equipment from the body, head lift, fixed controls), stored under its old name (SHADPS4_VR_FULL_MODE=1). */
   modManualReload: boolean;
+  /** With the full VR mode: only the hands and wrists of the player's body are drawn (SHADPS4_VR_HANDS_ONLY=1). */
+  modHandsOnly: boolean;
   /** The full VR mode's gun hand (SHADPS4_XR_PAD_HAND): with "left" the game plays left-handed and the controls are mirrored. */
   gunHand: GunHand;
   /** Floating dust round the player (SHADPS4_VR_DUST=1). */
@@ -172,6 +174,7 @@ export const DEFAULT_SETTINGS: Settings = {
   modFreeTurn: false,
   modControllerIcons: false,
   modManualReload: false,
+  modHandsOnly: false,
   gunHand: "right",
   dust: false,
   cleanPicture: true,
@@ -482,6 +485,8 @@ export class BackendError extends Error {
 export interface BackendEvents {
   log: LogLine;
   "game-state": GameState;
+  /** The player tuned the grip in the headset: the settings as they are saved now. */
+  grip: Settings;
   "prepare-progress": PrepareProgress;
   "install-progress": InstallProgress;
   "cache-progress": ShaderCacheState;

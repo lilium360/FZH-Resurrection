@@ -11,7 +11,7 @@ import "./styles.css";
 import { loadBackend, type Backend } from "./backend";
 import type { MockHooks } from "./backend.mock";
 import { setLang, t } from "./i18n";
-import { checkUpdate, loadPlan, prepare, requireUpdate, showInvite, signedOut, syncAvatar } from "./ui/actions";
+import { checkUpdate, loadPlan, prepare, requireUpdate, showInvite, signedOut, syncAvatar, takeGrip } from "./ui/actions";
 import { esc, updateProgress } from "./ui/components";
 import { bindEvents, initialScreen } from "./ui/events";
 import { initTips } from "./ui/tips";
@@ -49,6 +49,10 @@ async function subscribe(backend: Backend): Promise<void> {
       if (!s.running && !app.stopping) log(s.exitCode ? logMsg("log.event.gameExitedCode", { code: s.exitCode }) : logMsg("log.event.gameClosed"));
       render();
       if (!s.running) void requireUpdate();
+    }),
+    backend.on("grip", (saved) => {
+      takeGrip(saved);
+      render();
     }),
     backend.on("install-progress", (p) => {
       F.prog = p;

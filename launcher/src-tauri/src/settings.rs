@@ -514,6 +514,31 @@ impl Settings {
         format!("{:.3} {:.3} {:.3} {:.1} {:.1} {:.1}\n", g[0], g[1], g[2], g[3], g[4], g[5])
     }
 
+    /// The settings with the six values of a grip line the game wrote, as the player tuned them in the
+    /// headset. None for the values they already have, for a line that is not whole and for values
+    /// the launcher would not accept.
+    pub fn with_grip_line(&self, line: &str) -> Option<Settings> {
+        if self.scripted_pad || line == self.grip_line() {
+            return None;
+        }
+        let values: Vec<f64> = line.strip_suffix('\n')?.split(' ').map(str::parse).collect::<Result<_, _>>().ok()?;
+        let [grip_right, grip_up, grip_forward, grip_pitch, grip_yaw, grip_roll] = values[..] else { return None };
+        Settings { grip_right, grip_up, grip_forward, grip_pitch, grip_yaw, grip_roll, ..self.clone() }.normalized().ok()
+    }
+
+    /// The other settings with this one's grip.
+    pub fn grip_onto(&self, other: Settings) -> Settings {
+        Settings {
+            grip_right: self.grip_right,
+            grip_up: self.grip_up,
+            grip_forward: self.grip_forward,
+            grip_pitch: self.grip_pitch,
+            grip_yaw: self.grip_yaw,
+            grip_roll: self.grip_roll,
+            ..other
+        }
+    }
+
     /// Emulator arguments after `-g <eboot>`: `--show-fps` for the FPS counter.
     pub fn extra_args(&self) -> Vec<&'static str> {
         if self.fps_counter { vec!["--show-fps"] } else { Vec::new() }
@@ -1147,7 +1172,21 @@ mod tests {
         assert_eq!(Settings::default().grip_line(), "0.000 0.070 0.300 0.0 0.0 0.0\n");
         let tuned = Settings { grip_right: -0.012, grip_pitch: -3.5, grip_roll: 90.0, ..Settings::default() };
         assert_eq!(tuned.grip_line(), "-0.012 0.070 0.300 -3.5 0.0 90.0\n");
-        assert_eq!(Settings { scripted_pad: true, ..tuned }.grip_line(), "0.000 0.000 0.000 0.0 0.0 0.0\n");
+        assert_eq!(Settings { scripted_pad: true, ..tuned.clone() }.grip_line(), "0.000 0.000 0.000 0.0 0.0 0.0\n");
+
+        // And back, tuned in the headset.
+        let plain = Settings { dust: true, ..Settings::default() };
+        let back = plain.with_grip_line(&tuned.grip_line()).unwrap();
+        assert_eq!(back, Settings { dust: true, ..tuned.clone() });
+        assert_eq!(back.grip_line(), tuned.grip_line());
+        assert_eq!(back.with_grip_line(&tuned.grip_line()), None, "nothing new");
+        // Finer than the line tells: the same line is no change, so nothing is rounded behind the player's back.
+        let fine = Settings { grip_up: 0.0704, ..Settings::default() };
+        assert_eq!(fine.with_grip_line(&fine.grip_line()), None);
+        for bad in ["", "0.1 0.1 0.1 1.0 1.0", "0.100 0.070 0.300 0.0 0.0 0.0", "0.900 0.070 0.300 0.0 0.0 0.0\n", "0 0 0 0 0 nan\n", "a b c d e f\n", "0 0 0 0 0 0 0\n"] {
+            assert_eq!(plain.with_grip_line(bad), None, "{bad:?}");
+        }
+        assert_eq!(Settings { scripted_pad: true, ..plain }.with_grip_line(&tuned.grip_line()), None);
     }
 
     #[test]

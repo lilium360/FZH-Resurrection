@@ -237,8 +237,10 @@ pub async fn save_problem_report(app: AppHandle, report: ProblemReport, title: S
 // ---------- Settings ----------
 
 #[tauri::command]
-pub fn load_settings(state: State<'_, AppState>) -> Res<Settings> {
-    Ok(store::load_settings(&state.layout.settings_json()))
+pub fn load_settings(app: AppHandle, state: State<'_, AppState>) -> Res<Settings> {
+    // (What the player tuned in the headset while no launcher was there.)
+    let tuned = state.account.take_grip(&env(&app), false).unwrap_or(None);
+    Ok(tuned.unwrap_or_else(|| store::load_settings(&state.layout.settings_json())))
 }
 
 /// A change of server also changes the account in use (`Account::change_server`).
@@ -792,14 +794,30 @@ pub(crate) fn restore_pak(app: &AppHandle) -> Res<()> {
     store::save_launcher(&path, &file)
 }
 
+/// The grip the player tuned in the headset, once the game has written it: into the settings, and
+/// to the screens that show it.
+fn take_grip(app: &AppHandle, file: &Path, seen: &mut String) {
+    let Ok(line) = std::fs::read_to_string(file) else { return };
+    if line == *seen {
+        return;
+    }
+    *seen = line;
+    if let Ok(Some(tuned)) = app.state::<AppState>().account.take_grip(&env(app), true) {
+        let _ = app.emit("grip", tuned);
+    }
+}
+
 fn watch(app: AppHandle, id: u64, log_file: PathBuf) {
     let state = app.state::<AppState>();
     let mut tail = LogTail::new(log_file);
+    let grip_file = state.layout.grip_file();
+    let mut grip_seen = std::fs::read_to_string(&grip_file).unwrap_or_default();
     loop {
         std::thread::sleep(Duration::from_millis(500));
         for line in tail.poll() {
             log(&app, line);
         }
+        take_grip(&app, &grip_file, &mut grip_seen);
         let mut guard = state.game.lock().unwrap();
         let exited = match guard.as_mut() {
             Some(r) if r.id == id => match r.child.try_wait() {
@@ -815,6 +833,7 @@ fn watch(app: AppHandle, id: u64, log_file: PathBuf) {
             for line in tail.poll() {
                 log(&app, line);
             }
+            take_grip(&app, &grip_file, &mut grip_seen);
             log(&app, match code {
                 Some(0) => Msg::new("log.event.gameClosed", "Game closed"),
                 Some(c) => Msg::new("log.event.gameExitedCode", format!("Game exited (code {c})")).with("code", c),
