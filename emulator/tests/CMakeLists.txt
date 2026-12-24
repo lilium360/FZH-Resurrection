@@ -159,6 +159,7 @@ set(GUEST_MEMORY_VALIDATION_TEST_SOURCES
     core/test_mouse_open_param.cpp
     core/test_flip_label_tracker.cpp
     core/test_fios2_module_choice.cpp
+    core/test_firewall_shop_list.cpp
     video_core/test_legacy_vertex_attributes.cpp
     video_core/test_readconst_snapshot_diag.cpp
     video_core/test_fma_split_diag.cpp

@@ -22,6 +22,7 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/firewall_shop_list.h"
 #include "core/known_title.h"
 #include "core/known_title_builds.h"
 #include "core/memory.h"
@@ -1160,6 +1161,14 @@ std::vector<std::string> NpCommIds() {
 }
 
 void OnGameLoaded(VAddr base, u64 size) {
+    if (Common::ElfInfo::Instance().GameSerial() == "CUSA11182") {
+        if (FirewallShop::Apply({reinterpret_cast<u8*>(base), static_cast<size_t>(size)})) {
+            LOG_INFO(Core, "The shop waits for a list that is on its way: no network error for it");
+        } else {
+            LOG_WARNING(Core, "The shop's code is not as expected: left as it is");
+        }
+        return;
+    }
     if (Common::ElfInfo::Instance().GameSerial() != "CUSA12392") {
         return;
     }
