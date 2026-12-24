@@ -71,7 +71,7 @@ bool AsksToQuit();
 
 // News for the player, in the headset and on the window for a while, when nothing else is on show.
 // The game keeps its buttons. Registers the layer. Thread-safe.
-void ShowNotice(std::string text);
+void ShowNotice(std::string text, double seconds = 12.0);
 
 // Add/remove the overlay layer. Call Register() once after ImGui init and Unregister() on
 // teardown.

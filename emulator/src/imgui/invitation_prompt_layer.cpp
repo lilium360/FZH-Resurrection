@@ -160,9 +160,9 @@ bool g_message_capture = false;
 // so that it never sees the rest of that press.
 u32 g_release_after = 0;
 
-constexpr double kNoticeSeconds = 12.0;
 struct Notice {
     std::string text;
+    double seconds = 0.0;
     std::string key; // set once it is on show
     double since = 0.0;
 };
@@ -485,7 +485,7 @@ bool DrawNotice() {
     } else if (on_show != n.key) { // a message of the game took its place
         g_notices.pop_front();
         return false;
-    } else if (ImGui::GetTime() - n.since >= kNoticeSeconds) {
+    } else if (ImGui::GetTime() - n.since >= n.seconds) {
         ImGui::InviteBanner::Leave();
         g_notices.pop_front();
         return false;
@@ -703,11 +703,11 @@ bool DrawOffer() {
 
 } // namespace
 
-void ShowNotice(std::string text) {
+void ShowNotice(std::string text, double seconds) {
     Register();
     std::lock_guard lock(g_mutex);
     if (g_notices.size() < 3) {
-        g_notices.push_back({.text = std::move(text)});
+        g_notices.push_back({.text = std::move(text), .seconds = seconds});
     }
 }
 

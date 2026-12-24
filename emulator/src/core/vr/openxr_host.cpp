@@ -36,6 +36,7 @@
 #include "core/libraries/move/move.h"
 #include "core/vr/reload_driver.h"
 #include "core/vr/two_hand_aim.h"
+#include "imgui/invitation_prompt_layer.h"
 #include "input/controller.h"
 #include "input/headset_bindings.h"
 #include "input/pad_gestures.h"
@@ -53,6 +54,7 @@
 #include <openxr/openxr_platform.h>
 
 #include "core/vr/openxr_view.h"
+#include "core/vr/pad_grip.h"
 #include "core/vr/picture_probe.h"
 
 namespace Core::Vr {
@@ -452,6 +454,11 @@ struct OpenXrHost::Impl {
     int pad_hand{1};
     XrVector3f pad_offset{};
     Quat pad_rotation{};
+    // The six values the two above are worked out from (see PadGrip), the file they are followed
+    // in during the game, and when that was last looked at.
+    PadGrip pad_grip{};
+    std::string grip_file;
+    std::chrono::steady_clock::time_point grip_looked{};
     // The full VR mode (SHADPS4_VR_FULL_MODE=1): the fixed controls of FullVr in place of the
     // bindings, and the manual reload: square (B) is pressed only once the other hand has changed
     // the magazine, and is the magazine release meanwhile.
@@ -461,6 +468,7 @@ struct OpenXrHost::Impl {
     bool scheme_was{};
     // The chest's heading, the gun hand's hold on the gun, and what that gave this update.
     FullVr::Facing facing;
+    u32 facing_resets{};
     FullVr::GunHold gun_hold;
     FullVr::GunHold::Result gun{};
     // The gun is where GunHold puts it (in a match): this is where it hangs, as the game is told.
@@ -1197,6 +1205,7 @@ struct OpenXrHost::Impl {
             return;
         }
         actions_synced = true;
+        FollowGripFile();
         if (!use_controllers) {
             // Only where they are is of interest (see UpdatePad).
             return;
@@ -1392,6 +1401,7 @@ struct OpenXrHost::Impl {
         if (view_reset && !view_reset_held) {
             LOG_INFO(Core_Vr, "Both sticks pressed in: view reset");
             Runtime::Instance().RequestRecenter();
+            ImGui::InvitationPrompt::ShowNotice("View reset.", 2.5);
         }
         view_reset_held = view_reset;
 
@@ -1470,6 +1480,12 @@ struct OpenXrHost::Impl {
                     (seen.locationFlags & Valid) == Valid) {
                     const XrQuaternionf& o = seen.pose.orientation;
                     const Quat turn = Normalize(Quat{o.x, o.y, o.z, o.w});
+                    if (const u32 resets = Runtime::Instance().ViewResets();
+                        resets != facing_resets) {
+                        // The places on the body come round with the view.
+                        facing_resets = resets;
+                        facing.Reset();
+                    }
                     const float chest = facing.Update(seconds, turn);
                     chest_yaw = chest;
                     body = FullVr::BodyPlaces::From(
@@ -2732,6 +2748,35 @@ struct OpenXrHost::Impl {
         return dx * dx + dy * dy + dz * dz < 0.12f * 0.12f;
     }
 
+    void SetGrip(const PadGrip& grip) {
+        pad_grip = grip;
+        const Vec3 offset = grip.Offset();
+        pad_offset = {offset.x, offset.y, offset.z};
+        pad_rotation = grip.Rotation();
+    }
+
+    /// Takes over what the launcher saved during the game, twice a second.
+    void FollowGripFile() {
+        const auto now = std::chrono::steady_clock::now();
+        if (grip_file.empty() || now - grip_looked < std::chrono::milliseconds{500}) {
+            return;
+        }
+        grip_looked = now;
+        std::FILE* file = std::fopen(grip_file.c_str(), "rb");
+        if (file == nullptr) {
+            return;
+        }
+        char text[128]{};
+        const size_t size = std::fread(text, 1, sizeof(text) - 1, file);
+        std::fclose(file);
+        const auto grip = PadGrip::Parse(std::string{text, size});
+        if (grip && !(*grip == pad_grip)) {
+            SetGrip(*grip);
+            LOG_INFO(Core_Vr, "The gun sits in the hand anew: {}",
+                     std::string_view{text, size - 1});
+        }
+    }
+
     /// The gun hand's controller as the game is told it: SHADPS4_XR_PAD_ROTATION turns the gamepad
     /// in the controller's own directions; SHADPS4_XR_PAD_OFFSET, where the gamepad is taken to be
     /// from the point the controller is located at, is counted in the turned ones (a tilt pivots
@@ -3704,27 +3749,29 @@ bool OpenXrHost::Connect() {
         const char* shift = std::getenv("SHADPS4_XR_DPAD_SHIFT");
         impl->bindings = Input::HeadsetBindings::Parse(list ? list : "", shift ? shift : "");
     }
-    if (const char* offset = std::getenv("SHADPS4_XR_PAD_OFFSET"); offset != nullptr) {
-        // Metres to the right, up and towards the player.
-        XrVector3f value{};
-        if (std::sscanf(offset, "%f,%f,%f", &value.x, &value.y, &value.z) == 3) {
-            impl->pad_offset = value;
+    {
+        // Metres to the right, up and towards the player; degrees muzzle up, muzzle to the right,
+        // clockwise as seen from behind.
+        PadGrip grip;
+        float back = 0.0f;
+        const char* offset = std::getenv("SHADPS4_XR_PAD_OFFSET");
+        if (offset != nullptr &&
+            std::sscanf(offset, "%f,%f,%f", &grip.right, &grip.up, &back) == 3) {
+            grip.forward = -back;
+        } else {
+            grip = {};
         }
-    }
-    if (const char* rotation = std::getenv("SHADPS4_XR_PAD_ROTATION"); rotation != nullptr) {
-        // Degrees: muzzle up, muzzle to the right, clockwise as seen from behind.
-        float pitch = 0.0f, yaw = 0.0f, roll = 0.0f;
-        if (std::sscanf(rotation, "%f,%f,%f", &pitch, &yaw, &roll) == 3) {
-            constexpr float ToRadians = 3.14159265f / 180.0f;
-            const auto about = [](float x, float y, float z, float angle) {
-                const float s = std::sin(angle * 0.5f);
-                return Quat{x * s, y * s, z * s, std::cos(angle * 0.5f)};
-            };
-            impl->pad_rotation =
-                Normalize(Multiply(Multiply(about(0.0f, 1.0f, 0.0f, -yaw * ToRadians),
-                                            about(1.0f, 0.0f, 0.0f, pitch * ToRadians)),
-                                   about(0.0f, 0.0f, 1.0f, -roll * ToRadians)));
+        PadGrip turn;
+        const char* rotation = std::getenv("SHADPS4_XR_PAD_ROTATION");
+        if (rotation != nullptr &&
+            std::sscanf(rotation, "%f,%f,%f", &turn.pitch, &turn.yaw, &turn.roll) == 3) {
+            grip.pitch = turn.pitch;
+            grip.yaw = turn.yaw;
+            grip.roll = turn.roll;
         }
+        impl->SetGrip(grip);
+        const char* file = std::getenv("SHADPS4_XR_GRIP_FILE");
+        impl->grip_file = file != nullptr ? file : "";
     }
     if (impl->full_mode) {
         ManualReload::Settings reload;
