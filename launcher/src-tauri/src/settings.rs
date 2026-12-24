@@ -191,9 +191,6 @@ pub struct Settings {
     /// arm, reloading by hand, equipment taken from the body, the view raised when looking down and the fixed controls of
     /// the emulator's `FullVr` in place of the button map. Off: the game plays as it always has.
     pub mod_manual_reload: bool,
-    /// Mod, with the full VR mode only: the player's body faces the way their chest does, not half
-    /// way to the gun (`SHADPS4_VR_BODY_FORWARD=1`).
-    pub mod_body_forward: bool,
     /// Mod, with the full VR mode only: of their own body the player sees the hands and wrists
     /// (`SHADPS4_VR_HANDS_ONLY=1`).
     pub mod_hands_only: bool,
@@ -264,7 +261,6 @@ impl Default for Settings {
             mod_free_turn: false,
             mod_controller_icons: false,
             mod_manual_reload: false,
-            mod_body_forward: true,
             mod_hands_only: false,
             gun_hand: "right".into(),
             dust: false,
@@ -377,7 +373,6 @@ impl Settings {
             mod_free_turn: self.mod_free_turn,
             mod_controller_icons: self.mod_controller_icons,
             mod_manual_reload: self.mod_manual_reload,
-            mod_body_forward: self.mod_body_forward,
             mod_hands_only: self.mod_hands_only,
             gun_hand: choice("meta.gunHand.label", "Gun hand", &self.gun_hand, GUN_HANDS)?,
             dust: self.dust,
@@ -564,7 +559,6 @@ impl Settings {
         ));
         let full = aim && self.mod_manual_reload;
         env.push(("SHADPS4_VR_FULL_MODE", if full { "1" } else { "" }.into()));
-        env.push(("SHADPS4_VR_BODY_FORWARD", if full && self.mod_body_forward { "1" } else { "" }.into()));
         env.push(("SHADPS4_VR_HANDS_ONLY", if full && self.mod_hands_only { "1" } else { "" }.into()));
         env.push(("SHADPS4_VR_DUST", if self.dust { "1" } else { "" }.into()));
         env.push(("SHADPS4_XR_BINDINGS", self.bindings()));
@@ -1134,26 +1128,18 @@ mod tests {
     }
 
     #[test]
-    fn the_body_options_count_with_the_mode_only() {
-        let names = ["SHADPS4_VR_BODY_FORWARD", "SHADPS4_VR_HANDS_ONLY"];
-        let flags = |s: &Settings| {
-            let e = env_map(s);
-            names.map(|n| e[n].clone())
-        };
-        let both = Settings { mod_hands_only: true, ..Settings::default() };
-        assert!(both.mod_body_forward);
-        assert_eq!(flags(&both), ["", ""]);
-        let mode = Settings { mod_manual_reload: true, ..Settings::default() };
-        assert_eq!(flags(&mode), ["1", ""]);
-        assert_eq!(flags(&Settings { mod_hands_only: true, ..mode.clone() }), ["1", "1"]);
-        assert_eq!(flags(&Settings { mod_body_forward: false, ..mode.clone() }), ["", ""]);
+    fn hands_only_counts_with_the_mode_only() {
+        let flag = |s: &Settings| env_map(s)["SHADPS4_VR_HANDS_ONLY"].clone();
+        let hands = Settings { mod_hands_only: true, ..Settings::default() };
+        assert_eq!(flag(&hands), "");
+        let both = Settings { mod_manual_reload: true, ..hands };
+        assert_eq!(flag(&both), "1");
+        assert_eq!(flag(&Settings { mod_hands_only: false, ..both.clone() }), "");
         // A warm-up round has no headset controllers.
-        let all = Settings { mod_hands_only: true, ..mode };
-        let warm: std::collections::HashMap<_, _> = all.warmup_environment("w.txt").into_iter().collect();
-        assert_eq!(names.map(|n| warm[n].as_str()), ["", ""]);
+        let warm: std::collections::HashMap<_, _> = both.warmup_environment("w.txt").into_iter().collect();
+        assert_eq!(warm["SHADPS4_VR_HANDS_ONLY"], "");
         // Settings of an earlier launcher.
-        let stored = Settings::from_stored(&json!({"modManualReload": true}));
-        assert!(stored.mod_body_forward && !stored.mod_hands_only);
+        assert!(!Settings::from_stored(&json!({"modManualReload": true})).mod_hands_only);
     }
 
     #[test]

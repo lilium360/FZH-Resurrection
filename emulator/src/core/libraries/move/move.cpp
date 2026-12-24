@@ -49,10 +49,9 @@ std::FILE* OpenTuningFile(const char* name, const char* mode) {
 // - SHADPS4_VR_FULL_MODE: the full VR mode. The visible left arm follows the left controller (a
 //   Move controller is then said to be connected, standing still: the left controller, see
 //   vr_tracker.cpp), reloading is by hand and equipment is taken from the body and thrown from the
-//   hand (the hands are watched in openxr_host.cpp, the controls are full_vr_controls.h), and
-//   the view is raised when looking down (vr_runtime.cpp).
-// - SHADPS4_VR_BODY_FORWARD: with the full VR mode, the player's body faces the way their chest does
-//   rather than half way to the gun.
+//   hand (the hands are watched in openxr_host.cpp, the controls are full_vr_controls.h),
+//   the view is raised when looking down (vr_runtime.cpp), and the player sees their own body face
+//   the way their chest does rather than half way to the gun (BodyForward).
 // - SHADPS4_VR_HANDS_ONLY: with the full VR mode, only the hands and wrists of the player's body are
 //   drawn (core/vr/hands_only.h).
 // - SHADPS4_VR_DUST: floating dust round the player.
@@ -72,11 +71,6 @@ bool GunHandRight() {
         return hand == nullptr || (hand[0] != 'l' && hand[0] != 'L');
     }();
     return right;
-}
-
-static bool BodyForwardWanted() {
-    static const bool on = FullModeWanted() && EnvOn("SHADPS4_VR_BODY_FORWARD");
-    return on;
 }
 
 static bool HandsOnlyWanted() {
@@ -401,7 +395,7 @@ static void InstallBodyHooks() {
         return std::all_of(bytes, bytes + size, [](u8 b) { return b == 0; });
     };
     const auto distance = [](u64 from_end, u64 to) { return static_cast<s32>(to - from_end); };
-    if (BodyForwardWanted()) {
+    if (FullModeWanted()) {
         u8 expected[5]{0xE9};
         const s32 was = distance(BodyTurnSite + 5, BodyTurnFunction);
         std::memcpy(&expected[1], &was, 4);
