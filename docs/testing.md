@@ -322,7 +322,7 @@ Worker's `Status` entrypoint, table `join_report`).
 
 The headset presentations can be tested without one: `SHADPS4_DBG_INVITE_BANNER=1` shows the
 friend picker in place of the invitation dialog's window, `SHADPS4_DBG_MSG_BANNER=1` shows the
-game's message dialogs as the centred panel in place of their window (`2`: with the names of the
+game's message dialogs as the banner's panel in place of their window (`2`: with the names of the
 headset's buttons); both are drawn on the PC window as well. The question a host gets when the window is
 closed is always that panel: the window names Enter and Esc, the headset its own buttons. Scripted pad input drives them: `up` / `down` (or `ly=`) move the picker's
 highlight, `cross` checks a friend or, on the last row, sends, `circle` closes; on a message
