@@ -912,6 +912,11 @@ set(VR_LIBS  src/core/libraries/hmd/hmd.cpp
              src/core/vr/manual_reload.h
              src/core/vr/rack_gesture.h
              src/core/vr/two_hand_aim.h
+             src/core/vr/hands_only.h
+             src/core/vr/pad_grip.h
+             src/core/vr/grip_panel.h
+             src/core/vr/grip_tuner.cpp
+             src/core/vr/grip_tuner.h
              src/core/vr/reload_driver.cpp
              src/core/vr/reload_driver.h
              src/core/vr/vr_cues.cpp
@@ -1538,7 +1543,7 @@ add_executable(shadps4
 add_executable(vr_checks tests/vr/vr_checks.cpp tests/vr/title_fov_check.cpp
                tests/vr/move_direction_check.cpp tests/vr/full_vr_controls_check.cpp
                tests/vr/manual_reload_check.cpp tests/vr/two_hand_aim_check.cpp
-               tests/vr/pad_grip_check.cpp)
+               tests/vr/pad_grip_check.cpp tests/vr/grip_panel_check.cpp)
 target_include_directories(vr_checks PRIVATE src)
 
 add_executable(input_checks tests/input/headset_bindings_check.cpp)

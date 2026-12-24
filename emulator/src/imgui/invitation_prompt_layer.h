@@ -73,6 +73,20 @@ bool AsksToQuit();
 // The game keeps its buttons. Registers the layer. Thread-safe.
 void ShowNotice(std::string text, double seconds = 12.0);
 
+// The calibration of the gun in the headset (Core::Vr::GripTuner), given anew on every change: that
+// it is about to open, with how far that is, and then the panel. An invitation on show gives way
+// and is announced again afterwards; a message dialog of the game goes over it. Registers the
+// layer. Thread-safe.
+struct Calibration {
+    std::string opening_text;
+    float opening = -1.0f; // 0..1; below zero, the panel
+    ImGui::InviteBanner::Calibration panel;
+};
+void PresentCalibration(Calibration calibration);
+void EndCalibration();
+// The panel is what the player has in front of them.
+bool CalibrationOnShow();
+
 // Add/remove the overlay layer. Call Register() once after ImGui init and Unregister() on
 // teardown.
 void Register();

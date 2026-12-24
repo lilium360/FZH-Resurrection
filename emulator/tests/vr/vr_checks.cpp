@@ -10,6 +10,7 @@ int FullVrControlsChecks();
 int ManualReloadChecks();
 int TwoHandAimChecks();
 int PadGripChecks();
+int GripPanelChecks();
 
 int main() {
     const int title_fov = TitleFovChecks();
@@ -18,5 +19,7 @@ int main() {
     const int manual_reload = ManualReloadChecks();
     const int two_hand_aim = TwoHandAimChecks();
     const int pad_grip = PadGripChecks();
-    return title_fov | move_direction | full_vr | manual_reload | two_hand_aim | pad_grip;
+    const int grip_panel = GripPanelChecks();
+    return title_fov | move_direction | full_vr | manual_reload | two_hand_aim | pad_grip |
+           grip_panel;
 }

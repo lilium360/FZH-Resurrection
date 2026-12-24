@@ -18,7 +18,8 @@ enum class Answer { None, Accept, Decline };
 // Invitation: `online_id` invited the player. Offer: `online_id` is offered to the player as the
 // friend to invite (Accept invites, Decline moves on to the next). Message: a message dialog of
 // the game (ShowMessage). Picker: the friends to invite, several at once (ShowPicker).
-enum class Kind { Invitation, Offer, Message, Picker };
+// Calibration: how the gun sits in the hand (ShowCalibration).
+enum class Kind { Invitation, Offer, Message, Picker, Calibration };
 
 // Shows the invitation `key` from `online_id`. `announce`: a new invitation, with the chime (not
 // one the player brought back).
@@ -77,6 +78,28 @@ constexpr std::size_t PickerRows = 5;
 // Shows the picker `key`, focused, with no countdown, until Leave() or another Show.
 void ShowPicker(const std::string& key, const Picker& picker);
 void UpdatePicker(const Picker& picker);
+
+// The calibration of the gun in the headset: lines with a value each and where it stands between its
+// limits, and choices below them. It only shows; Core::Vr::GripPanel is what it shows.
+struct Calibration {
+    struct Line {
+        std::string label;
+        std::string value;
+        float at = 0.0f;       // 0..1
+        float standard = 0.0f; // the mark on the line
+        bool operator==(const Line&) const = default;
+    };
+    std::string title;
+    std::string hint;
+    std::vector<Line> lines;
+    std::vector<std::string> choices;
+    // A line, or lines.size() and up a choice.
+    std::size_t highlight = 0;
+    bool operator==(const Calibration&) const = default;
+};
+// Shows the calibration `key`, focused, with no countdown, until Leave() or another Show.
+void ShowCalibration(const std::string& key, const Calibration& calibration);
+void UpdateCalibration(const Calibration& calibration);
 
 // For the ImGui thread: draws on the desktop window, and reports a click on an answer hint.
 // On the picker, a click on a row is reported in `row` instead (the friend's index, or the

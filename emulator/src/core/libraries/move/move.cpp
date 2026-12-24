@@ -1639,7 +1639,7 @@ struct SpaceMap {
     Core::Vr::Quat head_rot{0.0f, 0.0f, 0.0f, 1.0f};
     Core::Vr::Vec3 gun{};
     Core::Vr::Quat gun_rot{0.0f, 0.0f, 0.0f, 1.0f};
-    Core::Vr::Vec3 gun_ue{}; // the game's gun hand, in the same space as head_ue
+    Core::Vr::Vec3 hang_ue{}; // what the free hand hangs from (PlaceFreeArm), in head_ue's space
     s64 at_ms{};             // when it was set (RackNowMs)
 };
 static SpaceMap g_map{};
@@ -1664,7 +1664,7 @@ bool RackPartSpot(float out[3], float axis[3]) {
     return true;
 }
 
-// The game's space (from the body mesh, scaled, as head_ue and gun_ue are given) to the
+// The game's space (from the body mesh, scaled, as head_ue and hang_ue are given) to the
 // tracker's axes: a way, not a place.
 static Core::Vr::Vec3 StructToTracker(const Core::Vr::Vec3& s) {
     const float dx = g_map.c * s.x + g_map.s * s.y;
@@ -1691,7 +1691,7 @@ static std::optional<Core::Vr::Vec3> FromGunHand(const Core::Vr::Vec3& world) {
     }
     const Core::Vr::Vec3 b = BodyLocal(world);
     const Core::Vr::Vec3 t = StructToTracker(
-        {b.x - g_map.gun_ue.x, b.y - g_map.gun_ue.y, b.z - g_map.gun_ue.z});
+        {b.x - g_map.hang_ue.x, b.y - g_map.hang_ue.y, b.z - g_map.hang_ue.z});
     return Core::Vr::Rotate(Core::Vr::Conjugate(g_map.gun_rot), t);
 }
 // A way in the game's world, in the gun controller's axes.
@@ -5679,6 +5679,31 @@ static void ToRotator(const Core::Vr::Quat& q, float out[3]) {
 // is on the hanging gun), `place` maps the headset's space to the struct's.
 static std::array<std::atomic<float>, 3> g_seen_shift{};
 static std::atomic<s64> g_seen_shift_ms{-10'000};
+// How far the grip the player tuned moves the game's gun hand from where the standard one has it.
+static std::array<std::atomic<float>, 3> g_tuned_shift{};
+
+static std::mutex g_gun_in_hand_mutex;
+static Core::Vr::Pose g_gun_in_hand{};
+
+void SetGunInHand(const Core::Vr::Pose& to_standard) {
+    std::lock_guard lock{g_gun_in_hand_mutex};
+    g_gun_in_hand = to_standard;
+}
+
+static Core::Vr::Pose GunInHand() {
+    std::lock_guard lock{g_gun_in_hand_mutex};
+    return g_gun_in_hand;
+}
+
+bool TunedGunShift(float out[3]) {
+    if (RackNowMs() - g_seen_shift_ms.load() > 500) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = g_tuned_shift[i].load();
+    }
+    return std::isfinite(out[0] + out[1] + out[2]);
+}
 bool SeenFreeHandShift(float out[3]) {
     if (RackNowMs() - g_seen_shift_ms.load() > 500) {
         return false;
@@ -6014,17 +6039,38 @@ static void PlaceFreeArm(u8* data, u64 anim) {
     const auto length = [](float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); };
     const float ours = length(right_guess.x - head_ue.x, right_guess.y - head_ue.y,
                               right_guess.z - head_ue.z);
-    const float theirs =
-        length(gun_ue.x - head_ue.x, gun_ue.y - head_ue.y, gun_ue.z - head_ue.z);
+
+    // The game's gun hand as it would be with the gun held the standard way: what the free hand
+    // hangs from (below). How the player has the gun sit in the hand (the launcher's grip values)
+    // moves the gun and the hand on it, and leaves the other hand where it is. Of what the game has
+    // between the controller and its hand, all turns with the gun but Raised (its
+    // PuppetTrackingOffset; measured with the gun tilted by 0, 15.5 and 41 degrees).
+    static constexpr float Raised = 0.10f;
+    const Core::Vr::Pose undo = GunInHand();
+    const Core::Vr::Vec3 hang = [&] {
+        const Core::Vr::Vec3 d{gun_ue.x - right_guess.x, gun_ue.y - right_guess.y,
+                               gun_ue.z - right_guess.z};
+        const float ahead = c * d.x + s * d.y, aside = -s * d.x + c * d.y;
+        const Core::Vr::Vec3 there = Core::Vr::Rotate(
+            Core::Vr::Conjugate(gun.pose.orientation),
+            {aside / 100.0f, d.z / 100.0f - Raised, -ahead / 100.0f});
+        const Core::Vr::Vec3 turned = Core::Vr::Rotate(undo.orientation, there);
+        Core::Vr::Vec3 at = Core::Vr::FullVr::Plus(
+            gun.pose.position, Core::Vr::Rotate(gun.pose.orientation,
+                                                Core::Vr::FullVr::Plus(undo.position, turned)));
+        at.y += Raised;
+        return place(at);
+    }();
+    const float theirs = length(hang.x - head_ue.x, hang.y - head_ue.y, hang.z - head_ue.z);
     const float miss = std::abs(ours - theirs);
     static std::atomic<u32> calls{};
     const u32 n = calls.fetch_add(1);
     // The free hand: where the game has the gun hand, plus how far the free controller is from
     // the gun one.
     const Core::Vr::Vec3 from_right = place(hand.pose.position);
-    const Core::Vr::Vec3 left{gun_ue.x + from_right.x - right_guess.x,
-                              gun_ue.y + from_right.y - right_guess.y,
-                              gun_ue.z + from_right.z - right_guess.z};
+    const Core::Vr::Vec3 left{hang.x + from_right.x - right_guess.x,
+                              hang.y + from_right.y - right_guess.y,
+                              hang.z + from_right.z - right_guess.z};
     if (n < 6 || n % 900 == 0) {
         const u32 was = FreeArm().data_place / 4;
         LOG_INFO(Lib_Move,
@@ -6055,17 +6101,21 @@ static void PlaceFreeArm(u8* data, u64 anim) {
             g_map.head_rot = head.pose.orientation;
             g_map.gun = {gun.pose.position.x, gun.pose.position.y, gun.pose.position.z};
             g_map.gun_rot = gun.pose.orientation;
-            g_map.gun_ue = gun_ue;
+            g_map.hang_ue = hang;
             g_map.at_ms = RackNowMs();
             // The game draws the free hand from its own gun hand, which is not where the gun
             // controller is (live, 21 Dec: 10 to 17 cm above it), so the hand the player sees is
             // that far from the free controller.
-            const Core::Vr::Vec3 seen = StructToTracker({gun_ue.x - right_guess.x,
-                                                         gun_ue.y - right_guess.y,
-                                                         gun_ue.z - right_guess.z});
+            const Core::Vr::Vec3 seen = StructToTracker(
+                {hang.x - right_guess.x, hang.y - right_guess.y, hang.z - right_guess.z});
             g_seen_shift[0].store(seen.x);
             g_seen_shift[1].store(seen.y);
             g_seen_shift[2].store(seen.z);
+            const Core::Vr::Vec3 tuned =
+                StructToTracker({gun_ue.x - hang.x, gun_ue.y - hang.y, gun_ue.z - hang.z});
+            g_tuned_shift[0].store(tuned.x);
+            g_tuned_shift[1].store(tuned.y);
+            g_tuned_shift[2].store(tuned.z);
             g_seen_shift_ms.store(RackNowMs());
         }
     }
@@ -6141,7 +6191,7 @@ static void PlaceFreeArm(u8* data, u64 anim) {
     {
         // Turns: the game's gun hand, and the free one worked out from it. The hand's own axes
         // sit off the controller's; take that offset from the gun hand (style 1) or its mirror
-        // image (style 2).
+        // image (style 2), as it is with the gun held the standard way.
         const float* rr = f + GunArm().data_turn / 4; // its rotation (pitch, yaw, roll)
         const Core::Vr::Quat game_right = FromRotator(rr[0], rr[1], rr[2]);
         const Core::Vr::Quat yaw{0.0f, 0.0f, std::sin(turn / 2), std::cos(turn / 2)};
@@ -6149,8 +6199,9 @@ static void PlaceFreeArm(u8* data, u64 anim) {
             Core::Vr::Multiply(yaw, ToUnrealTurn(gun.pose.orientation));
         const Core::Vr::Quat ours_left =
             Core::Vr::Multiply(yaw, ToUnrealTurn(hand.pose.orientation));
-        Core::Vr::Quat offset =
-            Core::Vr::Normalize(Core::Vr::Multiply(Core::Vr::Conjugate(ours_right), game_right));
+        Core::Vr::Quat offset = Core::Vr::Normalize(
+            Core::Vr::Multiply(ToUnrealTurn(undo.orientation),
+                               Core::Vr::Multiply(Core::Vr::Conjugate(ours_right), game_right)));
         if (ArmTurnStyle() == 2) {
             offset = {-offset.x, offset.y, -offset.z, offset.w}; // mirrored across the hand
         }

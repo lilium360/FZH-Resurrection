@@ -97,6 +97,13 @@ void RequestEjectMagazine();
 /// when not known lately.
 bool SeenFreeHandShift(float out[3]);
 
+/// How the player has the gun sit in the hand: what takes a point of it to where it would be with
+/// the standard grip, in the gun controller's own directions (Core::Vr::PadGrip::To). It moves the
+/// gun and the hand on it, never the free hand.
+void SetGunInHand(const Core::Vr::Pose& to_standard);
+/// How far that has moved the gun, in the headset's space (metres). False when not known lately.
+bool TunedGunShift(float out[3]);
+
 /// The gun hangs with its arm all the way free of it: the game's own gun is hidden (a copy is
 /// shown where it hangs), so the game can be told it is held ready.
 bool GunArmFree();

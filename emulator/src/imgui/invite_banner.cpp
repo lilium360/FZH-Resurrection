@@ -157,6 +157,7 @@ struct Content {
     Kind kind = Kind::Invitation;
     Message message;
     Picker picker;
+    Calibration calibration;
 };
 
 struct Hits {
@@ -176,7 +177,14 @@ std::size_t PickerVisible(const Picker& p) {
     return std::clamp<std::size_t>(p.friends.size(), 1, PickerRows);
 }
 
+constexpr float CalibrationRowH = 34.0f;
+
 float PanelHeight(const Content& k) {
+    if (k.kind == Kind::Calibration) {
+        return PickerHeaderH +
+               CalibrationRowH * static_cast<float>(k.calibration.lines.size()) + PickerSendH +
+               PickerHintsH;
+    }
     if (k.kind != Kind::Picker) {
         return PanelH;
     }
@@ -186,7 +194,8 @@ float PanelHeight(const Content& k) {
 
 // On the desktop window; the headset has its own places.
 bool Centred(const Content& k) {
-    return (k.kind == Kind::Message && !k.message.passing) || k.kind == Kind::Picker;
+    return (k.kind == Kind::Message && !k.message.passing) || k.kind == Kind::Picker ||
+           k.kind == Kind::Calibration;
 }
 
 u32 QuadRows(const Content& k) {
@@ -435,6 +444,58 @@ void PaintPicker(Canvas& c, const Content& k, Hits& hits) {
     hint(k.xr_hints ? Text.xr_decline_keys_focused : Text.message_decline_keys, Text.picker_close);
 }
 
+void PaintCalibration(Canvas& c, const Calibration& k, float panel_h) {
+    const float right = PanelW - PadX;
+    const Rgba soft{ColAccent.r, ColAccent.g, ColAccent.b, 0.20f};
+    const Rgba strong{ColAccent.r, ColAccent.g, ColAccent.b, 0.9f};
+    c.Write(PadX, 12.0f, 22.0f, true, ColFg, k.title);
+    c.Fill({PadX, PickerHeaderH - 6.0f, PanelW - 2 * PadX, 1.0f}, 0.0f, ColLine);
+
+    constexpr float size = 18.0f;
+    constexpr float track_x = 176.0f;
+    constexpr float track_w = 316.0f;
+    for (std::size_t i = 0; i < k.lines.size(); ++i) {
+        const auto& line = k.lines[i];
+        const float y = PickerHeaderH + CalibrationRowH * static_cast<float>(i);
+        const float middle = y + CalibrationRowH / 2.0f;
+        const Box row{PadX - 8.0f, y + 1.5f, PanelW - 2 * PadX + 16.0f, CalibrationRowH - 3.0f};
+        const bool here = k.highlight == i;
+        if (here) {
+            c.Fill(row, 6.0f, soft);
+            c.Stroke(row, 6.0f, 1.5f, strong);
+        }
+        const float text_y = middle - size / 2.0f - 1.0f;
+        c.Write(PadX + 4.0f, text_y, size, here, ColFg, line.label);
+        c.Fill({track_x, middle - 2.0f, track_w, 4.0f}, 2.0f, ColKey);
+        c.Fill({track_x + track_w * line.standard - 1.0f, middle - 6.0f, 2.0f, 12.0f}, 0.0f,
+               ColDim);
+        c.Fill({track_x + track_w * line.at - 6.5f, middle - 6.5f, 13.0f, 13.0f}, 6.5f, ColAccent);
+        c.Write(right - 4.0f - c.Measure(size, line.value), text_y, size, here, ColFg, line.value);
+    }
+
+    const float choices_y =
+        PickerHeaderH + CalibrationRowH * static_cast<float>(k.lines.size()) + 5.0f;
+    constexpr float gap = 10.0f;
+    const float count = static_cast<float>(std::max<std::size_t>(k.choices.size(), 1));
+    const float width = (PanelW - 2 * PadX - gap * (count - 1.0f)) / count;
+    for (std::size_t i = 0; i < k.choices.size(); ++i) {
+        const Box box{PadX + (width + gap) * static_cast<float>(i), choices_y, width,
+                      PickerSendH - 10.0f};
+        const bool first = i == 0;
+        c.Fill(box, 7.0f, first ? strong : ColKey);
+        if (k.highlight == k.lines.size() + i) {
+            c.Stroke(box, 7.0f, 2.0f, ColFg);
+        }
+        c.Write(box.x + (box.w - c.Measure(size, k.choices[i])) / 2.0f,
+                box.y + (box.h - size) / 2.0f - 1.0f, size, first, first ? ColInk : ColFg,
+                k.choices[i]);
+    }
+
+    constexpr float small = 15.5f;
+    c.Write(PadX, panel_h - PickerHintsH + (PickerHintsH - small) / 2.0f - 3.0f, small, false,
+            ColDim, Fitted(c, small, k.hint, PanelW - 2 * PadX));
+}
+
 Hits PaintBody(Canvas& c, const Content& k) {
     Hits hits;
     const float panel_h = PanelHeight(k);
@@ -447,6 +508,10 @@ Hits PaintBody(Canvas& c, const Content& k) {
     }
     if (k.kind == Kind::Picker) {
         PaintPicker(c, k, hits);
+        return hits;
+    }
+    if (k.kind == Kind::Calibration) {
+        PaintCalibration(c, k.calibration, panel_h);
         return hits;
     }
 
@@ -597,7 +662,8 @@ void Advance(Clock::time_point now) {
                 Pause(g.since);
             }
         } else if (g.phase == Phase::Live && g.content.kind != Kind::Message &&
-                   g.content.kind != Kind::Picker && t >= VisibleSecs) {
+                   g.content.kind != Kind::Picker && g.content.kind != Kind::Calibration &&
+                   t >= VisibleSecs) {
             g.out_bar = 0.0f;
             next(Phase::Out, VisibleSecs);
             LOG_INFO(ImGui, "Invitation banner: unanswered, leaving (still answerable by holding "
@@ -647,11 +713,12 @@ View ViewAt(Clock::time_point now) {
         const float e = Bezier(0.2f, 0.8f, 0.2f, 1.0f, std::clamp(t / SlideInSecs, 0.0f, 1.0f));
         v.lift = SlideInFrom * (1.0f - e);
         v.opacity = e;
-        v.bar = 1.0f;
+        // (The taller panels have no such line.)
+        v.bar = g.content.kind == Kind::Picker || g.content.kind == Kind::Calibration ? -1.0f : 1.0f;
         break;
     }
     case Phase::Live: {
-        if (g.content.kind == Kind::Picker) {
+        if (g.content.kind == Kind::Picker || g.content.kind == Kind::Calibration) {
             break;
         }
         if (g.content.kind == Kind::Message) {
@@ -1460,6 +1527,35 @@ void ShowPicker(const std::string& key, const Picker& picker) {
              picker.friends.size(), picker.limit);
 }
 
+void ShowCalibration(const std::string& key, const Calibration& calibration) {
+    CaptureFont();
+    {
+        std::scoped_lock lock{g_mutex};
+        Advance(Clock::now());
+        g.phase = Phase::In;
+        g.since = Clock::now();
+        g.key = key;
+        g.online_id.clear();
+        g.content = {.xr_hints = g.content.xr_hints,
+                     .kind = Kind::Calibration,
+                     .calibration = calibration};
+        g.out_bar = -1.0f;
+        g.paused_at = {};
+        ++g.version;
+        ++g.shows;
+    }
+    LOG_INFO(ImGui, "Calibration panel: on show");
+}
+
+void UpdateCalibration(const Calibration& calibration) {
+    std::scoped_lock lock{g_mutex};
+    if (g.content.kind != Kind::Calibration || g.content.calibration == calibration) {
+        return;
+    }
+    g.content.calibration = calibration;
+    ++g.version;
+}
+
 void UpdatePicker(const Picker& picker) {
     std::scoped_lock lock{g_mutex};
     if (g.content.kind != Kind::Picker || g.content.picker == picker) {
@@ -1592,7 +1688,10 @@ Answer DrawDesktop(int* row) {
     const float s = io.DisplaySize.x / 1920.0f;
     const ImVec2 size{PanelW * s, PanelHeight(content) * s};
     const float top = Centred(content) ? (io.DisplaySize.y - size.y) / 2.0f : 20.0f * s;
-    const ImVec2 pos{(io.DisplaySize.x - size.x) / 2.0f, top - v.lift * size.y};
+    // The calibration leaves the middle, where the gun is, free.
+    const float left = content.kind == Kind::Calibration ? 54.0f * s
+                                                         : (io.DisplaySize.x - size.x) / 2.0f;
+    const ImVec2 pos{left, top - v.lift * size.y};
 
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
@@ -1646,11 +1745,19 @@ Answer DrawDesktop(int* row) {
         static u32 dumped_out = 0;
         static Picker dumped_picker;
         static u32 picker_dumps = 0;
+        static Calibration dumped_calibration;
+        static u32 calibration_dumps = 0;
         if (content.kind == Kind::Picker && phase == Phase::Live && in_phase >= 0.5f &&
             !(content.picker == dumped_picker)) {
             if (DumpQuad(fmt::format("picker{}", picker_dumps + 1).c_str(), show)) {
                 dumped_picker = content.picker;
                 ++picker_dumps;
+            }
+        } else if (content.kind == Kind::Calibration && phase == Phase::Live && in_phase >= 0.5f &&
+                   calibration_dumps < 20 && !(content.calibration == dumped_calibration)) {
+            if (DumpQuad(fmt::format("calibration{}", calibration_dumps + 1).c_str(), show)) {
+                dumped_calibration = content.calibration;
+                ++calibration_dumps;
             }
         } else if (phase == Phase::Live && in_phase >= 2.0f && dumped_live != show) {
             dumped_live = DumpQuad("live", show) ? show : dumped_live;

@@ -33,6 +33,25 @@ int PadGripChecks() {
           "a thousand round trips do not drift");
     Check(PadGrip{-0.0001f}.Rounded().Line() == "0.000 0.000 0.000 0.0 0.0 0.0\n", "no minus zero");
 
+    // Back to the standard grip: every point of the gun lands where that has it.
+    {
+        const Pose undo = grip.To(StandardGrip);
+        const Pose now = grip.InHand(), then = StandardGrip.InHand();
+        for (const Vec3 p : {Vec3{}, Vec3{0.1f, -0.2f, 0.3f}, Vec3{-0.4f, 0.0f, 0.2f}}) {
+            const auto put = [](const Pose& at, const Vec3& v) {
+                const Vec3 r = Rotate(at.orientation, v);
+                return Vec3{at.position.x + r.x, at.position.y + r.y, at.position.z + r.z};
+            };
+            const Vec3 got = put(undo, put(now, p)), want = put(then, p);
+            Check(Near(got.x, want.x) && Near(got.y, want.y) && Near(got.z, want.z),
+                  "a tuned grip undone is the standard one");
+        }
+        const Pose none = StandardGrip.To(StandardGrip);
+        Check(Near(none.position.x, 0.0f) && Near(none.position.y, 0.0f) &&
+                  Near(none.position.z, 0.0f) && Near(std::abs(none.orientation.w), 1.0f),
+              "the standard grip has nothing to undo");
+    }
+
     Check(!PadGrip::Parse(""), "an empty file");
     Check(!PadGrip::Parse("0.013 0.070 0.300 -12.3 4.5"), "half a line");
     Check(!PadGrip::Parse("0.013 0.070 0.300 -12.3 4.5 0.1"), "a line without its end");

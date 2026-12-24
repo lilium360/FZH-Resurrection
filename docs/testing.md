@@ -186,6 +186,12 @@ preference goes to the side with more players until that has four, so two are al
 asked for as well as the players that are there, which shows only as a lobby fills up. With `--second-again` it
 leaves, or is put out, and is invited once more. Three games need 24 GB of memory free, page file included.
 
+The calibration panel of the headset is played without one with `SHADPS4_DBG_GRIP_PANEL=1` and an input
+script: `l3 r3` on one line presses both sticks (let go within a second they reset the view, held they open
+the panel), `lx=`, `ly=`, `cross` and `circle` play it, and the gun of `pad=` moves with it.
+`SHADPS4_XR_GRIP_FILE` names the file it saves to, and `SHADPS4_DBG_INVITE_DUMP=<folder>` writes the panel as
+the headset shows it.
+
 `--scenario match` plays a match instead: the two meet in a public lobby, and what goes wrong
 (`--break`, `--cut-host`, `--cut-guest`, `--restart-server`) does so `--cut-at` seconds after both reached the
 title. It needs a `--data` folder whose mod pak starts a match with two players after a short

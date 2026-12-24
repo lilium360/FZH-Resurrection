@@ -35,14 +35,25 @@ struct PadGrip {
             const float s = std::sin(half);
             return Quat{x * s, y * s, z * s, std::cos(half)};
         };
-        const auto then = [](const Quat& a, const Quat& b) {
-            return Quat{a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-                        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-                        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-                        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
-        };
-        return Normalize(then(then(about(0.0f, 1.0f, 0.0f, -yaw), about(1.0f, 0.0f, 0.0f, pitch)),
+        return Normalize(Then(Then(about(0.0f, 1.0f, 0.0f, -yaw), about(1.0f, 0.0f, 0.0f, pitch)),
                               about(0.0f, 0.0f, 1.0f, -roll)));
+    }
+
+    /// The gamepad in the controller's own directions.
+    Pose InHand() const {
+        const Quat turn = Rotation();
+        return {Rotate(turn, Offset()), turn};
+    }
+
+    /// What takes a point of the gun as it is held with this grip to where it would be with the
+    /// other one, in the controller's own directions.
+    Pose To(const PadGrip& other) const {
+        const Pose from = InHand(), to = other.InHand();
+        const Quat back{-from.orientation.x, -from.orientation.y, -from.orientation.z,
+                        from.orientation.w};
+        const Quat turn = Normalize(Then(to.orientation, back));
+        const Vec3 shift = Rotate(turn, from.position);
+        return {{to.position.x - shift.x, to.position.y - shift.y, to.position.z - shift.z}, turn};
     }
 
     /// To the launcher's steps (a millimetre, a tenth of a degree) and limits.
@@ -86,6 +97,17 @@ struct PadGrip {
                       pitch, yaw, roll);
         return text;
     }
+
+private:
+    static Quat Then(const Quat& a, const Quat& b) {
+        return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+                a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+                a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+                a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+    }
 };
+
+/// The launcher's own values.
+inline constexpr PadGrip StandardGrip{0.0f, 0.07f, 0.3f, 0.0f, 0.0f, 0.0f};
 
 } // namespace Core::Vr

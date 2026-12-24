@@ -39,6 +39,7 @@ struct Place {
     float width_deg;
     float up_deg;
     float distance;
+    float left_deg = 0.0f;
 };
 
 struct Placement {
@@ -49,9 +50,14 @@ struct Placement {
     Place message;
     // In front of the eyes: the player opened it to choose from.
     Place picker;
+    // To the left: the gun that it moves is to be seen.
+    Place calibration;
 
     const Place& Of(Kind kind) const {
-        return kind == Kind::Picker ? picker : kind == Kind::Message ? message : invitation;
+        return kind == Kind::Picker        ? picker
+               : kind == Kind::Message     ? message
+               : kind == Kind::Calibration ? calibration
+                                           : invitation;
     }
 };
 
@@ -69,15 +75,23 @@ const Placement& Places() {
             .picker = {Env("SHADPS4_XR_PANEL_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
                        Env("SHADPS4_XR_PANEL_UP_DEG", -4.0f, -60.0f, 60.0f),
                        Env("SHADPS4_XR_PANEL_DISTANCE", 2.0f, 0.3f, 20.0f)},
+            .calibration = {Env("SHADPS4_XR_CALIBRATION_WIDTH_DEG", 27.0f, 5.0f, 120.0f),
+                            Env("SHADPS4_XR_CALIBRATION_UP_DEG", 3.0f, -60.0f, 60.0f),
+                            Env("SHADPS4_XR_CALIBRATION_DISTANCE", 2.0f, 0.3f, 20.0f),
+                            Env("SHADPS4_XR_CALIBRATION_LEFT_DEG", 17.0f, -60.0f, 60.0f)},
         };
         const auto shown = [](const Place& at) {
-            return fmt::format("{:.0f} degrees wide, {:.0f} up, {:.1f} m away", at.width_deg,
-                               at.up_deg, at.distance);
+            return fmt::format("{:.0f} degrees wide, {:.0f} up{}, {:.1f} m away", at.width_deg,
+                               at.up_deg,
+                               at.left_deg != 0.0f ? fmt::format(", {:.0f} to the left", at.left_deg)
+                                                   : std::string{},
+                               at.distance);
         };
         LOG_INFO(Core_Vr,
-                 "Banner in the headset: {}; invitations {}; messages {}; the friend picker {}",
+                 "Banner in the headset: {}; invitations {}; messages {}; the friend picker {}; the "
+                 "calibration {}",
                  p.enabled ? "on" : "off (SHADPS4_XR_BANNER=0)", shown(p.invitation),
-                 shown(p.message), shown(p.picker));
+                 shown(p.message), shown(p.picker), shown(p.calibration));
         return p;
     }();
     return placement;
@@ -157,8 +171,8 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
     // grows downwards.
     const float height = width * static_cast<float>(rows) / QuadWidth;
     const float banner_height = width * static_cast<float>(BannerRows) / QuadWidth;
-    const float raise =
-        lift * height - (kind == Kind::Picker ? 0.0f : (height - banner_height) / 2.0f);
+    const bool centred = kind == Kind::Picker || kind == Kind::Calibration;
+    const float raise = lift * height - (centred ? 0.0f : (height - banner_height) / 2.0f);
     layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     layer.space = view_space;
     layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -166,11 +180,16 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
     layer.subImage.imageRect = {{0, 0},
                                 {static_cast<int32_t>(QuadWidth), static_cast<int32_t>(rows)}};
     layer.subImage.imageArrayIndex = 0;
-    // Tilted up by `up` about the view's x axis, so that it faces the eyes; slid along its own
-    // up direction.
-    layer.pose.orientation = {std::sin(up / 2.0f), 0.0f, 0.0f, std::cos(up / 2.0f)};
-    layer.pose.position = {0.0f, p.distance * std::sin(up) + raise * std::cos(up),
-                           -p.distance * std::cos(up) + raise * std::sin(up)};
+    // Tilted up by `up` about the view's x axis and then turned by `left` about its y axis, so
+    // that it faces the eyes; slid along its own up direction.
+    const float left = p.left_deg * 0.017453293f;
+    const float su = std::sin(up / 2.0f), cu = std::cos(up / 2.0f);
+    const float sl = std::sin(left / 2.0f), cl = std::cos(left / 2.0f);
+    layer.pose.orientation = {cl * su, sl * cu, -sl * su, cl * cu};
+    const float ahead = p.distance * std::cos(up) - raise * std::sin(up);
+    layer.pose.position = {-ahead * std::sin(left),
+                           p.distance * std::sin(up) + raise * std::cos(up),
+                           -ahead * std::cos(left)};
     layer.size = {width, height};
     return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
 }
