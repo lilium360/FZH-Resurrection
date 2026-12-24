@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -335,11 +336,23 @@ static constexpr u64 ThrowTarget = 0x8039ea990ULL;
 // frame, for the character played here only (0x35d6ce0), and keeps it as a heading in the world
 // (pawn +0x1198), which the body's mesh is then turned to. The jump to that function (0x3814c69)
 // goes to a cave that calls it and then hands us the pawn, for BodyForward.
+// That heading also goes to the other players, who turn their copy of the body to it: it is left as
+// it is, and the three places that read it to turn the body and the legs take ours instead, for
+// the pawn in g_body_drawn. While the game works its own out, there is none.
 static constexpr s32 BodyTurnMagic = 0x7FC0DE08;
 static constexpr u64 BodyTurnSite = 0x803814c69ULL;
 static constexpr u64 BodyTurnFunction = 0x8035d6ce0ULL;
 static constexpr u64 BodyTurnCave = 0x804b7c480ULL;
 static constexpr u32 BodyHeading = 0x1198;
+struct BodyDrawn {
+    u64 pawn{}; // 0: every body as the game has it
+    float yaw{};
+};
+static BodyDrawn g_body_drawn{};
+static constexpr u64 BodyAheadSite = 0x8035c4282ULL; // vmovss xmm0, [rbx+0x1198]
+static constexpr u64 BodyRightSite = 0x8035c4482ULL; // the same
+static constexpr u64 BodyLegsSite = 0x803810436ULL;  // vaddss xmm0, xmm0, [r12+0x1198]
+static constexpr u64 BodyReadCaves = 0x804b7c500ULL; // one each, 0x40 apart
 // The bones a mesh is drawn with: the function that works them out (0x23ba570: the matrices, the
 // component, the model's resource, ...) ends in a cave that hands us the matrices and the
 // component, for HandsOnly. Bones a shot is tested against come from elsewhere.
@@ -392,27 +405,73 @@ static void InstallBodyHooks() {
         u8 expected[5]{0xE9};
         const s32 was = distance(BodyTurnSite + 5, BodyTurnFunction);
         std::memcpy(&expected[1], &was, 4);
-        u8 cave[]{0x53,                   // push rbx
-                  0x48, 0x89, 0xFB,       // mov rbx, rdi (the pawn)
-                  0xE8, 0,    0,    0, 0, // call the game's function
-                  0x48, 0x89, 0xDE,       // mov rsi, rbx
-                  0xBF, 0,    0,    0, 0, // mov edi, BodyTurnMagic
-                  0xE8, 0,    0,    0, 0, // call sceMoveGetDeviceInfo
-                  0x5B,                   // pop rbx
-                  0xC3};                  // ret
-        const s32 to_game = distance(BodyTurnCave + 9, BodyTurnFunction);
-        const s32 to_us = distance(BodyTurnCave + 22, DeviceInfoStub);
-        std::memcpy(&cave[5], &to_game, 4);
-        std::memcpy(&cave[13], &BodyTurnMagic, 4);
-        std::memcpy(&cave[18], &to_us, 4);
+        const u64 drawn = reinterpret_cast<u64>(&g_body_drawn);
+        u8 cave[]{0x48, 0xB8, 0,    0, 0, 0, 0, 0, 0, 0, // mov rax, &g_body_drawn
+                  0x48, 0xC7, 0x00, 0, 0, 0, 0,          // mov qword [rax], 0
+                  0x53,                                  // push rbx
+                  0x48, 0x89, 0xFB,                      // mov rbx, rdi (the pawn)
+                  0xE8, 0,    0,    0, 0,                // call the game's function
+                  0x48, 0x89, 0xDE,                      // mov rsi, rbx
+                  0xBF, 0,    0,    0, 0,                // mov edi, BodyTurnMagic
+                  0xE8, 0,    0,    0, 0,                // call sceMoveGetDeviceInfo
+                  0x5B,                                  // pop rbx
+                  0xC3};                                 // ret
+        const s32 to_game = distance(BodyTurnCave + 26, BodyTurnFunction);
+        const s32 to_us = distance(BodyTurnCave + 39, DeviceInfoStub);
+        std::memcpy(&cave[2], &drawn, 8);
+        std::memcpy(&cave[22], &to_game, 4);
+        std::memcpy(&cave[30], &BodyTurnMagic, 4);
+        std::memcpy(&cave[35], &to_us, 4);
         u8 jump[5]{0xE9};
         const s32 to_cave = distance(BodyTurnSite + 5, BodyTurnCave);
         std::memcpy(&jump[1], &to_cave, 4);
-        const bool fits =
-            std::memcmp(reinterpret_cast<const u8*>(BodyTurnSite), expected, 5) == 0 &&
-            spare(BodyTurnCave, sizeof(cave));
-        const bool done = fits && WriteCode(BodyTurnCave, cave, sizeof(cave)) &&
-                          WriteCode(BodyTurnSite, jump, sizeof(jump));
+
+        // The reads: the pawn's register is compared with g_body_drawn.
+        struct Read {
+            u64 site;
+            std::vector<u8> original;
+            std::array<u8, 3> compare; // cmp <pawn>, [rax]
+            std::array<u8, 5> ours;    // the original with [rax+8]
+        };
+        const std::vector<u8> load{0xC5, 0xFA, 0x10, 0x83, 0x98, 0x11, 0x00, 0x00};
+        const std::vector<u8> add{0xC4, 0xC1, 0x7A, 0x58, 0x84, 0x24, 0x98, 0x11, 0x00, 0x00};
+        const std::array<Read, 3> reads{{
+            {BodyAheadSite, load, {0x48, 0x3B, 0x18}, {0xC5, 0xFA, 0x10, 0x40, 0x08}},
+            {BodyRightSite, load, {0x48, 0x3B, 0x18}, {0xC5, 0xFA, 0x10, 0x40, 0x08}},
+            {BodyLegsSite, add, {0x4C, 0x3B, 0x20}, {0xC5, 0xFA, 0x58, 0x40, 0x08}},
+        }};
+        bool fits = std::memcmp(reinterpret_cast<const u8*>(BodyTurnSite), expected, 5) == 0 &&
+                    spare(BodyTurnCave, sizeof(cave)) && spare(BodyReadCaves, 0x40 * reads.size());
+        for (const Read& read : reads) {
+            fits = fits && std::memcmp(reinterpret_cast<const u8*>(read.site),
+                                       read.original.data(), read.original.size()) == 0;
+        }
+        bool done = fits && WriteCode(BodyTurnCave, cave, sizeof(cave));
+        for (size_t i = 0; done && i < reads.size(); ++i) {
+            const Read& read = reads[i];
+            const u64 at = BodyReadCaves + 0x40 * i;
+            std::vector<u8> code{0x50, 0x48, 0xB8}; // push rax; mov rax, &g_body_drawn
+            const auto put = [&code](const auto& bytes) {
+                code.insert(code.end(), std::begin(bytes), std::end(bytes));
+            };
+            put(std::span{reinterpret_cast<const u8*>(&drawn), 8});
+            put(read.compare);
+            put(std::array<u8, 2>{0x75, 0x07}); // jne to the original
+            put(read.ours);
+            put(std::array<u8, 2>{0xEB, static_cast<u8>(read.original.size())}); // jmp past it
+            put(read.original);
+            put(std::array<u8, 2>{0x58, 0xE9}); // pop rax; jmp back
+            const s32 back = distance(at + code.size() + 4, read.site + read.original.size());
+            put(std::span{reinterpret_cast<const u8*>(&back), 4});
+            std::vector<u8> there(read.original.size(), 0x90);
+            there[0] = 0xE9;
+            const s32 out = distance(read.site + 5, at);
+            std::memcpy(&there[1], &out, 4);
+            done = WriteCode(at, code.data(), code.size()) &&
+                   WriteCode(read.site, there.data(), there.size());
+        }
+        // Last: until then nothing is in g_body_drawn, and the reads find the game's own.
+        done = done && WriteCode(BodyTurnSite, jump, sizeof(jump));
         LOG_INFO(Lib_Move, "Body forward: {}",
                  done ? "hooked" : "the title's code is not as expected, not hooked");
     }
@@ -5820,8 +5879,8 @@ static bool TakeForOurs(u64 anim) {
 static constexpr s64 BodySeenMs = 300;
 
 // Called with the pawn right after the game has set the way its body faces (see BodyTurnMagic): it
-// faces the way the chest does, which the places on the body hang from too, so that the drawn
-// chest and what is taken from it agree.
+// is drawn facing the way the chest does, which the places on the body hang from too, so that the
+// drawn chest and what is taken from it agree.
 static void BodyForward(u64 pawn) {
     if (pawn < 0x1000000000ULL || !Readable(pawn, BodyHeading + 4) || !g_map.ok ||
         RackNowMs() - g_map.at_ms > BodySeenMs || !PlayedHere(pawn)) {
@@ -5835,12 +5894,12 @@ static void BodyForward(u64 pawn) {
     if (!std::isfinite(yaw)) {
         return;
     }
-    float& heading = *reinterpret_cast<float*>(pawn + BodyHeading);
     static u32 calls = 0;
     if (calls++ % 1800 == 0) {
-        LOG_INFO(Lib_Move, "Body forward: the body faces {:.0f} instead of {:.0f}", yaw, heading);
+        LOG_INFO(Lib_Move, "Body forward: the body faces {:.0f} instead of {:.0f}", yaw,
+                 *reinterpret_cast<const float*>(pawn + BodyHeading));
     }
-    heading = std::remainder(yaw, 360.0f);
+    g_body_drawn = {pawn, std::remainder(yaw, 360.0f)};
 }
 
 // Which bones of which model are folded (see core/vr/hands_only.h), and the component that is our
