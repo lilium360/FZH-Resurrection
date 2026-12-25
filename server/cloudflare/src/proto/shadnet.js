@@ -525,6 +525,7 @@ export const shadnet = $root.shadnet = (() => {
         LoginReply.prototype.resumeSeconds = 0;
         LoginReply.prototype.resumed = false;
         LoginReply.prototype.rooms = $util.emptyArray;
+        LoginReply.prototype.pingSeconds = 0;
 
         LoginReply.encode = function (m, w, q) {
             if (!w)
@@ -563,6 +564,8 @@ export const shadnet = $root.shadnet = (() => {
                 for (var i = 0; i < m.rooms.length; ++i)
                     $root.shadnet.CreateJoinRoomResponse.encode(m.rooms[i], w.uint32(82).fork(), q + 1).ldelim();
             }
+            if (m.pingSeconds != null && $Object.hasOwnProperty.call(m, "pingSeconds") && m.pingSeconds !== 0)
+                w.uint32(88).uint32(m.pingSeconds);
             if (m.$unknowns != null && $Object.hasOwnProperty.call(m, "$unknowns"))
                 for (var i = 0; i < m.$unknowns.length; ++i)
                     w.raw(m.$unknowns[i]);
@@ -679,6 +682,15 @@ export const shadnet = $root.shadnet = (() => {
                         if (!(m.rooms && m.rooms.length))
                             m.rooms = [];
                         m.rooms.push($root.shadnet.CreateJoinRoomResponse.decode(r, r.size(), $undefined, q + 1));
+                        continue;
+                    }
+                case 11: {
+                        if (u !== 0)
+                            break;
+                        if (v = r.uint32())
+                            m.pingSeconds = v;
+                        else
+                            delete m.pingSeconds;
                         continue;
                     }
                 }

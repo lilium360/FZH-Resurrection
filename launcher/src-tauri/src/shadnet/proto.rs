@@ -106,12 +106,17 @@ pub struct Login<'a> {
     pub version: &'a str,
 }
 
-/// `LoginRequest {npid = 1, password = 2, appear_offline = 6, game_ended = 10, client_version = 11}`.
+/// `LoginRequest.features`: this client sends text pings as often as the server asks for.
+const FEATURE_PINGS: u64 = 8;
+
+/// `LoginRequest {npid = 1, password = 2, appear_offline = 6, features = 7, game_ended = 10, client_version = 11}`.
 pub fn login_request(login: &Login) -> Vec<u8> {
     let mut out = Vec::new();
     put_str(&mut out, 1, login.npid);
     put_str(&mut out, 2, login.password);
     put_bool(&mut out, 6, login.appear_offline);
+    varint(&mut out, 7 << 3);
+    varint(&mut out, FEATURE_PINGS);
     put_bool(&mut out, 10, login.game_ended);
     put_str(&mut out, 11, login.version);
     out
@@ -150,6 +155,8 @@ pub struct LoginReply {
     pub requests_sent: Vec<String>,
     pub requests_received: Vec<String>,
     pub blocked: Vec<String>,
+    /// How often the server wants a text ping, in seconds; 0 from one that knows of none.
+    pub ping_seconds: u64,
 }
 
 impl LoginReply {
@@ -173,6 +180,7 @@ impl LoginReply {
                 4 => r.requests_sent.push(text(f)?),
                 5 => r.requests_received.push(text(f)?),
                 6 => r.blocked.push(text(f)?),
+                11 => r.ping_seconds = number(f)?,
                 _ => {}
             }
         }
@@ -362,8 +370,10 @@ mod tests {
         put_str(&mut buf, 5, "Echo");
         put_str(&mut buf, 6, "Foxtrot");
         buf.extend([0x3d, 1, 2, 3, 4]);
+        varint(&mut buf, 11 << 3);
+        varint(&mut buf, 30);
         let r = LoginReply::decode(&buf).unwrap();
-        assert_eq!(r.user_id, 42);
+        assert_eq!((r.user_id, r.ping_seconds), (42, 30));
         assert_eq!(
             r.friends,
             vec![FriendEntry { npid: "Alpha".into(), online: true }, FriendEntry { npid: "Beta".into(), online: false }]

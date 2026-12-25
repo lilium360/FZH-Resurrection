@@ -25,7 +25,8 @@ message LoginRequest {
     // Not in upstream shadNet. Bit 0: the client handles the RoomDestroyed (0x1104) and
     // RoomOwnerChanged (0x1105) room events. Bit 1: it can resume its session after a dropped
     // connection and sends the text message "ping" every 10 seconds. Bit 2: it reaches the
-    // other players through what PlayerContact tells of them. Clients that predate the field send 0.
+    // other players through what PlayerContact tells of them. Bit 3: it sends "ping" as often as
+    // LoginReply.ping_seconds asks for (the launcher). Clients that predate the field send 0.
     uint32 features = 7;
     // Not in upstream shadNet. The token of the session to resume. A server that no longer has
     // that session answers LoginInvalidToken.
@@ -71,6 +72,10 @@ message LoginReply {
     uint32               resume_seconds           = 8;
     bool                 resumed                  = 9;
     repeated CreateJoinRoomResponse rooms         = 10;
+    // Not in upstream shadNet, only to clients with bit 3 of LoginRequest.features: the client sends
+    // the text message "ping" this often, and one that stops for long loses its session. Older
+    // servers close the connection at a text message: without this field none is to be sent.
+    uint32               ping_seconds             = 11;
 }
 
 message RegistrationRequest {

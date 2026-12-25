@@ -242,7 +242,7 @@ fn in_use_elsewhere() -> BackendError {
     BackendError::new(
         "already_signed_in",
         "backend.account_in_use",
-        "This account is in use in another launcher, in a running game or on another PC. Close it there first, then try again.",
+        "This account has an active session, possibly from another launcher, a game still running, or a connection that dropped. A dropped session ends within about three minutes.",
     )
 }
 

@@ -10,6 +10,7 @@ const MAX_FRAME: u64 = 0x80_0000;
 const MAX_HANDSHAKE_REPLY: usize = 8192;
 
 const CONTINUATION: u8 = 0x0;
+pub const TEXT: u8 = 0x1;
 pub const BINARY: u8 = 0x2;
 const CLOSE: u8 = 0x8;
 pub const PING: u8 = 0x9;
@@ -141,7 +142,8 @@ impl Reader {
                 Ok(())
             }
             PING => self.writer.lock().unwrap().write_all(&frame(PONG, &body)),
-            PONG => Ok(()),
+            // The answer to a text ping, and nothing else, comes as text.
+            PONG | TEXT => Ok(()),
             CLOSE => Err(io::Error::new(io::ErrorKind::ConnectionAborted, "closed by the server")),
             other => Err(invalid(format!("unexpected frame type {other:#x}"))),
         }

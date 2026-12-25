@@ -9,7 +9,7 @@ use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum NetError {
@@ -33,6 +33,9 @@ pub enum Event {
 /// A ping this often keeps the connection open through proxies, and a server silent for the idle
 /// time is taken for gone.
 const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// Cloudflare answers WebSocket pings by itself and the server learns nothing of them. This text it
+/// does count, and ends the session of a launcher that has stopped sending it.
+const TEXT_PING: &[u8] = b"ping";
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub struct Connection {
@@ -42,6 +45,8 @@ pub struct Connection {
     next_id: AtomicU64,
     closed: Arc<(Mutex<bool>, Condvar)>,
     closing: AtomicBool,
+    /// Seconds between text pings; 0 while the server has not asked for them.
+    text_ping: Arc<AtomicU64>,
 }
 
 pub fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, NetError> {
@@ -121,19 +126,33 @@ impl Connection {
             next_id: AtomicU64::new(1),
             closed: Arc::new((Mutex::new(false), Condvar::new())),
             closing: AtomicBool::new(false),
+            text_ping: Arc::new(AtomicU64::new(0)),
         });
+        let text_ping = conn.text_ping.clone();
         let pending = conn.pending.clone();
         let closed = conn.closed.clone();
         let ended = conn.closed.clone();
-        std::thread::spawn(move || loop {
-            let guard = ended.0.lock().unwrap();
-            let (guard, _) = ended.1.wait_timeout_while(guard, PING_INTERVAL, |c| !*c).unwrap();
-            if *guard {
-                break;
-            }
-            drop(guard);
-            if writer.lock().unwrap().write_all(&ws::frame(ws::PING, &[])).is_err() {
-                break;
+        std::thread::spawn(move || {
+            let mut last = Instant::now();
+            loop {
+                let guard = ended.0.lock().unwrap();
+                if *guard {
+                    break;
+                }
+                let seconds = text_ping.load(Ordering::SeqCst);
+                let every = if seconds == 0 { PING_INTERVAL } else { PING_INTERVAL.min(Duration::from_secs(seconds)) };
+                let left = every.saturating_sub(last.elapsed());
+                if !left.is_zero() {
+                    // Until the ping is due, the connection ends or the interval changes.
+                    drop(ended.1.wait_timeout(guard, left).unwrap());
+                    continue;
+                }
+                drop(guard);
+                last = Instant::now();
+                let ping = if seconds == 0 { ws::frame(ws::PING, &[]) } else { ws::frame(ws::TEXT, TEXT_PING) };
+                if writer.lock().unwrap().write_all(&ping).is_err() {
+                    break;
+                }
             }
         });
         std::thread::spawn(move || {
@@ -155,6 +174,14 @@ impl Connection {
             on_event(Event::Closed);
         });
         Ok(conn)
+    }
+
+    /// The server asked for a text ping this often, or, with 0, for none: an older one closes the
+    /// connection at a text message.
+    pub fn ping_as_text(&self, seconds: u64) {
+        let _guard = self.closed.0.lock().unwrap();
+        self.text_ping.store(seconds, Ordering::SeqCst);
+        self.closed.1.notify_all();
     }
 
     pub fn is_closed(&self) -> bool {
@@ -286,6 +313,38 @@ mod tests {
         let conn = Connection::open("127.0.0.1", port, Duration::from_millis(300), |_| {}).unwrap();
         std::thread::sleep(Duration::from_millis(900));
         assert!(!conn.is_closed());
+        drop(done);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn text_pings_only_once_the_server_asks_for_them() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (asked, ask) = mpsc::channel::<()>();
+        let (pinged, two_pings) = mpsc::channel::<()>();
+        let (done, wait) = mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            accept(&mut s);
+            s.write_all(&server_frame(ws::BINARY, &server_info())).unwrap();
+            s.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+            assert_eq!(s.peek(&mut [0u8; 1]).map_err(|e| e.kind()).ok(), None, "nothing before it is asked for");
+            asked.send(()).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            for _ in 0..2 {
+                assert_eq!(client_frame(&mut s), Some((ws::TEXT, b"ping".to_vec())));
+                s.write_all(&server_frame(ws::TEXT, b"pong")).unwrap();
+            }
+            pinged.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        let conn = Connection::open("127.0.0.1", port, Duration::from_secs(2), |_| {}).unwrap();
+        ask.recv().unwrap();
+        conn.ping_as_text(1);
+        two_pings.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!conn.is_closed(), "the answers are no packets and no fault");
         drop(done);
         server.join().unwrap();
     }

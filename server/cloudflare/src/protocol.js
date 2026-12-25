@@ -81,7 +81,7 @@ export const Command = Object.freeze({
 });
 
 // LoginRequest.features bits.
-export const ClientFeature = Object.freeze({ RoomLifecycleEvents: 1, Resume: 2, Links: 4 });
+export const ClientFeature = Object.freeze({ RoomLifecycleEvents: 1, Resume: 2, Links: 4, Pings: 8 });
 
 export const Notification = Object.freeze({
     FriendQuery: 5,
