@@ -45,12 +45,13 @@ struct Place {
 struct Placement {
     bool enabled;
     Place invitation;
-    // Messages of the game and notices. They mostly come over a loading screen, black but for the
-    // game's tip: before the eyes and near, they filled the view.
+    // Messages of the game and notices: a little below the middle, where the eyes rest. They mostly
+    // come over a loading screen, whose tip in the middle stays readable.
     Place message;
     // In front of the eyes: the player opened it to choose from.
     Place picker;
-    // To the left: the gun that it moves is to be seen.
+    // Below the line of sight and towards the free hand: the gun that it moves is to be seen, its
+    // sights too when it is aimed.
     Place calibration;
 
     const Place& Of(Kind kind) const {
@@ -64,21 +65,24 @@ struct Placement {
 const Placement& Places() {
     static const Placement placement = [] {
         const char* off = std::getenv("SHADPS4_XR_BANNER");
+        const char* hand = std::getenv("SHADPS4_XR_PAD_HAND");
+        const bool left_handed = hand != nullptr && (hand[0] == 'l' || hand[0] == 'L');
         Placement p{
             .enabled = off == nullptr || std::string_view{off} != "0",
             .invitation = {Env("SHADPS4_XR_BANNER_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
                            Env("SHADPS4_XR_BANNER_UP_DEG", 10.0f, -60.0f, 60.0f),
                            Env("SHADPS4_XR_BANNER_DISTANCE", 2.0f, 0.3f, 20.0f)},
             .message = {Env("SHADPS4_XR_MESSAGE_WIDTH_DEG", 24.0f, 5.0f, 120.0f),
-                        Env("SHADPS4_XR_MESSAGE_UP_DEG", 12.0f, -60.0f, 60.0f),
+                        Env("SHADPS4_XR_MESSAGE_UP_DEG", -8.0f, -60.0f, 60.0f),
                         Env("SHADPS4_XR_MESSAGE_DISTANCE", 3.0f, 0.3f, 20.0f)},
             .picker = {Env("SHADPS4_XR_PANEL_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
                        Env("SHADPS4_XR_PANEL_UP_DEG", -4.0f, -60.0f, 60.0f),
                        Env("SHADPS4_XR_PANEL_DISTANCE", 2.0f, 0.3f, 20.0f)},
             .calibration = {Env("SHADPS4_XR_CALIBRATION_WIDTH_DEG", 27.0f, 5.0f, 120.0f),
-                            Env("SHADPS4_XR_CALIBRATION_UP_DEG", 3.0f, -60.0f, 60.0f),
+                            Env("SHADPS4_XR_CALIBRATION_UP_DEG", -9.0f, -60.0f, 60.0f),
                             Env("SHADPS4_XR_CALIBRATION_DISTANCE", 2.0f, 0.3f, 20.0f),
-                            Env("SHADPS4_XR_CALIBRATION_LEFT_DEG", 17.0f, -60.0f, 60.0f)},
+                            Env("SHADPS4_XR_CALIBRATION_LEFT_DEG", left_handed ? -8.0f : 8.0f, -60.0f,
+                                60.0f)},
         };
         const auto shown = [](const Place& at) {
             return fmt::format("{:.0f} degrees wide, {:.0f} up{}, {:.1f} m away", at.width_deg,
