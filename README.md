@@ -144,6 +144,10 @@ The emulator is based on [shadPS4](https://github.com/shadps4-emu/shadPS4), thro
 shadps4-arm64). Online play uses [shadNet](https://github.com/shadps4-emu/shadNet)'s protocol; the server is a
 port of shadNet to Cloudflare Workers (GPL).
 
+When no other way works, two players connect through a hosted relay on [PurrNet](https://purrnet.dev)'s
+[PurrRelay](https://github.com/PurrNet/PurrRelay) (MIT). The emulator speaks the relay protocol of
+[LiteNetLib](https://github.com/RevenantX/LiteNetLib) (MIT); neither project's code is in this repository.
+
 FZH Resurrection is licensed under the GNU General Public License, version 2 or (at your option)
 any later version ([LICENSE](LICENSE)). Components and their licences are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

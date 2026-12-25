@@ -1,6 +1,6 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { AWAY_SECONDS, SILENT_SECONDS } from "../src/connections.js";
+import { AWAY_SECONDS, LAUNCHER_SILENT_SECONDS, SILENT_SECONDS } from "../src/connections.js";
 import { Command, ErrorType, Notification, PacketType } from "../src/protocol.js";
 import { decodeBody, hubStub, packet, protoPayload, shadnet } from "./client.js";
 import { closeAll, connect, expectNotification, expectQuiet, loginPayload, newAccount, notification, ok, signIn, sql, userIdOf, waitOffline } from "./helpers.js";
@@ -359,5 +359,59 @@ describe("signs of life", () => {
         await expectQuiet(host);
         expect((await comeBack(guest)).reply.resumed).toBe(true);
         closeAll(host);
+    });
+});
+
+describe("a launcher whose connection died unnoticed", () => {
+    const LAUNCHER = 8;
+    const signedInLongAgo = (npid) =>
+        inHub((hub) => {
+            for (const ws of hub.ctx.getWebSockets()) {
+                const s = ws.deserializeAttachment();
+                if (s.npid === npid) ws.serializeAttachment({ ...s, connected: 1 });
+            }
+        });
+
+    async function launcher(features, account = null) {
+        const own = account ?? (await newAccount());
+        const client = await connect(HOME);
+        const reply = await client.request(Command.Login, loginPayload({ npid: own.npid, password: own.password, features }));
+        return { client, account: own, reply };
+    }
+
+    it("is asked for pings and loses the account once it is silent, whatever address it signs in from next", async () => {
+        const { client, account, reply } = await launcher(LAUNCHER);
+        expect(decodeBody(shadnet.LoginReply, reply)).toMatchObject({ pingSeconds: 30, resumeToken: "" });
+
+        const elsewhere = await connect(ELSEWHERE);
+        const again = () => elsewhere.request(Command.Login, loginPayload({ npid: account.npid, password: account.password, features: LAUNCHER }));
+        expect((await again()).error).toBe(ErrorType.LoginAlreadyLoggedIn);
+
+        await signedInLongAgo(account.npid);
+        await runDurableObjectAlarm(hubStub());
+        expect((await client.closed).code).toBe(1001);
+        expect((await again()).error).toBe(ErrorType.NoError);
+        closeAll(elsewhere);
+    });
+
+    it("keeps the account while it pings, and is looked for only when one is there", async () => {
+        const { client, account } = await launcher(LAUNCHER);
+        client.sendRaw("ping");
+        await expect.poll(() => client.texts).toEqual(["pong"]);
+        await signedInLongAgo(account.npid);
+        const at = await inHub((hub) => hub.ctx.storage.getAlarm());
+        expect(at).toBeGreaterThan(Date.now());
+        await runDurableObjectAlarm(hubStub());
+        const silent = (seconds) => inHub((hub) => hub.connections.silent(Date.now() + seconds * 1000).some((ws) => ws.deserializeAttachment().npid === account.npid));
+        expect([await silent(0), await silent(LAUNCHER_SILENT_SECONDS - 5), await silent(LAUNCHER_SILENT_SECONDS + 5)]).toEqual([false, false, true]);
+        closeAll(client);
+    });
+
+    it("is left alone when it is an older one that sends none", async () => {
+        const { client, account, reply } = await launcher(0);
+        expect(decodeBody(shadnet.LoginReply, reply).pingSeconds).toBe(0);
+        await signedInLongAgo(account.npid);
+        expect(await inHub((hub) => hub.connections.silent().map((ws) => ws.deserializeAttachment().npid))).not.toContain(account.npid);
+        closeAll(client);
     });
 });

@@ -16,6 +16,8 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "common/thread.h"
+#include "core/libraries/move/move.h"
+#include "core/vr/grip_tuner.h"
 #include "core/vr/vr_runtime.h"
 #include "input/controller.h"
 #include "input/scripted_input.h"
@@ -225,6 +227,10 @@ void Replay(std::vector<Step> steps, std::filesystem::path live_script) {
     std::optional<std::array<float, 2>> previous_touch;
     StickFinger stick_finger;
     PadGestures gestures;
+    std::optional<Core::Vr::GripTuner> tuner;
+    if (const char* panel = std::getenv("SHADPS4_DBG_GRIP_PANEL"); panel && panel[0] == '1') {
+        tuner.emplace().Start(Core::Vr::GripPanel::Standard);
+    }
     std::filesystem::file_time_type live_stamp{};
     while (true) {
         if (!live_script.empty()) {
@@ -328,9 +334,52 @@ void Replay(std::vector<Step> steps, std::filesystem::path live_script) {
                 vr.SetHeadsetWorn(*steps[i].worn);
             }
         }
+        // SHADPS4_DBG_GRIP_PANEL=1, for tests without a headset: the calibration of the gun is
+        // opened and played with the script's l3, r3, sticks, cross and circle, and moves the gun
+        // of "pad=", which is taken to be held as the launcher has it by default.
+        std::optional<Core::Vr::Pose> tuned;
+        if (tuner) {
+            const auto stick = [&](size_t axis) { return (axes[axis] - 128) / 127.0f; };
+            const auto has = [&](Buttons b) { return True(buttons & b); };
+            tuner->Follow(now);
+            const auto tuning = tuner->Update(now, {.left_click = has(Buttons::L3),
+                                                    .right_click = has(Buttons::R3),
+                                                    .left_x = stick(0),
+                                                    .left_y = -stick(1),
+                                                    .right_x = stick(2),
+                                                    .right_y = -stick(3),
+                                                    .a = has(Buttons::Cross),
+                                                    .b = has(Buttons::Circle),
+                                                    .menu = has(Buttons::Options)});
+            if (tuning.reset_view) {
+                LOG_INFO(Input, "Scripted: both sticks let go, the view is reset");
+                vr.RequestRecenter();
+            }
+            if (tuning.takes_controls) {
+                buttons = Buttons::None;
+                axes = {128, 128, 128, 128, 0, 0};
+            } else if (tuning.takes_clicks) {
+                buttons &= ~(Buttons::L3 | Buttons::R3);
+            }
+            if (pad_step != nullptr && pad_step->pad) {
+                const Core::Vr::Pose& pad = *pad_step->pad;
+                const auto at = [](const Core::Vr::Vec3& p, const Core::Vr::Vec3& by) {
+                    return Core::Vr::Vec3{p.x + by.x, p.y + by.y, p.z + by.z};
+                };
+                const auto rest = Core::Vr::GripPanel::Standard.Offset();
+                const auto hand = at(pad.position, Core::Vr::Rotate(pad.orientation,
+                                                                    {-rest.x, -rest.y, -rest.z}));
+                const auto& grip = tuner->Grip();
+                Libraries::Move::SetGunInHand(grip.To(Core::Vr::StandardGrip));
+                tuned = pad;
+                tuned->orientation =
+                    Core::Vr::Normalize(Core::Vr::Multiply(pad.orientation, grip.Rotation()));
+                tuned->position = at(hand, Core::Vr::Rotate(tuned->orientation, grip.Offset()));
+            }
+        }
         if (pad_step != nullptr) {
             if (pad_step->pad) {
-                vr.UpdatePad({.pose = *pad_step->pad, .tracked = true});
+                vr.UpdatePad({.pose = tuned.value_or(*pad_step->pad), .tracked = true});
             } else {
                 vr.UpdatePadOrientation(*pad_step->pad_rotation, {});
             }

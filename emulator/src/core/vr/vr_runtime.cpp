@@ -315,6 +315,7 @@ void Runtime::RecenterSeatLocked() {
     seat_yaw = yaw;
     seat_valid = true;
     view_turn = 0.0f;
+    view_resets.fetch_add(1, std::memory_order_relaxed);
     PlaceHead();
     // Where the controller was seen is of the old seat; the host says where it is every frame.
     pad_seen = false;

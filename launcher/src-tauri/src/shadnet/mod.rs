@@ -71,7 +71,7 @@ pub fn login_error(code: u8) -> BackendError {
         6 => BackendError::new(
             "already_signed_in",
             "backend.login_already",
-            "This account is already signed in elsewhere: in a running game or on another PC.",
+            "This account has an active session. If your connection dropped a moment ago, it ends by itself within about three minutes.",
         ),
         5 => BackendError::new(
             "unauthorized",
@@ -125,9 +125,11 @@ pub fn login(conn: &Connection, host: &str, login: &proto::Login) -> Res<proto::
     if r.error != 0 {
         return Err(login_error(r.error));
     }
-    packet::read_blob(&r.payload)
+    let reply = packet::read_blob(&r.payload)
         .and_then(|b| proto::LoginReply::decode(b).ok())
-        .ok_or_else(|| BackendError::new("internal", "backend.net_official_protocol", "The server's sign-in reply could not be read."))
+        .ok_or_else(|| BackendError::new("internal", "backend.net_official_protocol", "The server's sign-in reply could not be read."))?;
+    conn.ping_as_text(reply.ping_seconds);
+    Ok(reply)
 }
 
 /// A single-use code for a game backend, issued to the signed-in session once its client version

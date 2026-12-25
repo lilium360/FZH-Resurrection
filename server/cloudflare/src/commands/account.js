@@ -1,6 +1,6 @@
 import { AUTH_CODE_LIFETIME } from "../authcodes.js";
 import { rejection, shortVersion, tooOld } from "../clientversion.js";
-import { AWAY_SECONDS } from "../connections.js";
+import { AWAY_SECONDS, LAUNCHER_PING_SECONDS, pings } from "../connections.js";
 import { DbError } from "../database.js";
 import { reply } from "../dispatcher.js";
 import { notifySelf } from "../notify.js";
@@ -183,7 +183,10 @@ export function login({ hub, ws, session, reader }) {
     if (signedIn.titleId !== "") hub.lastLoginTitleId.set(account.userId, signedIn.titleId);
 
     const resumeToken = hub.connections.start(signedIn);
-    const body = loginReply(hub, account, resumeToken !== "" ? { resumeToken, resumeSeconds: AWAY_SECONDS } : {});
+    const body = loginReply(hub, account, {
+        ...(resumeToken !== "" && { resumeToken, resumeSeconds: AWAY_SECONDS }),
+        ...(pings(signedIn) && { pingSeconds: LAUNCHER_PING_SECONDS }),
+    });
 
     onSessionOnline(hub, signedIn);
     return reply(ErrorType.NoError, body);

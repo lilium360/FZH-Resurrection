@@ -39,6 +39,7 @@ const VOLUNTEERS_URL: &str = "https://github.com/lilium360/FZH-Resurrection/disc
 /// The invitation to the community's Discord server.
 const DISCORD_URL: &str = "https://discord.gg/uuPp7hKHTm";
 /// The GitHub profile of a contributor (About screen, Contributors).
+const FOUNDER_URL: &str = "https://github.com/lilium360";
 const IMHOTG_URL: &str = "https://github.com/imhotg-dev";
 
 #[derive(Serialize)]
@@ -183,12 +184,13 @@ pub fn install_update(app: AppHandle) -> Res<()> {
 #[tauri::command]
 pub fn open_link(app: AppHandle, state: State<'_, AppState>, target: String) -> Res<()> {
     match target.as_str() {
-        "source" | "licence" | "issues" | "volunteers" | "discord" | "imhotg" => {
+        "source" | "licence" | "issues" | "volunteers" | "discord" | "founder" | "imhotg" => {
             let url = match target.as_str() {
                 "source" => SOURCE_URL,
                 "licence" => LICENCE_URL,
                 "volunteers" => VOLUNTEERS_URL,
                 "discord" => DISCORD_URL,
+                "founder" => FOUNDER_URL,
                 "imhotg" => IMHOTG_URL,
                 _ => ISSUES_URL,
             };
@@ -237,8 +239,10 @@ pub async fn save_problem_report(app: AppHandle, report: ProblemReport, title: S
 // ---------- Settings ----------
 
 #[tauri::command]
-pub fn load_settings(state: State<'_, AppState>) -> Res<Settings> {
-    Ok(store::load_settings(&state.layout.settings_json()))
+pub fn load_settings(app: AppHandle, state: State<'_, AppState>) -> Res<Settings> {
+    // (What the player tuned in the headset while no launcher was there.)
+    let tuned = state.account.take_grip(&env(&app), false).unwrap_or(None);
+    Ok(tuned.unwrap_or_else(|| store::load_settings(&state.layout.settings_json())))
 }
 
 /// A change of server also changes the account in use (`Account::change_server`).
@@ -665,9 +669,9 @@ fn write_launch_record(state: &AppState, plan: &LaunchPlan) {
     let _ = std::fs::write(dir.join("last-launch.txt"), text);
 }
 
-/// The emulator's environment for a launch: the settings', the tuning folder and the file that says
-/// whether the player appears offline.
-fn launch_environment(settings: &Settings, mode: LaunchMode, warmup_script: &Path, tuning: &Path, appear_offline: &Path) -> Vec<(&'static str, String)> {
+/// The emulator's environment for a launch: the settings', the tuning folder and the files the game
+/// follows while it runs (whether the player appears offline, how the gun sits in the hand).
+fn launch_environment(settings: &Settings, mode: LaunchMode, warmup_script: &Path, tuning: &Path, appear_offline: &Path, grip: &Path) -> Vec<(&'static str, String)> {
     let mut env = match mode {
         LaunchMode::Warmup => settings.warmup_environment(&warmup_script.display().to_string()),
         LaunchMode::Prepare => settings.prepare_environment(),
@@ -675,6 +679,7 @@ fn launch_environment(settings: &Settings, mode: LaunchMode, warmup_script: &Pat
     };
     env.push(("SHADPS4_VR_TUNING_DIR", tuning.display().to_string()));
     env.push(("SHADPS4_APPEAR_OFFLINE_FILE", appear_offline.display().to_string()));
+    env.push(("SHADPS4_XR_GRIP_FILE", grip.display().to_string()));
     // The game signs in with the version of the launcher that started it (`LoginRequest.client_version`).
     env.push(("SHADPS4_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_string()));
     env
@@ -746,7 +751,7 @@ pub(crate) fn prepare_launch(app: &AppHandle, mode: LaunchMode) -> Res<LaunchPla
         let users_json = layout.users_json();
         let creds = account::credentials(&env(app)).ok_or_else(not_signed_in)?;
         instance::write_json(&users_json, &users::set_account(instance::read_json(&users_json), &creds))?;
-        state.account.write_appear_offline(&env(app))?;
+        state.account.write_followed(&env(app))?;
     }
     let log_file = layout.log_file();
     if log_file.is_file() {
@@ -755,7 +760,7 @@ pub(crate) fn prepare_launch(app: &AppHandle, mode: LaunchMode) -> Res<LaunchPla
     for name in ["shad_log.tail.txt", "shad_log.tail.old.txt"] {
         let _ = std::fs::remove_file(log_file.with_file_name(name));
     }
-    let env = launch_environment(&settings, mode, &layout.warmup_script, &layout.tuning_dir(), &layout.appear_offline_file());
+    let env = launch_environment(&settings, mode, &layout.warmup_script, &layout.tuning_dir(), &layout.appear_offline_file(), &layout.grip_file());
     if mode != LaunchMode::Prepare {
         if let Some(line) = tuning_note(&layout.tuning_dir()) {
             log(app, line);
@@ -791,14 +796,30 @@ pub(crate) fn restore_pak(app: &AppHandle) -> Res<()> {
     store::save_launcher(&path, &file)
 }
 
+/// The grip the player tuned in the headset, once the game has written it: into the settings, and
+/// to the screens that show it.
+fn take_grip(app: &AppHandle, file: &Path, seen: &mut String) {
+    let Ok(line) = std::fs::read_to_string(file) else { return };
+    if line == *seen {
+        return;
+    }
+    *seen = line;
+    if let Ok(Some(tuned)) = app.state::<AppState>().account.take_grip(&env(app), true) {
+        let _ = app.emit("grip", tuned);
+    }
+}
+
 fn watch(app: AppHandle, id: u64, log_file: PathBuf) {
     let state = app.state::<AppState>();
     let mut tail = LogTail::new(log_file);
+    let grip_file = state.layout.grip_file();
+    let mut grip_seen = std::fs::read_to_string(&grip_file).unwrap_or_default();
     loop {
         std::thread::sleep(Duration::from_millis(500));
         for line in tail.poll() {
             log(&app, line);
         }
+        take_grip(&app, &grip_file, &mut grip_seen);
         let mut guard = state.game.lock().unwrap();
         let exited = match guard.as_mut() {
             Some(r) if r.id == id => match r.child.try_wait() {
@@ -814,6 +835,7 @@ fn watch(app: AppHandle, id: u64, log_file: PathBuf) {
             for line in tail.poll() {
                 log(&app, line);
             }
+            take_grip(&app, &grip_file, &mut grip_seen);
             log(&app, match code {
                 Some(0) => Msg::new("log.event.gameClosed", "Game closed"),
                 Some(c) => Msg::new("log.event.gameExitedCode", format!("Game exited (code {c})")).with("code", c),
@@ -1130,14 +1152,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_launch_names_the_tuning_folder_the_appear_offline_file_and_the_version() {
+    fn every_launch_names_the_tuning_folder_the_followed_files_and_the_version() {
         let tuning = Path::new("C:\\data\\tuning");
         let appear = Path::new("C:\\data\\run\\appear-offline.txt");
+        let grip = Path::new("C:\\data\\run\\aim-grip.txt");
         for mode in [LaunchMode::Play, LaunchMode::Warmup, LaunchMode::Prepare] {
-            let env = launch_environment(&Settings::default(), mode, Path::new("w.txt"), tuning, appear);
+            let env = launch_environment(&Settings::default(), mode, Path::new("w.txt"), tuning, appear, grip);
             let set: Vec<_> = env.iter().filter(|(k, _)| *k == "SHADPS4_VR_TUNING_DIR").collect();
             assert_eq!(set, [&("SHADPS4_VR_TUNING_DIR", "C:\\data\\tuning".to_string())], "{mode:?}");
             assert!(env.contains(&("SHADPS4_APPEAR_OFFLINE_FILE", appear.display().to_string())), "{mode:?}");
+            assert!(env.contains(&("SHADPS4_XR_GRIP_FILE", grip.display().to_string())), "{mode:?}");
             assert!(env.contains(&("SHADPS4_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_string())), "{mode:?}");
         }
     }

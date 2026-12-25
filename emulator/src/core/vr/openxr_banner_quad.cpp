@@ -43,15 +43,25 @@ struct Place {
 
 struct Placement {
     bool enabled;
+    // A little below the middle, where the eyes rest.
     Place invitation;
-    // Messages of the game and notices. They mostly come over a loading screen, black but for the
-    // game's tip: before the eyes and near, they filled the view.
+    // Messages of the game and notices, at the same height. They mostly come over a loading screen,
+    // whose tip in the middle stays readable.
     Place message;
-    // In front of the eyes: the player opened it to choose from.
-    Place picker;
+    // The windows that the player opens, the friend picker and the calibration: before the eyes. The
+    // exact middle of the view looks high with a headset on.
+    Place window;
 
     const Place& Of(Kind kind) const {
-        return kind == Kind::Picker ? picker : kind == Kind::Message ? message : invitation;
+        switch (kind) {
+        case Kind::Picker:
+        case Kind::Calibration:
+            return window;
+        case Kind::Message:
+            return message;
+        default:
+            return invitation;
+        }
     }
 };
 
@@ -60,14 +70,14 @@ const Placement& Places() {
         const char* off = std::getenv("SHADPS4_XR_BANNER");
         Placement p{
             .enabled = off == nullptr || std::string_view{off} != "0",
-            .invitation = {Env("SHADPS4_XR_BANNER_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
-                           Env("SHADPS4_XR_BANNER_UP_DEG", 10.0f, -60.0f, 60.0f),
+            .invitation = {Env("SHADPS4_XR_BANNER_WIDTH_DEG", 27.0f, 5.0f, 120.0f),
+                           Env("SHADPS4_XR_BANNER_UP_DEG", -8.0f, -60.0f, 60.0f),
                            Env("SHADPS4_XR_BANNER_DISTANCE", 2.0f, 0.3f, 20.0f)},
             .message = {Env("SHADPS4_XR_MESSAGE_WIDTH_DEG", 24.0f, 5.0f, 120.0f),
-                        Env("SHADPS4_XR_MESSAGE_UP_DEG", 12.0f, -60.0f, 60.0f),
+                        Env("SHADPS4_XR_MESSAGE_UP_DEG", -8.0f, -60.0f, 60.0f),
                         Env("SHADPS4_XR_MESSAGE_DISTANCE", 3.0f, 0.3f, 20.0f)},
-            .picker = {Env("SHADPS4_XR_PANEL_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
-                       Env("SHADPS4_XR_PANEL_UP_DEG", -4.0f, -60.0f, 60.0f),
+            .window = {Env("SHADPS4_XR_PANEL_WIDTH_DEG", 27.0f, 5.0f, 120.0f),
+                       Env("SHADPS4_XR_PANEL_UP_DEG", -5.0f, -60.0f, 60.0f),
                        Env("SHADPS4_XR_PANEL_DISTANCE", 2.0f, 0.3f, 20.0f)},
         };
         const auto shown = [](const Place& at) {
@@ -75,9 +85,10 @@ const Placement& Places() {
                                at.up_deg, at.distance);
         };
         LOG_INFO(Core_Vr,
-                 "Banner in the headset: {}; invitations {}; messages {}; the friend picker {}",
+                 "Banner in the headset: {}; invitations {}; messages {}; the friend picker and "
+                 "the calibration {}",
                  p.enabled ? "on" : "off (SHADPS4_XR_BANNER=0)", shown(p.invitation),
-                 shown(p.message), shown(p.picker));
+                 shown(p.message), shown(p.window));
         return p;
     }();
     return placement;
@@ -153,12 +164,12 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
     const Place& p = Places().Of(kind);
     const float up = p.up_deg * 0.017453293f;
     const float width = 2.0f * p.distance * std::tan(p.width_deg * 0.017453293f / 2.0f);
-    // Only the rows the panel fills. At the top, a taller panel keeps the banner's top edge and
+    // Only the rows the panel fills. Unless centred, a taller panel keeps the banner's top edge and
     // grows downwards.
     const float height = width * static_cast<float>(rows) / QuadWidth;
     const float banner_height = width * static_cast<float>(BannerRows) / QuadWidth;
-    const float raise =
-        lift * height - (kind == Kind::Picker ? 0.0f : (height - banner_height) / 2.0f);
+    const bool centred = kind == Kind::Picker || kind == Kind::Calibration;
+    const float raise = lift * height - (centred ? 0.0f : (height - banner_height) / 2.0f);
     layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     layer.space = view_space;
     layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;

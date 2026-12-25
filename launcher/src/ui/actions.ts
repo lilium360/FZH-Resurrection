@@ -1,8 +1,8 @@
-import { BackendError, errorMessage, type Invite, type Msg, type PickKind, type Registration, type Session } from "../backend";
+import { BackendError, errorMessage, type Invite, type Msg, type PickKind, type Registration, type Session, type Settings } from "../backend";
 import { t, th, tr } from "../i18n";
 import { avatarPng } from "./avatar";
 import { gb, natBox, recognised } from "./components";
-import { fileName, type ScreenId } from "./meta";
+import { GRIP_KEYS, fileName, type ScreenId } from "./meta";
 import { ask, cancelAction, closeModal, confirmIt, refresh, render, root, toast } from "./overlay";
 import { serverKey } from "./server";
 import { DP, F, NAT, PR, REC, S, SAVED, SP, UPD, app, applyFiles, applySession, backend, dirty, dirtyP, installing, log, logMsg, needsInstall } from "./state";
@@ -410,6 +410,14 @@ export async function toggleAppearOffline(): Promise<void> {
     toast(errorMessage(e), true);
   } finally {
     switchingPresence = false;
+  }
+}
+
+/** The grip the player tuned in the headset, saved by now. A value they are changing here meanwhile stays as they left it. */
+export function takeGrip(saved: Settings): void {
+  for (const k of GRIP_KEYS) {
+    if (S[k] === SAVED[k]) S[k] = saved[k];
+    SAVED[k] = saved[k];
   }
 }
 

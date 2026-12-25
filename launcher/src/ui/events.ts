@@ -48,6 +48,7 @@ import {
   shadersBusy,
   srvName,
 } from "./state";
+import { lightControls, toggleCalibration } from "./controls";
 import { wizard, wzAct, wzTyped } from "./wizard";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -268,6 +269,8 @@ async function onClick(e: MouseEvent): Promise<void> {
   } else if ((b = q("[data-t]"))) {
     const k = b.dataset.t;
     if (isKey(k)) setSetting(k, !S[k]);
+  } else if (q("[data-calibration]")) {
+    if (toggleCalibration()) requestAnimationFrame(() => root.querySelector(".b-ctl-cal")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
   } else if ((b = q("[data-grip]"))) {
     if (b.disabled) return;
     Object.assign(S, GRIP);
@@ -629,6 +632,7 @@ function onModalInput(e: Event): void {
 export function bindEvents(): void {
   root.addEventListener("click", (e) => void onClick(e));
   root.addEventListener("input", onInput);
+  root.addEventListener("pointerover", (e) => lightControls(root, e.target as Element));
   root.addEventListener("change", onChange);
   addEventListener("pointerdown", onPress, true);
   addEventListener("pointerup", onRelease, true);

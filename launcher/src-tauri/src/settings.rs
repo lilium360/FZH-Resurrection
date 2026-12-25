@@ -191,6 +191,9 @@ pub struct Settings {
     /// arm, reloading by hand, equipment taken from the body, the view raised when looking down and the fixed controls of
     /// the emulator's `FullVr` in place of the button map. Off: the game plays as it always has.
     pub mod_manual_reload: bool,
+    /// Mod, with the full VR mode only: of their own body the player sees the hands and wrists
+    /// (`SHADPS4_VR_HANDS_ONLY=1`).
+    pub mod_hands_only: bool,
     /// The full VR mode's gun hand, "right" or "left" (`SHADPS4_XR_PAD_HAND`): with "left" the game
     /// plays left-handed and every control and place is mirrored. Without the mode the gun is in the
     /// right hand.
@@ -258,6 +261,7 @@ impl Default for Settings {
             mod_free_turn: false,
             mod_controller_icons: false,
             mod_manual_reload: false,
+            mod_hands_only: false,
             gun_hand: "right".into(),
             dust: false,
             clean_picture: true,
@@ -369,6 +373,7 @@ impl Settings {
             mod_free_turn: self.mod_free_turn,
             mod_controller_icons: self.mod_controller_icons,
             mod_manual_reload: self.mod_manual_reload,
+            mod_hands_only: self.mod_hands_only,
             gun_hand: choice("meta.gunHand.label", "Gun hand", &self.gun_hand, GUN_HANDS)?,
             dust: self.dust,
             clean_picture: self.clean_picture,
@@ -498,6 +503,42 @@ impl Settings {
         !self.scripted_pad && self.mod_manual_reload && self.gun_hand == "left"
     }
 
+    /// How the gun sits in the hand, as the running game reads it (`SHADPS4_XR_GRIP_FILE`, the
+    /// emulator's `PadGrip`): the six grip values in one line.
+    pub fn grip_line(&self) -> String {
+        let g = if self.scripted_pad {
+            [0.0; 6]
+        } else {
+            [self.grip_right, self.grip_up, self.grip_forward, self.grip_pitch, self.grip_yaw, self.grip_roll]
+        };
+        format!("{:.3} {:.3} {:.3} {:.1} {:.1} {:.1}\n", g[0], g[1], g[2], g[3], g[4], g[5])
+    }
+
+    /// The settings with the six values of a grip line the game wrote, as the player tuned them in the
+    /// headset. None for the values they already have, for a line that is not whole and for values
+    /// the launcher would not accept.
+    pub fn with_grip_line(&self, line: &str) -> Option<Settings> {
+        if self.scripted_pad || line == self.grip_line() {
+            return None;
+        }
+        let values: Vec<f64> = line.strip_suffix('\n')?.split(' ').map(str::parse).collect::<Result<_, _>>().ok()?;
+        let [grip_right, grip_up, grip_forward, grip_pitch, grip_yaw, grip_roll] = values[..] else { return None };
+        Settings { grip_right, grip_up, grip_forward, grip_pitch, grip_yaw, grip_roll, ..self.clone() }.normalized().ok()
+    }
+
+    /// The other settings with this one's grip.
+    pub fn grip_onto(&self, other: Settings) -> Settings {
+        Settings {
+            grip_right: self.grip_right,
+            grip_up: self.grip_up,
+            grip_forward: self.grip_forward,
+            grip_pitch: self.grip_pitch,
+            grip_yaw: self.grip_yaw,
+            grip_roll: self.grip_roll,
+            ..other
+        }
+    }
+
     /// Emulator arguments after `-g <eboot>`: `--show-fps` for the FPS counter.
     pub fn extra_args(&self) -> Vec<&'static str> {
         if self.fps_counter { vec!["--show-fps"] } else { Vec::new() }
@@ -541,7 +582,9 @@ impl Settings {
                 "0,0,0".into()
             },
         ));
-        env.push(("SHADPS4_VR_FULL_MODE", if aim && self.mod_manual_reload { "1" } else { "" }.into()));
+        let full = aim && self.mod_manual_reload;
+        env.push(("SHADPS4_VR_FULL_MODE", if full { "1" } else { "" }.into()));
+        env.push(("SHADPS4_VR_HANDS_ONLY", if full && self.mod_hands_only { "1" } else { "" }.into()));
         env.push(("SHADPS4_VR_DUST", if self.dust { "1" } else { "" }.into()));
         env.push(("SHADPS4_XR_BINDINGS", self.bindings()));
         env.push(("SHADPS4_XR_DPAD_SHIFT", self.dpad_shift.clone()));
@@ -1107,6 +1150,43 @@ mod tests {
         let all = Settings { mod_manual_reload: true, dust: true, ..Settings::default() };
         let warm: std::collections::HashMap<_, _> = all.warmup_environment("w.txt").into_iter().collect();
         assert_eq!(names.map(|n| warm[n].as_str()), ["", "1"]);
+    }
+
+    #[test]
+    fn hands_only_counts_with_the_mode_only() {
+        let flag = |s: &Settings| env_map(s)["SHADPS4_VR_HANDS_ONLY"].clone();
+        let hands = Settings { mod_hands_only: true, ..Settings::default() };
+        assert_eq!(flag(&hands), "");
+        let both = Settings { mod_manual_reload: true, ..hands };
+        assert_eq!(flag(&both), "1");
+        assert_eq!(flag(&Settings { mod_hands_only: false, ..both.clone() }), "");
+        // A warm-up round has no headset controllers.
+        let warm: std::collections::HashMap<_, _> = both.warmup_environment("w.txt").into_iter().collect();
+        assert_eq!(warm["SHADPS4_VR_HANDS_ONLY"], "");
+        // Settings of an earlier launcher.
+        assert!(!Settings::from_stored(&json!({"modManualReload": true})).mod_hands_only);
+    }
+
+    #[test]
+    fn the_grip_line_is_what_the_emulator_reads() {
+        assert_eq!(Settings::default().grip_line(), "0.000 0.070 0.300 0.0 0.0 0.0\n");
+        let tuned = Settings { grip_right: -0.012, grip_pitch: -3.5, grip_roll: 90.0, ..Settings::default() };
+        assert_eq!(tuned.grip_line(), "-0.012 0.070 0.300 -3.5 0.0 90.0\n");
+        assert_eq!(Settings { scripted_pad: true, ..tuned.clone() }.grip_line(), "0.000 0.000 0.000 0.0 0.0 0.0\n");
+
+        // And back, tuned in the headset.
+        let plain = Settings { dust: true, ..Settings::default() };
+        let back = plain.with_grip_line(&tuned.grip_line()).unwrap();
+        assert_eq!(back, Settings { dust: true, ..tuned.clone() });
+        assert_eq!(back.grip_line(), tuned.grip_line());
+        assert_eq!(back.with_grip_line(&tuned.grip_line()), None, "nothing new");
+        // Finer than the line tells: the same line is no change, so nothing is rounded behind the player's back.
+        let fine = Settings { grip_up: 0.0704, ..Settings::default() };
+        assert_eq!(fine.with_grip_line(&fine.grip_line()), None);
+        for bad in ["", "0.1 0.1 0.1 1.0 1.0", "0.100 0.070 0.300 0.0 0.0 0.0", "0.900 0.070 0.300 0.0 0.0 0.0\n", "0 0 0 0 0 nan\n", "a b c d e f\n", "0 0 0 0 0 0 0\n"] {
+            assert_eq!(plain.with_grip_line(bad), None, "{bad:?}");
+        }
+        assert_eq!(Settings { scripted_pad: true, ..plain }.with_grip_line(&tuned.grip_line()), None);
     }
 
     #[test]

@@ -370,7 +370,8 @@ code,.code{font-family:var(--mono);font-size:11.5px;color:var(--t2)}
 .b-lic:first-of-type{border-top:0}
 .b-lic span{color:var(--t3);text-align:right}
 .b-app{display:flex;align-items:center;gap:14px;padding:14px 16px}
-.b-app .logo{width:44px;height:44px;border-radius:10px;background:linear-gradient(140deg,var(--cyan),#2f5a64);flex:none}
+/* Larger than its box: the icon's dark edge stays outside. */
+.b-app .logo{width:44px;height:44px;border-radius:10px;background:var(--cyan) center/124% no-repeat;flex:none}
 .b-app b{display:block;font-size:16px;font-weight:800}
 .b-app small{color:var(--t2);font-size:12px}
 .fld.ta{height:auto;padding:8px 9px;width:100%}
@@ -384,3 +385,57 @@ code,.code{font-family:var(--mono);font-size:11.5px;color:var(--t2)}
 .b-two .b-col>*,.b-two>:not(.b-col){break-inside:avoid;margin:0 0 12px}
 .b-two.even .b-rows{flex:none}
 .b-need{margin:0 0 14px}
+
+/* Switches that count only with the one above them. */
+.b-under{margin:2px 0 6px;padding-left:14px;border-left:2px solid var(--ln2)}
+.b-under .b-note{margin:8px 0 2px}
+
+/* The Controllers screen with the full VR controls: the drawing, its map, the folded calibration. */
+.b-ctl{display:flex;flex-direction:column;gap:12px;margin-top:22px}
+.b-ctl-two{display:grid;grid-template-columns:1fr 1fr;gap:0 32px}
+.b-ctl-two .row{border-top:0}
+.b-ctl-map{display:grid;grid-template-columns:348px minmax(0,1fr);gap:28px;padding:10px 16px 14px}
+.b-ctl h6{padding:8px 0 6px;display:flex;align-items:center;gap:8px}
+.b-ctl-side{position:sticky;top:12px;align-self:start}
+.b-ctl-pic{display:block;width:100%;margin:4px 0 6px}
+.b-ctl-pic .bd{fill:var(--s2);stroke:var(--ln2);stroke-width:1.5}
+.b-ctl-pic .fc{fill:#1d1d22}
+.b-ctl-pic .pt *{transition:fill .12s,stroke .12s}
+.b-ctl-pic .pt :is(circle,rect,path){fill:var(--s3);stroke:var(--c);stroke-width:1.6}
+.b-ctl-pic .pt .in{fill:var(--s2);stroke:rgba(255,255,255,.16)}
+.b-ctl-pic .pt .ln{fill:none;stroke:var(--t2);stroke-width:1.4;stroke-linecap:round}
+.b-ctl-pic .pt text{fill:var(--tx);font:650 12px var(--sans);text-anchor:middle}
+.b-ctl-pic .tg{fill:var(--t3);font:600 11px var(--sans)}
+.b-ctl-pic .ld{stroke:var(--ln2);stroke-width:1.2;fill:none}
+.b-ctl .g{--c:var(--coral)} .b-ctl .f{--c:#63adbd}
+.b-ctl-pic .pt.hi :is(circle,rect,path):not(.in):not(.ln){fill:var(--c);stroke:var(--c)}
+.b-ctl-pic .pt.hi text{fill:#0b0b0d} .b-ctl-pic .pt.hi .ln{stroke:#0b0b0d}
+.b-ctl-dot{width:8px;height:8px;border-radius:50%;background:var(--c,var(--t3))}
+.b-ctl-l{display:grid;grid-template-columns:124px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:34px;padding:5px 8px;margin:0 -8px;border-radius:7px}
+.b-ctl-l:hover,.b-ctl-l.hi{background:rgba(255,255,255,.05)}
+/* Lines lit one after the other are one block: rounded at its ends only. */
+.b-ctl-l.hi+.b-ctl-l.hi{border-top-left-radius:0;border-top-right-radius:0}
+.b-ctl-l.hi:has(+.b-ctl-l.hi){border-bottom-left-radius:0;border-bottom-right-radius:0}
+.b-ctl-l kbd{justify-self:start;color:var(--tx);line-height:18px}
+.b-ctl-l b{font-weight:600;font-size:13px}
+.b-ctl-l small{display:block;color:var(--t3);font-size:12px;line-height:1.35}
+.b-ctl-list h6:not(:first-child){margin-top:10px;border-top:1px solid var(--ln);padding-top:14px}
+.b-ctl-cal{padding:0}
+.b-main:has(.b-save) .b-ctl-cal{scroll-margin-bottom:72px}
+.b-ctl-sum{display:flex;align-items:center;gap:14px;width:100%;padding:14px 16px;background:none;border:0;text-align:left;color:var(--tx)}
+.b-ctl-sum>span:nth-child(2){flex:1}
+.b-ctl-sum .ic{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:rgba(var(--acc-a),.16);color:#63adbd}
+.b-ctl-sum b{font-size:13px;font-weight:650;margin-right:8px} .b-ctl-sum small{display:block;margin-top:3px;color:var(--t2);font-size:12px;line-height:1.45}
+.b-ctl-sum>.i{color:var(--t3);transition:transform .15s} .b-ctl-cal.open .b-ctl-sum>.i{transform:rotate(180deg)}
+.b-ctl-grip{padding:0 16px 8px;border-top:1px solid var(--ln)}
+
+/* A small or enlarged screen (Windows at 125% or more): Play is always in view, the menu gives way. */
+.b-side{overflow:hidden}
+.b-nav{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--s3) transparent}
+.b-nav>*,.b-mh,.b-foot{flex:none}
+.b-foot{padding-top:8px}
+.b-dlg{max-height:calc(100vh - 32px);overflow-y:auto}
+@media (max-height:870px){.b-nav button{height:32px}.b-nav h6{padding-top:8px}.b-fi:nth-of-type(n+3){display:none}}
+@media (max-height:795px){.b-nav{gap:2px}.b-nav button{height:31px}.b-body{padding:18px 24px 16px}}
+@media (max-height:745px){.b-fon{display:none}}
+@media (max-width:1120px){.b-body{grid-template-columns:212px minmax(0,1fr);gap:22px}.b-ctl-map{grid-template-columns:270px minmax(0,1fr);gap:20px}}

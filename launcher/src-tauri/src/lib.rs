@@ -125,6 +125,30 @@ fn show_window(app: &AppHandle) {
     }
 }
 
+/// The window opens as large as the design wants it; a small screen, or one that Windows enlarges
+/// (a TV at 150 %), has less room than that beside the taskbar and would hide its lower part.
+fn fit_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let Some(monitor) = window.current_monitor()? else { return Ok(()) };
+    let (inner, outer) = (window.inner_size()?, window.outer_size()?);
+    let frame = (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height));
+    let area = monitor.work_area();
+    if let Some((w, h)) = fitted((inner.width, inner.height), frame, (area.size.width, area.size.height)) {
+        let left = |room: u32, taken: u32| (room.saturating_sub(taken) / 2) as i32;
+        window.set_size(tauri::PhysicalSize::new(w, h))?;
+        window.set_position(tauri::PhysicalPosition::new(
+            area.position.x + left(area.size.width, w + frame.0),
+            area.position.y + left(area.size.height, h + frame.1),
+        ))?;
+    }
+    Ok(())
+}
+
+/// The size of the window's content that fits the work area with its frame, or None when it already does.
+fn fitted(inner: (u32, u32), frame: (u32, u32), area: (u32, u32)) -> Option<(u32, u32)> {
+    let size = (inner.0.min(area.0.saturating_sub(frame.0)), inner.1.min(area.1.saturating_sub(frame.1)));
+    (size != inner).then_some(size)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -135,6 +159,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = fit_window(&window);
+            }
             let data = app.path().app_local_data_dir()?;
             let resources = app.path().resource_dir().ok();
             app.manage(AppState {
@@ -228,4 +255,23 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitted;
+
+    #[test]
+    fn the_window_fits_the_screen() {
+        // Full HD without the taskbar (48 points at every scale), the window as Windows opens it: 1200x800 points.
+        let at = |scale: f64| {
+            let px = |v: f64| (v * scale).round() as u32;
+            fitted((px(1200.0), px(800.0)), (px(16.0), px(39.0)), (1920, 1080 - px(48.0)))
+        };
+        assert_eq!(at(1.0), None);
+        assert_eq!(at(1.25), Some((1500, 971)));
+        assert_eq!(at(1.5), Some((1800, 949)));
+        assert_eq!(at(1.75), Some((1892, 928)));
+        assert_eq!(fitted((10, 10), (20, 20), (5, 5)), Some((0, 0)));
+    }
 }

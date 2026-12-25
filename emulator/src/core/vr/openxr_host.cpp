@@ -36,6 +36,7 @@
 #include "core/libraries/move/move.h"
 #include "core/vr/reload_driver.h"
 #include "core/vr/two_hand_aim.h"
+#include "imgui/invitation_prompt_layer.h"
 #include "input/controller.h"
 #include "input/headset_bindings.h"
 #include "input/pad_gestures.h"
@@ -53,6 +54,7 @@
 #include <openxr/openxr_platform.h>
 
 #include "core/vr/openxr_view.h"
+#include "core/vr/grip_tuner.h"
 #include "core/vr/picture_probe.h"
 
 namespace Core::Vr {
@@ -452,6 +454,10 @@ struct OpenXrHost::Impl {
     int pad_hand{1};
     XrVector3f pad_offset{};
     Quat pad_rotation{};
+    // The six values the two above are worked out from (see PadGrip), and what changes them during
+    // the game: the launcher, or the player on the panel in the headset.
+    PadGrip pad_grip{};
+    GripTuner grip_tuner;
     // The full VR mode (SHADPS4_VR_FULL_MODE=1): the fixed controls of FullVr in place of the
     // bindings, and the manual reload: square (B) is pressed only once the other hand has changed
     // the magazine, and is the magazine release meanwhile.
@@ -461,6 +467,7 @@ struct OpenXrHost::Impl {
     bool scheme_was{};
     // The chest's heading, the gun hand's hold on the gun, and what that gave this update.
     FullVr::Facing facing;
+    u32 facing_resets{};
     FullVr::GunHold gun_hold;
     FullVr::GunHold::Result gun{};
     // The gun is where GunHold puts it (in a match): this is where it hangs, as the game is told.
@@ -529,7 +536,6 @@ struct OpenXrHost::Impl {
     int pad_source{};
     bool controllers_used{};
     bool controller_tracked{};
-    bool view_reset_held{};
     Libraries::Pad::OrbisPadButtonDataOffset sent_buttons{};
     std::array<int, 6> sent_axes{128, 128, 128, 128, 0, 0};
     bool sent_touch{};
@@ -1160,7 +1166,7 @@ struct OpenXrHost::Impl {
         }
         controllers_used = false;
         controller_tracked = false;
-        view_reset_held = false;
+        grip_tuner.LetGo();
         sent_buttons = {};
         sent_axes = {128, 128, 128, 128, 0, 0};
         sent_touch = false;
@@ -1197,6 +1203,8 @@ struct OpenXrHost::Impl {
             return;
         }
         actions_synced = true;
+        grip_tuner.Follow(std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
+        TakeGrip();
         if (!use_controllers) {
             // Only where they are is of interest (see UpdatePad).
             return;
@@ -1287,21 +1295,21 @@ struct OpenXrHost::Impl {
                 buttons |= button;
             }
         };
-        const bool right_a = pressed(act_cross);
-        const bool right_b = pressed(act_square);
+        bool right_a = pressed(act_cross);
+        bool right_b = pressed(act_square);
         // The left controller's two buttons together are not what they are bound to: they blow
         // into the microphone, for as long as they are held (Input::SetBlowing).
-        const bool left_x = pressed(act_circle);
-        const bool left_y = pressed(act_triangle);
+        bool left_x = pressed(act_circle);
+        bool left_y = pressed(act_triangle);
         const bool blow = !gamepad_layout && left_x && left_y;
-        const bool menu = pressed(act_options);
-        const bool left_stick_in = pressed(act_l3);
-        const bool right_stick_in = pressed(act_finger_press);
+        bool menu = pressed(act_options);
+        bool left_stick_in = pressed(act_l3);
+        bool right_stick_in = pressed(act_finger_press);
         float left_grip = std::max(pulled(act_l1), pad_hand == 0 ? 0.0f : test_grip);
         float right_grip = std::max(pulled(act_r1), pad_hand == 0 ? test_grip : 0.0f);
-        const float left_trigger = pulled(act_l2);
-        const float right_trigger = pulled(act_r2);
-        const XrVector2f move = stick(act_move);
+        float left_trigger = pulled(act_l2);
+        float right_trigger = pulled(act_r2);
+        XrVector2f move = stick(act_move);
         XrVector2f finger = stick(act_finger);
         if (test_flick != 0.0f) {
             finger.x = test_flick;
@@ -1328,6 +1336,8 @@ struct OpenXrHost::Impl {
         const bool used = (in_use & ~controllers_in_use) != 0;
         controllers_in_use = in_use;
         if (!Input::FirstPadSource().Update(seconds, gamepad, used)) {
+            grip_tuner.Cancel();
+            TakeGrip();
             ReleaseControllers("the gamepad on the PC was used");
             ApplyRumble(false);
             // A PS VR Aim plays (19 Dec): the right controller strapped to it still says where
@@ -1385,15 +1395,34 @@ struct OpenXrHost::Impl {
             }
         }
 
-        // Both sticks pressed in is not something a game is played with: it resets the view,
-        // which a gamepad's OPTIONS button does when held and which the headset's own menu
-        // button may not be free for.
-        const bool view_reset = left_stick_in && right_stick_in;
-        if (view_reset && !view_reset_held) {
+        // Both sticks pressed in is not something a game is played with: let go, it resets the
+        // view, which a gamepad's OPTIONS button does when held and which the headset's own menu
+        // button may not be free for; held, it opens the calibration of the gun (GripTuner).
+        const GripTuner::Output tuning =
+            grip_tuner.Update(seconds, {.left_click = left_stick_in,
+                                        .right_click = right_stick_in,
+                                        .left_x = move.x,
+                                        .left_y = move.y,
+                                        .right_x = finger.x,
+                                        .right_y = finger.y,
+                                        .a = right_a || test_press,
+                                        .b = right_b,
+                                        .menu = menu});
+        TakeGrip();
+        if (tuning.reset_view) {
             LOG_INFO(Core_Vr, "Both sticks pressed in: view reset");
             Runtime::Instance().RequestRecenter();
+            ImGui::InvitationPrompt::ShowNotice("View reset.", 2.5);
         }
-        view_reset_held = view_reset;
+        if (tuning.takes_clicks || tuning.takes_controls) {
+            left_stick_in = right_stick_in = false;
+        }
+        if (tuning.takes_controls) {
+            // (The grips stay: one of them holds the gun that is being looked at. See below.)
+            right_a = right_b = left_x = left_y = menu = test_press = false;
+            left_trigger = right_trigger = 0.0f;
+            move = finger = {};
+        }
 
         // Which input is which of the gamepad's buttons, and its directional buttons, which
         // the headset's controllers have none of (see Input::HeadsetBindings). In the full VR mode
@@ -1401,6 +1430,9 @@ struct OpenXrHost::Impl {
         // Outside a match and the death cam (menus, lobby, loadout) the classic bindings play.
         const FullVr::Game game = full_mode ? Libraries::Move::ModeGame() : FullVr::Game{};
         const bool mode_controls = full_mode && gamepad_layout && FullVr::SchemeApplies(game);
+        if (tuning.takes_controls && !mode_controls) {
+            left_grip = right_grip = 0.0f; // buttons like any other here
+        }
         if (mode_controls != scheme_was) {
             scheme_was = mode_controls;
             full_vr.Reset();
@@ -1454,8 +1486,6 @@ struct OpenXrHost::Impl {
         const bool walk_click = by_hand.walk_click;
         if (mode_controls) {
             FullVr::Controls in = by_hand.controls;
-            in.left_stick_click = in.left_stick_click && !view_reset;
-            in.right_stick_click = in.right_stick_click && !view_reset;
             Libraries::Move::SetHandSqueeze(in.other_grip, in.gun_grip);
             const int other = 1 - pad_hand;
             FullVr::Hands hands;
@@ -1470,6 +1500,12 @@ struct OpenXrHost::Impl {
                     (seen.locationFlags & Valid) == Valid) {
                     const XrQuaternionf& o = seen.pose.orientation;
                     const Quat turn = Normalize(Quat{o.x, o.y, o.z, o.w});
+                    if (const u32 resets = Runtime::Instance().ViewResets();
+                        resets != facing_resets) {
+                        // The places on the body come round with the view.
+                        facing_resets = resets;
+                        facing.Reset();
+                    }
                     const float chest = facing.Update(seconds, turn);
                     chest_yaw = chest;
                     body = FullVr::BodyPlaces::From(
@@ -1545,8 +1581,13 @@ struct OpenXrHost::Impl {
             const bool pistol = game.weapon >= 0 && game.weapon == game.pistol;
             const std::optional<Pose> raw_pad = LocateRawPad(time);
             if (gun.held && other_at && gun_at && raw_pad) {
+                // (Tuned, the gun is not where the standard grip has it, and the free hand is.)
+                Vec3 gun_from = *gun_at;
+                if (float shift[3]; Libraries::Move::TunedGunShift(shift)) {
+                    gun_from = FullVr::Plus(gun_from, Vec3{shift[0], shift[1], shift[2]});
+                }
                 hands.other_front_distance = FullVr::FrontGrip::Distance(
-                    *other_at, *gun_at, Rotate(Steered(*raw_pad).orientation, {0.0f, 0.0f, -1.0f}),
+                    *other_at, gun_from, Rotate(Steered(*raw_pad).orientation, {0.0f, 0.0f, -1.0f}),
                     pistol);
             }
             // (In the free hand's wider reach into a slot, the gun's front grip under the hand
@@ -1702,8 +1743,8 @@ struct OpenXrHost::Impl {
             set(In::RightGrip, right_grip);
             set(In::LeftTrigger, left_trigger);
             set(In::RightTrigger, right_trigger);
-            set(In::LeftStick, held(left_stick_in && !view_reset));
-            set(In::RightStick, held(right_stick_in && !view_reset));
+            set(In::LeftStick, held(left_stick_in));
+            set(In::RightStick, held(right_stick_in));
             set(In::Menu, held(menu && (withheld & Invite::Menu) == 0));
             inputs.stick_x = finger.x;
             inputs.stick_y = finger.y;
@@ -1985,7 +2026,7 @@ struct OpenXrHost::Impl {
             dragged = stick_finger.Update(seconds, finger.x, -finger.y);
         }
         const bool swiping = made.down || dragged.down;
-        const bool touch = !gamepad_layout && (swiping || (right_stick_in && !view_reset));
+        const bool touch = !gamepad_layout && (swiping || right_stick_in);
         const float touch_x = made.down ? made.x : dragged.down ? dragged.x : 0.5f;
         const float touch_y = made.down ? made.y : dragged.down ? dragged.y : 0.5f;
         if (buttons != sent_buttons || axes != sent_axes || touch != sent_touch ||
@@ -2723,13 +2764,32 @@ struct OpenXrHost::Impl {
         }
         const XrQuaternionf& o = gun.pose.orientation;
         const Vec3 barrel = Core::Vr::Rotate(Quat{o.x, o.y, o.z, o.w}, Vec3{0.0f, 0.0f, -0.45f});
-        const float tx = other->x - gun.pose.position.x, ty = other->y - gun.pose.position.y,
-                    tz = other->z - gun.pose.position.z;
+        float shift[3]{};
+        if (!Libraries::Move::TunedGunShift(shift)) {
+            shift[0] = shift[1] = shift[2] = 0.0f;
+        }
+        const float tx = other->x - gun.pose.position.x - shift[0],
+                    ty = other->y - gun.pose.position.y - shift[1],
+                    tz = other->z - gun.pose.position.z - shift[2];
         const float bb = barrel.x * barrel.x + barrel.y * barrel.y + barrel.z * barrel.z;
         const float t =
             std::clamp((tx * barrel.x + ty * barrel.y + tz * barrel.z) / bb, 0.0f, 1.0f);
         const float dx = tx - t * barrel.x, dy = ty - t * barrel.y, dz = tz - t * barrel.z;
         return dx * dx + dy * dy + dz * dz < 0.12f * 0.12f;
+    }
+
+    void SetGrip(const PadGrip& grip) {
+        pad_grip = grip;
+        const Vec3 offset = grip.Offset();
+        pad_offset = {offset.x, offset.y, offset.z};
+        pad_rotation = grip.Rotation();
+        Libraries::Move::SetGunInHand(grip.To(StandardGrip));
+    }
+
+    void TakeGrip() {
+        if (const PadGrip& now = grip_tuner.Grip(); !(now == pad_grip)) {
+            SetGrip(now);
+        }
     }
 
     /// The gun hand's controller as the game is told it: SHADPS4_XR_PAD_ROTATION turns the gamepad
@@ -3704,27 +3764,28 @@ bool OpenXrHost::Connect() {
         const char* shift = std::getenv("SHADPS4_XR_DPAD_SHIFT");
         impl->bindings = Input::HeadsetBindings::Parse(list ? list : "", shift ? shift : "");
     }
-    if (const char* offset = std::getenv("SHADPS4_XR_PAD_OFFSET"); offset != nullptr) {
-        // Metres to the right, up and towards the player.
-        XrVector3f value{};
-        if (std::sscanf(offset, "%f,%f,%f", &value.x, &value.y, &value.z) == 3) {
-            impl->pad_offset = value;
+    {
+        // Metres to the right, up and towards the player; degrees muzzle up, muzzle to the right,
+        // clockwise as seen from behind.
+        PadGrip grip;
+        float back = 0.0f;
+        const char* offset = std::getenv("SHADPS4_XR_PAD_OFFSET");
+        if (offset != nullptr &&
+            std::sscanf(offset, "%f,%f,%f", &grip.right, &grip.up, &back) == 3) {
+            grip.forward = -back;
+        } else {
+            grip = {};
         }
-    }
-    if (const char* rotation = std::getenv("SHADPS4_XR_PAD_ROTATION"); rotation != nullptr) {
-        // Degrees: muzzle up, muzzle to the right, clockwise as seen from behind.
-        float pitch = 0.0f, yaw = 0.0f, roll = 0.0f;
-        if (std::sscanf(rotation, "%f,%f,%f", &pitch, &yaw, &roll) == 3) {
-            constexpr float ToRadians = 3.14159265f / 180.0f;
-            const auto about = [](float x, float y, float z, float angle) {
-                const float s = std::sin(angle * 0.5f);
-                return Quat{x * s, y * s, z * s, std::cos(angle * 0.5f)};
-            };
-            impl->pad_rotation =
-                Normalize(Multiply(Multiply(about(0.0f, 1.0f, 0.0f, -yaw * ToRadians),
-                                            about(1.0f, 0.0f, 0.0f, pitch * ToRadians)),
-                                   about(0.0f, 0.0f, 1.0f, -roll * ToRadians)));
+        PadGrip turn;
+        const char* rotation = std::getenv("SHADPS4_XR_PAD_ROTATION");
+        if (rotation != nullptr &&
+            std::sscanf(rotation, "%f,%f,%f", &turn.pitch, &turn.yaw, &turn.roll) == 3) {
+            grip.pitch = turn.pitch;
+            grip.yaw = turn.yaw;
+            grip.roll = turn.roll;
         }
+        impl->SetGrip(grip);
+        impl->grip_tuner.Start(grip);
     }
     if (impl->full_mode) {
         ManualReload::Settings reload;

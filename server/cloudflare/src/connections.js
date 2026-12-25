@@ -15,6 +15,12 @@ export const AWAY_SECONDS = 45;
 // remembers when; one silent for this long is gone, whatever the network says.
 export const SILENT_SECONDS = 35;
 const CHECK_SECONDS = 20;
+// The launcher cannot come back, but while its dead connection counts as open its account is taken
+// and a sign-in from another address refused (a VPN switched on): the network may need more than an
+// hour to notice. It is asked for a PING this often (ClientFeature.Pings).
+export const LAUNCHER_PING_SECONDS = 30;
+export const LAUNCHER_SILENT_SECONDS = 90;
+const LAUNCHER_CHECK_SECONDS = 30;
 export const PING = "ping";
 export const PONG = "pong";
 
@@ -68,6 +74,7 @@ const NOT_KEPT = new Set([Notification.RoomEvent, Notification.PeerAddress, Noti
 
 const encoder = new TextEncoder();
 const canResume = (session) => ((session.features ?? 0) & ClientFeature.Resume) !== 0;
+export const pings = (session) => !canResume(session) && ((session.features ?? 0) & ClientFeature.Pings) !== 0;
 
 // Left out of the kept copy: it changes at every relay list and is worth nothing a minute later.
 const keptCopy = (session) => JSON.stringify({ ...session, relayConfirmedAt: 0 });
@@ -140,7 +147,10 @@ export class Connections {
     // A session just signed in: its token, or "" for a client that cannot come back.
     start(session) {
         this.forget(session.userId);
-        if (!canResume(session)) return "";
+        if (!canResume(session)) {
+            if (pings(session)) this.schedule();
+            return "";
+        }
         const token = randomAlphanumeric(TOKEN_LENGTH);
         const copy = keptCopy(session);
         this.sql.exec("INSERT INTO kept_session(user_id, token, session, away_until) VALUES(?, ?, ?, 0)", session.userId, token, copy);
@@ -255,16 +265,19 @@ export class Connections {
     silent(now = Date.now()) {
         return this.ctx.getWebSockets().filter((ws) => {
             const s = getSession(ws);
-            if (!s.authenticated || !canResume(s)) return false;
+            const allowed = canResume(s) ? SILENT_SECONDS : pings(s) ? LAUNCHER_SILENT_SECONDS : 0;
+            if (!s.authenticated || allowed === 0) return false;
             const heard = Math.max((s.connected ?? 0) * 1000, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0);
-            return now - heard > SILENT_SECONDS * 1000;
+            return now - heard > allowed * 1000;
         });
     }
 
     // Sets the object's alarm for the next thing to check, unless one comes sooner.
     schedule(now = Date.now()) {
         const times = [...this.away.values()].map((c) => (c.lost ? now : c.until));
-        if (this.ctx.getWebSockets().some((ws) => canResume(getSession(ws)))) times.push(now + CHECK_SECONDS * 1000);
+        const open = this.ctx.getWebSockets().map(getSession);
+        if (open.some(canResume)) times.push(now + CHECK_SECONDS * 1000);
+        else if (open.some(pings)) times.push(now + LAUNCHER_CHECK_SECONDS * 1000);
         if (times.length === 0) return;
         const at = Math.max(now, Math.min(...times));
         this.ctx.waitUntil(

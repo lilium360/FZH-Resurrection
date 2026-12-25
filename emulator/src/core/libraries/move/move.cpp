@@ -15,8 +15,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,6 +26,7 @@
 #include <intrin.h>
 #include <windows.h>
 #endif
+#include "core/vr/hands_only.h"
 #include "core/vr/vr_cues.h"
 #include "core/vr/vr_runtime.h"
 #include <string_view>
@@ -46,8 +49,11 @@ std::FILE* OpenTuningFile(const char* name, const char* mode) {
 // - SHADPS4_VR_FULL_MODE: the full VR mode. The visible left arm follows the left controller (a
 //   Move controller is then said to be connected, standing still: the left controller, see
 //   vr_tracker.cpp), reloading is by hand and equipment is taken from the body and thrown from the
-//   hand (the hands are watched in openxr_host.cpp, the controls are full_vr_controls.h), and
-//   the view is raised when looking down (vr_runtime.cpp).
+//   hand (the hands are watched in openxr_host.cpp, the controls are full_vr_controls.h),
+//   the view is raised when looking down (vr_runtime.cpp), and the player sees their own body face
+//   the way their chest does rather than half way to the gun (BodyForward).
+// - SHADPS4_VR_HANDS_ONLY: with the full VR mode, only the hands and wrists of the player's body are
+//   drawn (core/vr/hands_only.h).
 // - SHADPS4_VR_DUST: floating dust round the player.
 static bool EnvOn(const char* name) {
     const char* value = std::getenv(name);
@@ -65,6 +71,11 @@ bool GunHandRight() {
         return hand == nullptr || (hand[0] != 'l' && hand[0] != 'L');
     }();
     return right;
+}
+
+static bool HandsOnlyWanted() {
+    static const bool on = FullModeWanted() && EnvOn("SHADPS4_VR_HANDS_ONLY");
+    return on;
 }
 
 static bool DustWanted() {
@@ -315,6 +326,34 @@ static constexpr s32 ThrowMagic = 0x7FC0DE05;
 static constexpr u64 ThrowCave = 0x804b7c140ULL;
 static constexpr u64 ThrowTarget = 0x8039ea990ULL;
 
+// The way the body faces: the game takes it between the gun hand (0.65) and the gaze (0.35) once a
+// frame, for the character played here only (0x35d6ce0), and keeps it as a heading in the world
+// (pawn +0x1198), which the body's mesh is then turned to. The jump to that function (0x3814c69)
+// goes to a cave that calls it and then hands us the pawn, for BodyForward.
+// That heading also goes to the other players, who turn their copy of the body to it: it is left as
+// it is, and the three places that read it to turn the body and the legs take ours instead, for
+// the pawn in g_body_drawn. While the game works its own out, there is none.
+static constexpr s32 BodyTurnMagic = 0x7FC0DE08;
+static constexpr u64 BodyTurnSite = 0x803814c69ULL;
+static constexpr u64 BodyTurnFunction = 0x8035d6ce0ULL;
+static constexpr u64 BodyTurnCave = 0x804b7c480ULL;
+static constexpr u32 BodyHeading = 0x1198;
+struct BodyDrawn {
+    u64 pawn{}; // 0: every body as the game has it
+    float yaw{};
+};
+static BodyDrawn g_body_drawn{};
+static constexpr u64 BodyAheadSite = 0x8035c4282ULL; // vmovss xmm0, [rbx+0x1198]
+static constexpr u64 BodyRightSite = 0x8035c4482ULL; // the same
+static constexpr u64 BodyLegsSite = 0x803810436ULL;  // vaddss xmm0, xmm0, [r12+0x1198]
+static constexpr u64 BodyReadCaves = 0x804b7c500ULL; // one each, 0x40 apart
+// The bones a mesh is drawn with: the function that works them out (0x23ba570: the matrices, the
+// component, the model's resource, ...) ends in a cave that hands us the matrices and the
+// component, for HandsOnly. Bones a shot is tested against come from elsewhere.
+static constexpr s32 BonesMagic = 0x7FC0DE09;
+static constexpr u64 BonesSite = 0x8023ba6b7ULL;
+static constexpr u64 BonesCave = 0x804b7c4c0ULL;
+
 // Unreal's FRotator (pitch, yaw, roll in degrees) to its FQuat.
 static Core::Vr::Quat FromRotator(float pitch, float yaw, float roll) {
     const float k = 3.14159265f / 360.0f;
@@ -347,6 +386,116 @@ static bool WriteCode(u64 address, const u8* bytes, size_t size) {
     std::memcpy(at, bytes, size);
     VirtualProtect(at, size, old, &old);
     return true;
+}
+
+// The two hooks of the player's own body, each on its own: what the other finds does not matter.
+static void InstallBodyHooks() {
+    const auto spare = [](u64 at, size_t size) {
+        const u8* bytes = reinterpret_cast<const u8*>(at);
+        return std::all_of(bytes, bytes + size, [](u8 b) { return b == 0; });
+    };
+    const auto distance = [](u64 from_end, u64 to) { return static_cast<s32>(to - from_end); };
+    if (FullModeWanted()) {
+        u8 expected[5]{0xE9};
+        const s32 was = distance(BodyTurnSite + 5, BodyTurnFunction);
+        std::memcpy(&expected[1], &was, 4);
+        const u64 drawn = reinterpret_cast<u64>(&g_body_drawn);
+        u8 cave[]{0x48, 0xB8, 0,    0, 0, 0, 0, 0, 0, 0, // mov rax, &g_body_drawn
+                  0x48, 0xC7, 0x00, 0, 0, 0, 0,          // mov qword [rax], 0
+                  0x53,                                  // push rbx
+                  0x48, 0x89, 0xFB,                      // mov rbx, rdi (the pawn)
+                  0xE8, 0,    0,    0, 0,                // call the game's function
+                  0x48, 0x89, 0xDE,                      // mov rsi, rbx
+                  0xBF, 0,    0,    0, 0,                // mov edi, BodyTurnMagic
+                  0xE8, 0,    0,    0, 0,                // call sceMoveGetDeviceInfo
+                  0x5B,                                  // pop rbx
+                  0xC3};                                 // ret
+        const s32 to_game = distance(BodyTurnCave + 26, BodyTurnFunction);
+        const s32 to_us = distance(BodyTurnCave + 39, DeviceInfoStub);
+        std::memcpy(&cave[2], &drawn, 8);
+        std::memcpy(&cave[22], &to_game, 4);
+        std::memcpy(&cave[30], &BodyTurnMagic, 4);
+        std::memcpy(&cave[35], &to_us, 4);
+        u8 jump[5]{0xE9};
+        const s32 to_cave = distance(BodyTurnSite + 5, BodyTurnCave);
+        std::memcpy(&jump[1], &to_cave, 4);
+
+        // The reads: the pawn's register is compared with g_body_drawn.
+        struct Read {
+            u64 site;
+            std::vector<u8> original;
+            std::array<u8, 3> compare; // cmp <pawn>, [rax]
+            std::array<u8, 5> ours;    // the original with [rax+8]
+        };
+        const std::vector<u8> load{0xC5, 0xFA, 0x10, 0x83, 0x98, 0x11, 0x00, 0x00};
+        const std::vector<u8> add{0xC4, 0xC1, 0x7A, 0x58, 0x84, 0x24, 0x98, 0x11, 0x00, 0x00};
+        const std::array<Read, 3> reads{{
+            {BodyAheadSite, load, {0x48, 0x3B, 0x18}, {0xC5, 0xFA, 0x10, 0x40, 0x08}},
+            {BodyRightSite, load, {0x48, 0x3B, 0x18}, {0xC5, 0xFA, 0x10, 0x40, 0x08}},
+            {BodyLegsSite, add, {0x4C, 0x3B, 0x20}, {0xC5, 0xFA, 0x58, 0x40, 0x08}},
+        }};
+        bool fits = std::memcmp(reinterpret_cast<const u8*>(BodyTurnSite), expected, 5) == 0 &&
+                    spare(BodyTurnCave, sizeof(cave)) && spare(BodyReadCaves, 0x40 * reads.size());
+        for (const Read& read : reads) {
+            fits = fits && std::memcmp(reinterpret_cast<const u8*>(read.site),
+                                       read.original.data(), read.original.size()) == 0;
+        }
+        bool done = fits && WriteCode(BodyTurnCave, cave, sizeof(cave));
+        for (size_t i = 0; done && i < reads.size(); ++i) {
+            const Read& read = reads[i];
+            const u64 at = BodyReadCaves + 0x40 * i;
+            std::vector<u8> code{0x50, 0x48, 0xB8}; // push rax; mov rax, &g_body_drawn
+            const auto put = [&code](const auto& bytes) {
+                code.insert(code.end(), std::begin(bytes), std::end(bytes));
+            };
+            put(std::span{reinterpret_cast<const u8*>(&drawn), 8});
+            put(read.compare);
+            put(std::array<u8, 2>{0x75, 0x07}); // jne to the original
+            put(read.ours);
+            put(std::array<u8, 2>{0xEB, static_cast<u8>(read.original.size())}); // jmp past it
+            put(read.original);
+            put(std::array<u8, 2>{0x58, 0xE9}); // pop rax; jmp back
+            const s32 back = distance(at + code.size() + 4, read.site + read.original.size());
+            put(std::span{reinterpret_cast<const u8*>(&back), 4});
+            std::vector<u8> there(read.original.size(), 0x90);
+            there[0] = 0xE9;
+            const s32 out = distance(read.site + 5, at);
+            std::memcpy(&there[1], &out, 4);
+            done = WriteCode(at, code.data(), code.size()) &&
+                   WriteCode(read.site, there.data(), there.size());
+        }
+        // Last: until then nothing is in g_body_drawn, and the reads find the game's own.
+        done = done && WriteCode(BodyTurnSite, jump, sizeof(jump));
+        LOG_INFO(Lib_Move, "Body forward: {}",
+                 done ? "hooked" : "the title's code is not as expected, not hooked");
+    }
+    if (HandsOnlyWanted()) {
+        static constexpr u8 Expected[7]{0x48, 0x83, 0xC4, 0x58, 0x5B, 0x41, 0x5C};
+        u8 cave[]{0x48, 0x89, 0xDE,                         // mov rsi, rbx (the matrices)
+                  0x49, 0x8D, 0x96, 0x08, 0xF9, 0xFF, 0xFF, // lea rdx, [r14-0x6f8] (component)
+                  0xBF, 0,    0,    0,    0,                // mov edi, BonesMagic
+                  0xE8, 0,    0,    0,    0,                // call sceMoveGetDeviceInfo
+                  0x48, 0x83, 0xC4, 0x58,                   // add rsp, 0x58 (original)
+                  0x5B,                                     // pop rbx (original)
+                  0x41, 0x5C,                               // pop r12 (original)
+                  0xE9, 0,    0,    0,    0};               // back
+        const s32 to_us = distance(BonesCave + 20, DeviceInfoStub);
+        const s32 back = distance(BonesCave + sizeof(cave), BonesSite + sizeof(Expected));
+        std::memcpy(&cave[11], &BonesMagic, 4);
+        std::memcpy(&cave[16], &to_us, 4);
+        std::memcpy(&cave[sizeof(cave) - 4], &back, 4);
+        u8 jump[7]{0xE9, 0, 0, 0, 0, 0x90, 0x90};
+        const s32 to_cave = distance(BonesSite + 5, BonesCave);
+        std::memcpy(&jump[1], &to_cave, 4);
+        const bool fits = std::memcmp(reinterpret_cast<const u8*>(BonesSite), Expected,
+                                      sizeof(Expected)) == 0 &&
+                          spare(BonesCave, sizeof(cave));
+        const bool done = fits && WriteCode(BonesCave, cave, sizeof(cave)) &&
+                          WriteCode(BonesSite, jump, sizeof(jump));
+        LOG_INFO(Lib_Move, "Hands only: {}",
+                 done ? "hooked" : "the title's code is not as expected, not hooked");
+    }
+    FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
 }
 
 static void InstallArmPatch() {
@@ -442,6 +591,7 @@ static void InstallArmPatch() {
     if (!mode) {
         return;
     }
+    InstallBodyHooks();
 
     // The grenade throw spot hook (see GrenadeMagic).
     static constexpr u8 SpotStore[8]{0xC5, 0xF8, 0x11, 0x83, 0xA0, 0x18, 0x00, 0x00};
@@ -1489,7 +1639,8 @@ struct SpaceMap {
     Core::Vr::Quat head_rot{0.0f, 0.0f, 0.0f, 1.0f};
     Core::Vr::Vec3 gun{};
     Core::Vr::Quat gun_rot{0.0f, 0.0f, 0.0f, 1.0f};
-    Core::Vr::Vec3 gun_ue{}; // the game's gun hand, in the same space as head_ue
+    Core::Vr::Vec3 hang_ue{}; // what the free hand hangs from (PlaceFreeArm), in head_ue's space
+    s64 at_ms{};             // when it was set (RackNowMs)
 };
 static SpaceMap g_map{};
 static std::mutex g_rack_spot_mutex;
@@ -1513,7 +1664,7 @@ bool RackPartSpot(float out[3], float axis[3]) {
     return true;
 }
 
-// The game's space (from the body mesh, scaled, as head_ue and gun_ue are given) to the
+// The game's space (from the body mesh, scaled, as head_ue and hang_ue are given) to the
 // tracker's axes: a way, not a place.
 static Core::Vr::Vec3 StructToTracker(const Core::Vr::Vec3& s) {
     const float dx = g_map.c * s.x + g_map.s * s.y;
@@ -1540,7 +1691,7 @@ static std::optional<Core::Vr::Vec3> FromGunHand(const Core::Vr::Vec3& world) {
     }
     const Core::Vr::Vec3 b = BodyLocal(world);
     const Core::Vr::Vec3 t = StructToTracker(
-        {b.x - g_map.gun_ue.x, b.y - g_map.gun_ue.y, b.z - g_map.gun_ue.z});
+        {b.x - g_map.hang_ue.x, b.y - g_map.hang_ue.y, b.z - g_map.hang_ue.z});
     return Core::Vr::Rotate(Core::Vr::Conjugate(g_map.gun_rot), t);
 }
 // A way in the game's world, in the gun controller's axes.
@@ -5528,6 +5679,31 @@ static void ToRotator(const Core::Vr::Quat& q, float out[3]) {
 // is on the hanging gun), `place` maps the headset's space to the struct's.
 static std::array<std::atomic<float>, 3> g_seen_shift{};
 static std::atomic<s64> g_seen_shift_ms{-10'000};
+// How far the grip the player tuned moves the game's gun hand from where the standard one has it.
+static std::array<std::atomic<float>, 3> g_tuned_shift{};
+
+static std::mutex g_gun_in_hand_mutex;
+static Core::Vr::Pose g_gun_in_hand{};
+
+void SetGunInHand(const Core::Vr::Pose& to_standard) {
+    std::lock_guard lock{g_gun_in_hand_mutex};
+    g_gun_in_hand = to_standard;
+}
+
+static Core::Vr::Pose GunInHand() {
+    std::lock_guard lock{g_gun_in_hand_mutex};
+    return g_gun_in_hand;
+}
+
+bool TunedGunShift(float out[3]) {
+    if (RackNowMs() - g_seen_shift_ms.load() > 500) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = g_tuned_shift[i].load();
+    }
+    return std::isfinite(out[0] + out[1] + out[2]);
+}
 bool SeenFreeHandShift(float out[3]) {
     if (RackNowMs() - g_seen_shift_ms.load() > 500) {
         return false;
@@ -5716,6 +5892,115 @@ static bool TakeForOurs(u64 anim) {
     return true;
 }
 
+// ---- The body as its player sees it ----
+
+// How long after the last look at our character the two below still count.
+static constexpr s64 BodySeenMs = 300;
+
+// Called with the pawn right after the game has set the way its body faces (see BodyTurnMagic): it
+// is drawn facing the way the chest does, which the places on the body hang from too, so that the
+// drawn chest and what is taken from it agree.
+static void BodyForward(u64 pawn) {
+    if (pawn < 0x1000000000ULL || !Readable(pawn, BodyHeading + 4) || !g_map.ok ||
+        RackNowMs() - g_map.at_ms > BodySeenMs || !PlayedHere(pawn)) {
+        return;
+    }
+    const auto chest = BodyInTheWorld();
+    if (!chest) {
+        return;
+    }
+    const float yaw = 2.0f * std::atan2(chest->level.z, chest->level.w) * 57.2957795f;
+    if (!std::isfinite(yaw)) {
+        return;
+    }
+    static u32 calls = 0;
+    if (calls++ % 1800 == 0) {
+        LOG_INFO(Lib_Move, "Body forward: the body faces {:.0f} instead of {:.0f}", yaw,
+                 *reinterpret_cast<const float*>(pawn + BodyHeading));
+    }
+    g_body_drawn = {pawn, std::remainder(yaw, 360.0f)};
+}
+
+// Which bones of which model are folded (see core/vr/hands_only.h), and the component that is our
+// body while it is seen from its own eyes: written on the game's thread, read where meshes are
+// made ready to be drawn.
+struct FoldedModel {
+    u64 model{};
+    std::vector<s16> folds;
+};
+static std::mutex g_folded_mutex;
+static std::shared_ptr<const FoldedModel> g_folded;
+static std::atomic<u64> g_own_body{0};
+static std::atomic<s64> g_own_body_ms{0};
+
+static void TendHandsOnly(u64 anim) {
+    static constexpr u32 FirstPerson = 0x3d4;   // the anim's bFirstPerson
+    static constexpr u32 Model = 0x688;         // the component's SkeletalMesh
+    static constexpr u32 BoneList = 0x138;      // the model's bones: name, parent; 16 bytes each
+    const u64 body = *reinterpret_cast<const u64*>(anim + 0x20);
+    const u64 model = body >= 0x1000000000ULL && Readable(body + Model, 8)
+                          ? *reinterpret_cast<const u64*>(body + Model)
+                          : 0;
+    if (*reinterpret_cast<const u8*>(anim + FirstPerson) != 1 || model < 0x1000000000ULL ||
+        !Readable(model + BoneList, 12)) {
+        g_own_body.store(0);
+        return;
+    }
+    if (!g_folded || g_folded->model != model) {
+        const u64 list = *reinterpret_cast<const u64*>(model + BoneList);
+        const s32 count = *reinterpret_cast<const s32*>(model + BoneList + 8);
+        std::vector<std::string> names;
+        std::vector<s32> parents;
+        if (count > 0 && count < 1024 && Readable(list, static_cast<u64>(count) * 16)) {
+            for (s32 i = 0; i < count; ++i) {
+                names.push_back(GunSounds::NameText(*reinterpret_cast<const u64*>(list + i * 16)));
+                parents.push_back(*reinterpret_cast<const s32*>(list + i * 16 + 8));
+            }
+        }
+        auto folded = std::make_shared<FoldedModel>();
+        folded->model = model;
+        folded->folds = Core::Vr::HandsOnly::Folds(names, parents);
+        LOG_INFO(Lib_Move, "Hands only: {} of {} bones folded into the wrists",
+                 std::ranges::count_if(folded->folds, [](s16 f) { return f >= 0; }), count);
+        std::lock_guard lock{g_folded_mutex};
+        g_folded = std::move(folded);
+    }
+    g_own_body_ms.store(RackNowMs());
+    g_own_body.store(body);
+}
+
+// Called for every mesh that is made ready to be drawn (see BonesMagic).
+static void FoldBody(u64 matrices, u64 component) {
+    if (component == 0 || component != g_own_body.load() ||
+        RackNowMs() - g_own_body_ms.load() > BodySeenMs) {
+        return;
+    }
+    std::shared_ptr<const FoldedModel> folded;
+    {
+        std::lock_guard lock{g_folded_mutex};
+        folded = g_folded;
+    }
+    if (!folded || folded->folds.empty() ||
+        folded->model != *reinterpret_cast<const u64*>(component + 0x688)) {
+        return;
+    }
+    struct Array {
+        float* data;
+        s32 count;
+        s32 room;
+    };
+    const Array& drawn = *reinterpret_cast<const Array*>(matrices);
+    // The component keeps two lists of where its bones are and says which one counts.
+    const s32 which = *reinterpret_cast<const s32*>(component + 0x6e0) & 1;
+    const Array& bones = *reinterpret_cast<const Array*>(component + 0x698 + which * 16);
+    if (drawn.data == nullptr || bones.data == nullptr || drawn.count < 0 || bones.count < 0) {
+        return;
+    }
+    using namespace Core::Vr::HandsOnly;
+    Fold({drawn.data, static_cast<size_t>(drawn.count) * MatrixFloats},
+         {bones.data, static_cast<size_t>(bones.count) * TransformFloats}, folded->folds);
+}
+
 static void PlaceFreeArm(u8* data, u64 anim) {
     auto& runtime = Core::Vr::Runtime::Instance();
     const Core::Vr::DeviceState head = runtime.GetHead();
@@ -5754,17 +6039,38 @@ static void PlaceFreeArm(u8* data, u64 anim) {
     const auto length = [](float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); };
     const float ours = length(right_guess.x - head_ue.x, right_guess.y - head_ue.y,
                               right_guess.z - head_ue.z);
-    const float theirs =
-        length(gun_ue.x - head_ue.x, gun_ue.y - head_ue.y, gun_ue.z - head_ue.z);
+
+    // The game's gun hand as it would be with the gun held the standard way: what the free hand
+    // hangs from (below). How the player has the gun sit in the hand (the launcher's grip values)
+    // moves the gun and the hand on it, and leaves the other hand where it is. Of what the game has
+    // between the controller and its hand, all turns with the gun but Raised (its
+    // PuppetTrackingOffset; measured with the gun tilted by 0, 15.5 and 41 degrees).
+    static constexpr float Raised = 0.10f;
+    const Core::Vr::Pose undo = GunInHand();
+    const Core::Vr::Vec3 hang = [&] {
+        const Core::Vr::Vec3 d{gun_ue.x - right_guess.x, gun_ue.y - right_guess.y,
+                               gun_ue.z - right_guess.z};
+        const float ahead = c * d.x + s * d.y, aside = -s * d.x + c * d.y;
+        const Core::Vr::Vec3 there = Core::Vr::Rotate(
+            Core::Vr::Conjugate(gun.pose.orientation),
+            {aside / 100.0f, d.z / 100.0f - Raised, -ahead / 100.0f});
+        const Core::Vr::Vec3 turned = Core::Vr::Rotate(undo.orientation, there);
+        Core::Vr::Vec3 at = Core::Vr::FullVr::Plus(
+            gun.pose.position, Core::Vr::Rotate(gun.pose.orientation,
+                                                Core::Vr::FullVr::Plus(undo.position, turned)));
+        at.y += Raised;
+        return place(at);
+    }();
+    const float theirs = length(hang.x - head_ue.x, hang.y - head_ue.y, hang.z - head_ue.z);
     const float miss = std::abs(ours - theirs);
     static std::atomic<u32> calls{};
     const u32 n = calls.fetch_add(1);
     // The free hand: where the game has the gun hand, plus how far the free controller is from
     // the gun one.
     const Core::Vr::Vec3 from_right = place(hand.pose.position);
-    const Core::Vr::Vec3 left{gun_ue.x + from_right.x - right_guess.x,
-                              gun_ue.y + from_right.y - right_guess.y,
-                              gun_ue.z + from_right.z - right_guess.z};
+    const Core::Vr::Vec3 left{hang.x + from_right.x - right_guess.x,
+                              hang.y + from_right.y - right_guess.y,
+                              hang.z + from_right.z - right_guess.z};
     if (n < 6 || n % 900 == 0) {
         const u32 was = FreeArm().data_place / 4;
         LOG_INFO(Lib_Move,
@@ -5795,16 +6101,21 @@ static void PlaceFreeArm(u8* data, u64 anim) {
             g_map.head_rot = head.pose.orientation;
             g_map.gun = {gun.pose.position.x, gun.pose.position.y, gun.pose.position.z};
             g_map.gun_rot = gun.pose.orientation;
-            g_map.gun_ue = gun_ue;
+            g_map.hang_ue = hang;
+            g_map.at_ms = RackNowMs();
             // The game draws the free hand from its own gun hand, which is not where the gun
             // controller is (live, 21 Dec: 10 to 17 cm above it), so the hand the player sees is
             // that far from the free controller.
-            const Core::Vr::Vec3 seen = StructToTracker({gun_ue.x - right_guess.x,
-                                                         gun_ue.y - right_guess.y,
-                                                         gun_ue.z - right_guess.z});
+            const Core::Vr::Vec3 seen = StructToTracker(
+                {hang.x - right_guess.x, hang.y - right_guess.y, hang.z - right_guess.z});
             g_seen_shift[0].store(seen.x);
             g_seen_shift[1].store(seen.y);
             g_seen_shift[2].store(seen.z);
+            const Core::Vr::Vec3 tuned =
+                StructToTracker({gun_ue.x - hang.x, gun_ue.y - hang.y, gun_ue.z - hang.z});
+            g_tuned_shift[0].store(tuned.x);
+            g_tuned_shift[1].store(tuned.y);
+            g_tuned_shift[2].store(tuned.z);
             g_seen_shift_ms.store(RackNowMs());
         }
     }
@@ -5814,6 +6125,9 @@ static void PlaceFreeArm(u8* data, u64 anim) {
     const Core::Vr::DeviceState& thrower =
         g_equipment_gun_hand.load() && free_gun.tracked ? free_gun : hand;
     if (anim != 0) {
+        if (HandsOnlyWanted()) {
+            TendHandsOnly(anim);
+        }
         TendWeapon(anim);
         g_last_left_hand = {thrower.pose.position.x, thrower.pose.position.y,
                             thrower.pose.position.z};
@@ -5877,7 +6191,7 @@ static void PlaceFreeArm(u8* data, u64 anim) {
     {
         // Turns: the game's gun hand, and the free one worked out from it. The hand's own axes
         // sit off the controller's; take that offset from the gun hand (style 1) or its mirror
-        // image (style 2).
+        // image (style 2), as it is with the gun held the standard way.
         const float* rr = f + GunArm().data_turn / 4; // its rotation (pitch, yaw, roll)
         const Core::Vr::Quat game_right = FromRotator(rr[0], rr[1], rr[2]);
         const Core::Vr::Quat yaw{0.0f, 0.0f, std::sin(turn / 2), std::cos(turn / 2)};
@@ -5885,8 +6199,9 @@ static void PlaceFreeArm(u8* data, u64 anim) {
             Core::Vr::Multiply(yaw, ToUnrealTurn(gun.pose.orientation));
         const Core::Vr::Quat ours_left =
             Core::Vr::Multiply(yaw, ToUnrealTurn(hand.pose.orientation));
-        Core::Vr::Quat offset =
-            Core::Vr::Normalize(Core::Vr::Multiply(Core::Vr::Conjugate(ours_right), game_right));
+        Core::Vr::Quat offset = Core::Vr::Normalize(
+            Core::Vr::Multiply(ToUnrealTurn(undo.orientation),
+                               Core::Vr::Multiply(Core::Vr::Conjugate(ours_right), game_right)));
         if (ArmTurnStyle() == 2) {
             offset = {-offset.x, offset.y, -offset.z, offset.w}; // mirrored across the hand
         }
@@ -5925,6 +6240,14 @@ s32 PS4_SYSV_ABI sceMoveGetDeviceInfo(s32 handle, OrbisMoveDeviceInfo* info, u64
     }
     if (handle == EndMagic) {
         EndOfUpdate(reinterpret_cast<u8*>(info));
+        return ORBIS_OK;
+    }
+    if (handle == BodyTurnMagic) {
+        BodyForward(reinterpret_cast<u64>(info));
+        return ORBIS_OK;
+    }
+    if (handle == BonesMagic) {
+        FoldBody(reinterpret_cast<u64>(info), extra);
         return ORBIS_OK;
     }
     if (handle == ArcMagic) {

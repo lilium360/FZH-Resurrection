@@ -160,14 +160,18 @@ bool g_message_capture = false;
 // so that it never sees the rest of that press.
 u32 g_release_after = 0;
 
-constexpr double kNoticeSeconds = 12.0;
 struct Notice {
     std::string text;
+    double seconds = 0.0;
     std::string key; // set once it is on show
     double since = 0.0;
 };
 std::deque<Notice> g_notices;
 u64 g_notices_shown = 0;
+
+std::optional<Calibration> g_calibration;
+std::string g_calibration_key; // set while it is on the banner
+std::atomic<bool> g_calibration_on_show{false};
 
 class InvitationPromptUI final : public ImGui::Layer {
 public:
@@ -175,7 +179,8 @@ public:
     bool ShouldKeepDrawing() override {
         std::lock_guard lock(g_mutex);
         return !g_prompts.empty() || g_offer.has_value() || g_message.has_value() ||
-               g_question.has_value() || !g_notices.empty() || ImGui::InviteBanner::IsActive();
+               g_question.has_value() || !g_notices.empty() || g_calibration.has_value() ||
+               ImGui::InviteBanner::IsActive();
     }
 };
 
@@ -330,6 +335,18 @@ bool HeadsetShows() {
     return PretendedHeadset() != 0;
 }
 
+// An invitation on show leaves the banner to `what` and is announced again after it.
+void GiveWay(const char* what) {
+    const std::string on_show = ImGui::InviteBanner::OfferedKey();
+    for (auto& p : g_prompts) {
+        if (p.invitation_id == on_show && p.state == State::Waiting) {
+            p.announced = false;
+            LOG_INFO(ImGui, "Invitation from {}: gives way to {}, announced again after it",
+                     p.from_npid, what);
+        }
+    }
+}
+
 // Runs the question whether to quit, or the game's message dialog, while there is one, in place of
 // everything else. True while it runs.
 bool DrawMessage() {
@@ -381,15 +398,7 @@ bool DrawMessage() {
     if (!m.started) {
         m.started = true;
         m.pad_held = held;
-        const std::string on_show = ImGui::InviteBanner::OfferedKey();
-        for (auto& p : g_prompts) {
-            if (p.invitation_id == on_show && p.state == State::Waiting) {
-                p.announced = false;
-                LOG_INFO(ImGui, "Invitation from {}: gives way to a message of the game, "
-                                "announced again after it",
-                         p.from_npid);
-            }
-        }
+        GiveWay("a message of the game");
     }
     if (by_buttons && (can_accept || can_decline)) {
         SetMessageCapture(true);
@@ -466,6 +475,45 @@ bool DrawMessage() {
     return true;
 }
 
+// The calibration of the gun, while there is one. True while it is on show.
+bool DrawCalibration() {
+    std::lock_guard lock(g_mutex);
+    if (!g_calibration) {
+        if (!g_calibration_key.empty()) {
+            if (ImGui::InviteBanner::OfferedKey() == g_calibration_key) {
+                ImGui::InviteBanner::Leave();
+            }
+            g_calibration_key.clear();
+        }
+        g_calibration_on_show = false;
+        return false;
+    }
+    const Calibration& c = *g_calibration;
+    const bool panel = c.opening < 0.0f;
+    const std::string key = panel ? "calibration" : "calibration:opening";
+    const ImGui::InviteBanner::Message opening{
+        .text = c.opening_text, .progress = c.opening, .passing = true};
+    if (ImGui::InviteBanner::OfferedKey() != key) {
+        GiveWay("the calibration of the gun");
+        ImGui::InviteXrInput::Publish(false, false);
+        ImGui::InviteXrInput::Unfocus();
+        g_calibration_key = key;
+        if (panel) {
+            ImGui::InviteBanner::ShowCalibration(key, c.panel);
+        } else {
+            ImGui::InviteBanner::ShowMessage(key, opening);
+        }
+    } else if (panel) {
+        ImGui::InviteBanner::UpdateCalibration(c.panel);
+    } else {
+        ImGui::InviteBanner::UpdateMessage(opening);
+    }
+    ImGui::InviteBanner::SetFocused(panel);
+    ImGui::InviteBanner::DrawDesktop();
+    g_calibration_on_show = panel;
+    return true;
+}
+
 // The oldest notice, once the banner is free. True while it is on show: an invitation that comes
 // meanwhile is announced after it.
 bool DrawNotice() {
@@ -485,7 +533,7 @@ bool DrawNotice() {
     } else if (on_show != n.key) { // a message of the game took its place
         g_notices.pop_front();
         return false;
-    } else if (ImGui::GetTime() - n.since >= kNoticeSeconds) {
+    } else if (ImGui::GetTime() - n.since >= n.seconds) {
         ImGui::InviteBanner::Leave();
         g_notices.pop_front();
         return false;
@@ -703,12 +751,28 @@ bool DrawOffer() {
 
 } // namespace
 
-void ShowNotice(std::string text) {
+void ShowNotice(std::string text, double seconds) {
     Register();
     std::lock_guard lock(g_mutex);
     if (g_notices.size() < 3) {
-        g_notices.push_back({.text = std::move(text)});
+        g_notices.push_back({.text = std::move(text), .seconds = seconds});
     }
+}
+
+void PresentCalibration(Calibration calibration) {
+    Register();
+    std::lock_guard lock(g_mutex);
+    g_calibration = std::move(calibration);
+}
+
+void EndCalibration() {
+    std::lock_guard lock(g_mutex);
+    g_calibration.reset();
+    g_calibration_on_show = false;
+}
+
+bool CalibrationOnShow() {
+    return g_calibration_on_show;
 }
 
 void AskToQuit(std::string text) {
@@ -815,6 +879,8 @@ void Unregister() {
         std::lock_guard lock(g_mutex);
         g_message.reset();
         g_question.reset();
+        g_calibration.reset();
+        g_calibration_on_show = false;
         g_release_after = 0;
         SetMessageCapture(false);
     }
@@ -826,10 +892,11 @@ void Unregister() {
 }
 
 void InvitationPromptUI::Draw() {
-    if (DrawMessage()) {
+    if (DrawMessage() || DrawOffer()) {
+        g_calibration_on_show = false;
         return;
     }
-    if (DrawOffer()) {
+    if (DrawCalibration()) {
         return;
     }
     if (DrawNotice()) {

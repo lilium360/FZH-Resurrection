@@ -206,6 +206,24 @@ fn write_appear_offline(env: &EnvRef, on: bool) -> Res<()> {
         .map_err(|e| BackendError::io_path(path.display(), e))
 }
 
+/// Written in place too. A game that reads half a line waits for the whole of it.
+fn write_grip(env: &EnvRef, settings: &Settings) -> Res<()> {
+    let path = env.layout().grip_file();
+    std::fs::create_dir_all(env.layout().run_dir())
+        .and_then(|()| std::fs::write(&path, settings.grip_line()))
+        .map_err(|e| BackendError::io_path(path.display(), e))
+}
+
+/// What the player tuned in the headset and the game left in the file, when it is not what the
+/// settings say. A file older than the settings does not count unless the game is running: they
+/// were changed since, by a launcher that knows nothing of it.
+fn tuned_grip(env: &EnvRef, settings: &Settings, running: bool) -> Option<Settings> {
+    let file = env.layout().grip_file();
+    let tuned = settings.with_grip_line(&std::fs::read_to_string(&file).ok()?)?;
+    let written = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    (running || written(&file) > written(&env.layout().settings_json())).then_some(tuned)
+}
+
 fn emit_friends(env: &EnvRef, f: &FriendsState) {
     env.emit("friends", serde_json::to_value(f).unwrap_or(Value::Null));
 }
@@ -224,7 +242,7 @@ fn in_use_elsewhere() -> BackendError {
     BackendError::new(
         "already_signed_in",
         "backend.account_in_use",
-        "This account is in use in another launcher, in a running game or on another PC. Close it there first, then try again.",
+        "This account has an active session, possibly from another launcher, a game still running, or a connection that dropped. A dropped session ends within about three minutes.",
     )
 }
 
@@ -740,7 +758,13 @@ impl Account {
         let _g = self.settings.lock().unwrap();
         let path = env.layout().settings_json();
         let before = store::load_settings(&path);
-        let settings = Settings { appear_offline: before.appear_offline, ..settings };
+        let mut settings = Settings { appear_offline: before.appear_offline, ..settings };
+        if settings.grip_line() == before.grip_line() {
+            // Not the player's word on the grip: one tuned in the headset a moment ago stays.
+            if let Some(tuned) = tuned_grip(env, &before, false) {
+                settings = tuned.grip_onto(settings);
+            }
+        }
         let write = || store::save_settings(&path, &settings);
         let (from, to) = (before.server(), settings.server());
         if vault::server_key(&from) == vault::server_key(&to) {
@@ -748,13 +772,29 @@ impl Account {
         } else {
             self.change_server(env, &from, &to, write)?;
         }
+        if env.layout().grip_file().is_file() {
+            write_grip(env, &settings)?;
+        }
         Ok(settings)
     }
 
-    /// The file the game follows, as the settings have it.
-    pub fn write_appear_offline(&self, env: &EnvRef) -> Res<()> {
+    /// Takes over into the settings the grip the player tuned in the headset, and gives them back
+    /// when there was one to take.
+    pub fn take_grip(&self, env: &EnvRef, running: bool) -> Res<Option<Settings>> {
         let _g = self.settings.lock().unwrap();
-        write_appear_offline(env, store::load_settings(&env.layout().settings_json()).appear_offline)
+        let path = env.layout().settings_json();
+        let Some(tuned) = tuned_grip(env, &store::load_settings(&path), running) else { return Ok(None) };
+        store::save_settings(&path, &tuned)?;
+        Ok(Some(tuned))
+    }
+
+    /// The files the game follows, as the settings have them.
+    pub fn write_followed(&self, env: &EnvRef) -> Res<()> {
+        self.take_grip(env, false)?;
+        let _g = self.settings.lock().unwrap();
+        let settings = store::load_settings(&env.layout().settings_json());
+        write_grip(env, &settings)?;
+        write_appear_offline(env, settings.appear_offline)
     }
 
     /// Friends see the player as offline, or online again. A running game follows the file; the
@@ -1495,7 +1535,7 @@ mod tests {
         pc.go(A, "ws://play.example");
         pc.signed_in("ws://play.example", "Synthetic_1", "pw");
         let account = &pc.test.account;
-        account.write_appear_offline(&pc.env).unwrap();
+        account.write_followed(&pc.env).unwrap();
         assert_eq!(pc.appears_offline(), (false, "0".into()));
         account.suspend(&pc.env);
         account.set_appear_offline(&pc.env, true).unwrap();
@@ -1556,6 +1596,66 @@ mod tests {
         let saved = pc.test.account.save_settings(&pc.env, Settings::default()).unwrap();
         assert!(saved.appear_offline, "also with a change of server");
         assert!(pc.appears_offline().0);
+    }
+
+    #[test]
+    fn a_grip_saved_during_the_game_reaches_it() {
+        let pc = Pc::new("grip-file");
+        pc.go(A, "ws://play.example");
+        let file = pc.test.layout.grip_file();
+        let account = &pc.test.account;
+        // Nothing to follow before the first launch.
+        account.save_settings(&pc.env, Settings::default()).unwrap();
+        assert!(!file.exists());
+        account.write_followed(&pc.env).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), Settings::default().grip_line());
+        let tuned = Settings { grip_up: 0.052, grip_yaw: 2.5, ..Settings::default() };
+        account.save_settings(&pc.env, tuned.clone()).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), tuned.grip_line());
+    }
+
+    #[test]
+    fn a_grip_tuned_in_the_headset_reaches_the_settings() {
+        let pc = Pc::new("grip-back");
+        pc.go(A, "ws://play.example");
+        let (file, json) = (pc.test.layout.grip_file(), pc.test.layout.settings_json());
+        let account = &pc.test.account;
+        let stored = || store::load_settings(&json);
+        let tune = |line: &str| {
+            std::thread::sleep(Duration::from_millis(20));
+            std::fs::write(&file, line).unwrap();
+        };
+        account.write_followed(&pc.env).unwrap();
+        assert_eq!(account.take_grip(&pc.env, true).unwrap(), None, "what the launcher wrote is nothing new");
+
+        tune("0.012 0.064 0.287 -3.5 0.0 0.0\n");
+        let got = account.take_grip(&pc.env, true).unwrap().unwrap();
+        assert_eq!((got.grip_right, got.grip_up, got.grip_forward, got.grip_pitch), (0.012, 0.064, 0.287, -3.5));
+        assert_eq!(stored(), got);
+        assert_eq!(account.take_grip(&pc.env, true).unwrap(), None);
+        tune("0.012 0.064 0.2");
+        assert_eq!(account.take_grip(&pc.env, true).unwrap(), None, "half a line");
+
+        // Tuned a moment before the player saves something else in the launcher: both stay.
+        tune("0.020 0.064 0.287 -3.5 0.0 0.0\n");
+        let saved = account.save_settings(&pc.env, Settings { dust: true, ..got.clone() }).unwrap();
+        assert!(saved.dust && saved.grip_right == 0.020);
+        // The grip saved in the launcher itself goes before it.
+        tune("0.030 0.064 0.287 -3.5 0.0 0.0\n");
+        let saved = account.save_settings(&pc.env, Settings { grip_right: 0.001, ..saved }).unwrap();
+        assert_eq!(saved.grip_right, 0.001);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved.grip_line());
+
+        // Tuned while no launcher was there: taken over by the next one, also by a launch.
+        tune("0.040 0.064 0.287 -3.5 0.0 0.0\n");
+        account.write_followed(&pc.env).unwrap();
+        assert_eq!(stored().grip_right, 0.040);
+        // Settings changed since by a launcher that does not know the file: they stay.
+        std::thread::sleep(Duration::from_millis(20));
+        store::save_settings(&json, &Settings { grip_right: 0.05, ..stored() }).unwrap();
+        assert_eq!(account.take_grip(&pc.env, false).unwrap(), None);
+        account.write_followed(&pc.env).unwrap();
+        assert_eq!((stored().grip_right, std::fs::read_to_string(&file).unwrap()), (0.05, stored().grip_line()));
     }
 
     #[test]

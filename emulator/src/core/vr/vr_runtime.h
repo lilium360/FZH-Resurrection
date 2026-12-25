@@ -177,6 +177,11 @@ public:
     /// RecenterSeat, and the title is told to take stock again, the way the console tells it
     /// when the player asks for the view to be reset.
     void RequestRecenter();
+    /// How many times the seat was taken anew, by whatever asked for it: what is counted from the
+    /// way the player faces (the chest's heading) starts again when this changes.
+    u32 ViewResets() const {
+        return view_resets.load(std::memory_order_relaxed);
+    }
     /// Turns the player round where they sit, by so many steps to the right (to the left if
     /// negative): for those who cannot turn round themselves. The head stays where it is in
     /// the title's world and faces another way; a controller that nothing locates comes
@@ -335,6 +340,7 @@ private:
     // How far TurnView has turned the player since the view was last reset, to the left.
     float view_turn{};
     std::chrono::steady_clock::time_point seat_changed;
+    std::atomic<u32> view_resets{0};
     bool title_asked{};
     DeviceState pad;
     DeviceState off_hand;

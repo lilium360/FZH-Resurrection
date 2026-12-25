@@ -103,6 +103,11 @@ impl Layout {
     pub fn appear_offline_file(&self) -> PathBuf {
         self.run_dir().join("appear-offline.txt")
     }
+    /// How the gun sits in the player's hand (`Settings::grip_line`): the running game follows it
+    /// (`SHADPS4_XR_GRIP_FILE`).
+    pub fn grip_file(&self) -> PathBuf {
+        self.run_dir().join("aim-grip.txt")
+    }
     pub fn user_dir(&self) -> PathBuf {
         self.run_dir().join("user")
     }

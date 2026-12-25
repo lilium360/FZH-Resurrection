@@ -27,11 +27,19 @@ import {
   updAction,
   updBanner,
 } from "./components";
+import logo from "../../src-tauri/icons/128x128.png";
+import { bothSticks, fixedControls } from "./controls";
 import { I } from "./icons";
-import { BIND_KEYS, GRIP_KEYS, fixedControls, licences, type ScreenId } from "./meta";
+import { BIND_KEYS, GRIP_KEYS, licences, type ScreenId } from "./meta";
 import { APP, DP, F, PR, S, SAVED, UPD, app, srvName } from "./state";
 
 /** The recovery email is hidden until shadNet can use it; the code path stays. */
+/** The full VR mode's switch, and under it the one that only counts with it: dimmed, with the reason, while it is off. */
+const vrBox = (): string => {
+  const off = !S.modManualReload;
+  return `<div class="b-rows"><h6>${th("screen.mods.vrControls")}</h6>${row("modManualReload")}<div class="b-under">${off ? `<p class="b-note">${th("screen.mods.needsFullVr")}</p>` : ""}${row("modHandsOnly", off)}</div></div>`;
+};
+
 export const SHOW_EMAIL = false;
 
 const btn = (attrs: string, key: string, cls = "btn") => `<button class="${cls}" ${attrs}>${th(key)}</button>`;
@@ -92,29 +100,24 @@ export const SCREENS: Record<ScreenId, () => string> = {
   },
 
   gamepad() {
+    if (SAVED.modManualReload) return head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) + fixedControls();
     const bound = BIND_KEYS.map((k) => S[k]);
     const used = bound.filter((v) => v !== "none");
     const warning = (on: boolean, key: string) => (on ? `<p class="b-note warn">${I("alert", 13)}${th(key)}</p>` : "");
     return (
       head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) +
       `<div class="b-two" style="margin-top:22px"><div class="b-col"><div class="b-rows"><div class="b-calh"><h6>${th("screen.gamepad.calibration")}</h6>${btn("data-grip", "screen.gamepad.reset", "btn sm")}</div>
-   ${GRIP_KEYS.map((k) => row(k)).join("")}</div>${box(th("screen.gamepad.movement"), ["walkDirection"])}</div>
-   <div class="b-col">${
-     SAVED.modManualReload
-       ? `<div class="b-rows"><h6>${th("screen.gamepad.fixed")}</h6>${row("gunHand")}<p class="b-note b-sub">${th(S.gunHand === "left" ? "screen.gamepad.fixedNoteLeft" : "screen.gamepad.fixedNote")}</p>${fixedControls(S.gunHand === "left")
-           .map(([input, button, note]) => btnRow(esc(input), esc(note), `<b>${esc(button)}</b>`))
-           .join("")}`
-       : `<div class="b-rows"><div class="b-calh"><h6>${th("screen.gamepad.bindings")}</h6>${btn("data-binds", "screen.gamepad.bindingsReset", "btn sm")}</div>
-   <p class="b-note b-sub">${th("screen.gamepad.bindingsNote")}</p>${BIND_KEYS.map((k) => row(k)).join("")}${row("dpadShift")}
-   ${warning(new Set(used).size !== used.length, "screen.gamepad.duplicate")}${warning(used.length !== bound.length, "screen.gamepad.unbound")}`
-   }<p class="b-note b-sub">${th("screen.gamepad.viewReset")}</p></div></div></div>`
+   <p class="b-note b-sub">${th("screen.gamepad.calibrationLive")}</p>${GRIP_KEYS.map((k) => row(k)).join("")}</div>${box(th("screen.gamepad.movement"), ["walkDirection"])}</div>
+   <div class="b-col"><div class="b-rows"><div class="b-calh"><h6>${th("screen.gamepad.bindings")}</h6>${btn("data-binds", "screen.gamepad.bindingsReset", "btn sm")}</div>
+   <p class="b-note b-sub">${th("screen.gamepad.bindingsNote")}</p>${BIND_KEYS.map((k) => row(k)).join("")}${row("dpadShift")}${bothSticks()}
+   ${warning(new Set(used).size !== used.length, "screen.gamepad.duplicate")}${warning(used.length !== bound.length, "screen.gamepad.unbound")}</div></div></div>`
     );
   },
 
   mods() {
     return (
       head(th("screen.mods.title"), th("screen.mods.subtitle")) +
-      `<div class="b-two even" style="margin-top:22px"><div class="b-col">${box(th("screen.mods.comfort"), ["modFreeTurn"])}${box(th("screen.mods.interface"), ["modControllerIcons"])}</div><div class="b-col">${box(th("screen.mods.vrControls"), ["modManualReload"])}</div></div>`
+      `<div class="b-two even" style="margin-top:22px"><div class="b-col">${box(th("screen.mods.comfort"), ["modFreeTurn"])}${box(th("screen.mods.interface"), ["modControllerIcons"])}</div><div class="b-col">${vrBox()}</div></div>`
     );
   },
 
@@ -165,7 +168,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
     return (
       head(th("screen.about.title"), th("screen.about.subtitle")) +
       `<div class="b-two" style="margin-top:22px"><div class="b-col">
-    <div class="b-rows b-app"><span class="logo"></span><div><b>${esc(APP)}</b><small>${th("screen.about.launcherAndEmulator", { launcher: UPD.cur, commit })}</small></div></div>
+    <div class="b-rows b-app"><span class="logo" style="background-image:url(${logo})"></span><div><b>${esc(APP)}</b><small>${th("screen.about.launcherAndEmulator", { launcher: UPD.cur, commit })}</small></div></div>
     <div class="b-rows"><h6>${th("screen.about.updates")}</h6>${
       !app.info.updates
         ? btnRow(
@@ -177,7 +180,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
     }</div>
     <div class="b-rows b-pad"><h6>${th("screen.about.compatibility")}</h6><p class="b-note">${th("screen.about.compatibilityNote", { app: APP })}</p></div>
     <div class="b-rows"><h6>${th("screen.about.help")}</h6>${btnRow(th("screen.about.discordRow"), th("screen.about.discordNote"), `<button class="btn" data-link="discord">${th("screen.about.discordBtn")}</button>`)}${btnRow(th("screen.about.reportRow"), th("screen.about.reportNote"), btn("data-report", "screen.about.reportBtn"))}${btnRow(th("screen.about.setupRow"), th("screen.about.setupNote"), btn("data-wizard", "screen.about.setupBtn"))}</div></div>
-   <div class="b-rows"><h6>${th("screen.about.contributors")}</h6>${btnRow("imhotg-dev", th("screen.about.contributorImhotg"), `<button class="btn" data-link="imhotg">GitHub</button>`)}</div>
+   <div class="b-rows"><h6>${th("screen.about.contributors")}</h6>${btnRow("lilium360", th("screen.about.founder"), `<button class="btn" data-link="founder">GitHub</button>`)}${btnRow("imhotg-dev", "", `<button class="btn" data-link="imhotg">GitHub</button>`)}</div>
    <div class="b-rows b-pad"><h6>${th("screen.about.openSource")}</h6>${licences()
      .map(([n, l]) => `<div class="b-lic"><b>${esc(n.replace("{commit}", commit))}</b><span>${esc(l)}</span></div>`)
      .join("")}
