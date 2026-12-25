@@ -48,8 +48,8 @@ struct Placement {
     // Messages of the game and notices, at the same height. They mostly come over a loading screen,
     // whose tip in the middle stays readable.
     Place message;
-    // In the middle of the view: the windows that the player opens, the friend picker and the
-    // calibration.
+    // The windows that the player opens, the friend picker and the calibration: before the eyes. The
+    // exact middle of the view looks high with a headset on.
     Place window;
 
     const Place& Of(Kind kind) const {
@@ -77,7 +77,7 @@ const Placement& Places() {
                         Env("SHADPS4_XR_MESSAGE_UP_DEG", -8.0f, -60.0f, 60.0f),
                         Env("SHADPS4_XR_MESSAGE_DISTANCE", 3.0f, 0.3f, 20.0f)},
             .window = {Env("SHADPS4_XR_PANEL_WIDTH_DEG", 27.0f, 5.0f, 120.0f),
-                       Env("SHADPS4_XR_PANEL_UP_DEG", 0.0f, -60.0f, 60.0f),
+                       Env("SHADPS4_XR_PANEL_UP_DEG", -5.0f, -60.0f, 60.0f),
                        Env("SHADPS4_XR_PANEL_DISTANCE", 2.0f, 0.3f, 20.0f)},
         };
         const auto shown = [](const Place& at) {
