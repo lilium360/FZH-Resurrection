@@ -114,11 +114,6 @@ export const BINDS: Pick<Settings, (typeof BIND_KEYS)[number] | "dpadShift"> = {
   dpadShift: "rgrip",
 };
 
-/** The full VR mode's fixed controls: controller, what the game gets, a note (shown read-only). */
-/** For a left gun hand, the same mirrored. */
-export const fixedControls = (left: boolean): [string, string, string][] =>
-  list(left ? "screen.gamepad.fixedRowsLeft" : "screen.gamepad.fixedRows") as [string, string, string][];
-
 /** Keys and the `key.*` text of what they do. */
 export const KEYS: [string[], string][] = [
   [["F2"], "friendsPanel"],

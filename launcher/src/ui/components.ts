@@ -126,7 +126,7 @@ export const boxReset = (t: string, ks: SettingKey[]): string =>
 export const head = (t: string, s: string): string => `<h1>${t}</h1><p class="sub">${s}</p>`;
 
 export const btnRow = (t: string, n: string, btn: string): string =>
-  `<div class="row"><div class="rl"><b>${t}</b><span class="n">${n}</span></div><div class="rc">${btn}</div></div>`;
+  `<div class="row"><div class="rl"><b>${t}</b>${n ? `<span class="n">${n}</span>` : ""}</div><div class="rc">${btn}</div></div>`;
 
 export const avatar = (o: { id: string; av: AvatarChoice; img: string | null }, cls = ""): string =>
   o.av === "img" && o.img

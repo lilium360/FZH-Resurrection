@@ -147,54 +147,134 @@
       "needsFullVr": "Questa opzione richiede i controlli VR completi."
     },
     "gamepad": {
-      "title": "Controller",
-      "subtitle": "Configura qui i tuoi controller: la posizione del fucile nella mano e la funzione di ogni tasto.",
-      "calibration": "Calibrazione dell'impugnatura",
-      "reset": "Reimposta",
-      "movement": "Movimento",
-      "bindings": "Mappa dei tasti",
-      "bindingsNote": "Quale tasto dei tuoi controller preme ciascun pulsante PlayStation del gioco. Vale dal prossimo avvio.",
-      "bindingsReset": "Ripristina predefiniti",
-      "duplicate": "Due pulsanti del gioco usano lo stesso tasto: premendolo partono entrambi.",
-      "unbound": "Un pulsante del gioco impostato su Nessuno non si può premere in partita.",
-      "viewReset": "Le due levette premute insieme ricentrano la visuale; tienile premute per un secondo per aprire la calibrazione del fucile nel visore.",
-      "calibrationLive": "A gioco avviato, Salva sposta il fucile subito. Oppure tieni premute entrambe le levette nel visore per regolarlo lì.",
-      "fixed": "Controlli VR completi",
-      "fixedNote": "I controlli VR completi sono accesi (schermata Mod), quindi la mappa dei tasti non vale. Arma nella mano destra. Equipaggiamento: stringi il grip sinistro sul lato sinistro del petto per il primo slot, sul lato destro per il secondo; lascia per lanciare o piazzare, lascia di nuovo nello stesso punto per annullare. Il C4 piazzato si fa esplodere con il grilletto sinistro mentre lo tieni lì. Da morto o in Eagle Eye la levetta destra cambia telecamera, giù esce e A mostra il prossimo obiettivo.",
-      "fixedRows": [
-        ["Grilletto destro", "R2", "Spara, solo con l'arma in mano."],
-        ["Grip destro", "Niente", "Tienilo stretto per avere l'arma in mano; lasciato, il fucile resta appeso al petto e la pistola nella fondina. Stringi al petto per il fucile, al fianco per la pistola."],
-        ["Grip sinistro", "Niente da solo", "Afferra: impugnatura anteriore, caricatori, maniglia di armamento, equipaggiamento, detonatore, oggetti con cui interagire."],
-        ["Grilletto sinistro", "L1", "Con la mano sinistra sull'impugnatura anteriore di un fucile con arma sottocanna, la fa sparare. È anche il grilletto del detonatore. Altrimenti niente."],
-        ["B", "Quadrato", "Sgancio del caricatore."],
-        ["A", "Croce", "Interagisci, sempre disponibile."],
-        ["Y", "Triangolo", "Arma successiva."],
-        ["X", "R1", "Pagine del tablet da polso."],
-        ["Levetta sinistra e clic", "Movimento, L3", "Clic per correre."],
-        ["Levetta destra a sinistra o a destra", "Rotazione", "Come prima."],
-        ["Clic della levetta destra", "R3", "Corpo a corpo."],
-        ["Levetta destra giù", "Cerchio", "Accovacciati: una pressione per ogni spinta."],
-        ["Levetta destra su", "Croce direzionale", "Accessorio dell'arma acceso e spento."],
-        ["Menu", "Options", "Come prima."]
-      ],
-      "fixedNoteLeft": "I controlli VR completi sono accesi (schermata Mod), quindi la mappa dei tasti non vale. Arma nella mano sinistra. Equipaggiamento: stringi il grip destro sul lato destro del petto per il primo slot, sul lato sinistro per il secondo; lascia per lanciare o piazzare, lascia di nuovo nello stesso punto per annullare. Il C4 piazzato si fa esplodere con il grilletto destro mentre lo tieni lì. Da morto o in Eagle Eye la levetta sinistra cambia telecamera, giù esce e X mostra il prossimo obiettivo.",
-      "fixedRowsLeft": [
-        ["Grilletto sinistro", "R2", "Spara, solo con l'arma in mano."],
-        ["Grip sinistro", "Niente", "Tienilo stretto per avere l'arma in mano; lasciato, il fucile resta appeso al petto e la pistola nella fondina. Stringi al petto per il fucile, al fianco per la pistola."],
-        ["Grip destro", "Niente da solo", "Afferra: impugnatura anteriore, caricatori, maniglia di armamento, equipaggiamento, detonatore, oggetti con cui interagire."],
-        ["Grilletto destro", "L1", "Con la mano destra sull'impugnatura anteriore di un fucile con arma sottocanna, la fa sparare. È anche il grilletto del detonatore. Altrimenti niente."],
-        ["Y", "Quadrato", "Sgancio del caricatore."],
-        ["X", "Croce", "Interagisci, sempre disponibile."],
-        ["B", "Triangolo", "Arma successiva."],
-        ["A", "R1", "Pagine del tablet da polso."],
-        ["Levetta destra e clic", "Movimento, L3", "Clic per correre."],
-        ["Levetta sinistra a sinistra o a destra", "Rotazione", "Ruota la visuale."],
-        ["Clic della levetta sinistra", "R3", "Corpo a corpo."],
-        ["Levetta sinistra giù", "Cerchio", "Accovacciati: una pressione per ogni spinta."],
-        ["Levetta sinistra su", "Croce direzionale", "Accessorio dell'arma acceso e spento."],
-        ["Menu", "Options", "Come prima."]
-      ]
-    },
+        "title": "Controller",
+        "subtitle": "Configura qui i tuoi controller: la posizione del fucile nella mano e la funzione di ogni tasto.",
+        "calibration": "Calibrazione dell'impugnatura",
+        "reset": "Reimposta",
+        "movement": "Movimento",
+        "bindings": "Mappa dei tasti",
+        "bindingsNote": "Quale tasto dei tuoi controller preme ciascun pulsante PlayStation del gioco. Vale dal prossimo avvio.",
+        "bindingsReset": "Ripristina predefiniti",
+        "duplicate": "Due pulsanti del gioco usano lo stesso tasto: premendolo partono entrambi.",
+        "unbound": "Un pulsante del gioco impostato su Nessuno non si può premere in partita.",
+        "calibrationLive": "A gioco avviato, Salva sposta il fucile subito. Oppure tieni premute entrambe le levette nel visore per regolarlo lì.",
+        "map": {
+          "yourControllers": "I tuoi controller",
+          "hover": "Passa sopra un comando per trovarlo sul controller.",
+          "gunHand": "Mano dell'arma",
+          "freeHand": "Mano libera",
+          "gunHandSide": "Mano dell'arma: {side}",
+          "freeHandSide": "Mano libera: {side}",
+          "bothHands": "Tutti e due i controller",
+          "watching": "Da morto e in Eagle Eye",
+          "side": {
+            "left": "sinistra",
+            "right": "destra"
+          },
+          "chestSide": {
+            "left": "sinistro",
+            "right": "destro"
+          },
+          "control": {
+            "trigger": "Grilletto",
+            "grip": "Grip",
+            "gripChest": "Grip sul petto",
+            "stick": "Levetta",
+            "stickClick": "Levetta, clic",
+            "menu": "Menu",
+            "bothClick": "Due levette, clic",
+            "bothHold": "Due levette, 1 secondo"
+          },
+          "playstation": {
+            "square": "Quadrato",
+            "cross": "Croce",
+            "circle": "Cerchio",
+            "triangle": "Triangolo",
+            "arrows": "Frecce"
+          },
+          "does": {
+            "hold": {
+              "label": "Impugna l'arma",
+              "note": "Tienilo stretto: dal petto prendi il fucile, dal fianco la pistola"
+            },
+            "fire": {
+              "label": "Spara"
+            },
+            "magazine": {
+              "label": "Sgancia il caricatore"
+            },
+            "interact": {
+              "label": "Interagisci"
+            },
+            "turn": {
+              "label": "Ruota la visuale"
+            },
+            "crouch": {
+              "label": "Accovacciati o rialzati"
+            },
+            "attachment": {
+              "label": "Accessorio dell'arma",
+              "note": "Acceso e spento"
+            },
+            "melee": {
+              "label": "Corpo a corpo"
+            },
+            "grab": {
+              "label": "Afferra",
+              "note": "Impugnatura anteriore, caricatori, leva di armamento, oggetti"
+            },
+            "equipment": {
+              "label": "Prendi l'equipaggiamento",
+              "note": "Lato {first}: primo slot, lato {second}: secondo. Lascia per lanciare o piazzare, lascia nello stesso punto per annullare"
+            },
+            "underbarrel": {
+              "label": "Arma sottocanna, detonatore",
+              "note": "Con la mano sull'impugnatura anteriore o sul detonatore"
+            },
+            "nextWeapon": {
+              "label": "Arma successiva"
+            },
+            "tablet": {
+              "label": "Pagine del tablet da polso"
+            },
+            "walk": {
+              "label": "Cammina"
+            },
+            "sprint": {
+              "label": "Corri"
+            },
+            "menu": {
+              "label": "Menu di gioco"
+            },
+            "resetView": {
+              "label": "Azzera la vista",
+              "note": "Premi e rilascia subito: riporta davanti a te la vista e l'equipaggiamento"
+            },
+            "resetViewPlain": {
+              "label": "Azzera la vista",
+              "note": "Premi e rilascia subito: riporta la vista davanti a te"
+            },
+            "calibrate": {
+              "label": "Calibrazione del fucile",
+              "note": "Apre il pannello nel visore"
+            },
+            "camera": {
+              "label": "Cambia telecamera"
+            },
+            "leave": {
+              "label": "Esci"
+            },
+            "nextObjective": {
+              "label": "Prossimo obiettivo"
+            }
+          },
+          "calibrationTitle": "Calibrazione del fucile",
+          "calibrationHow": "Falla direttamente nel gioco: tieni premute le due levette per un secondo, regola il fucile che hai in mano e salva. I valori arrivano qui da soli.",
+          "calibrationSave": "A gioco avviato, Salva sposta il fucile subito.",
+          "calibrationOwn": "Personalizzata",
+          "calibrationDefault": "Di serie"
+        }
+      },
     "advanced": {
       "title": "Avanzate",
       "subtitle": "Impostazioni del server privato. La maggior parte dei giocatori non ha bisogno di questa pagina.",
@@ -255,8 +335,7 @@
       "licenceTextsBtn": "Testi delle licenze",
       "hideUpdate": "Ricordamelo più tardi",
       "launcherVersion": "Launcher {version}",
-      "contributors": "Contributori",
-      "contributorImhotg": "Ricarica manuale, granate dalla mano, braccio sinistro libero, impostazioni di luci e dettaglio."
+      "contributors": "Contributori"
     },
     "profile": {
       "title": "Profilo",
@@ -391,8 +470,8 @@
     "fpsCounter": { "label": "Contatore FPS", "note": "Fotogrammi al secondo, mostrato nella finestra di gioco." },
     "modFreeTurn": { "label": "Disattiva l'avviso FACE CAMERA", "note": "Toglie la scritta FACE CAMERA con le frecce, che copre la visuale quando ti giri di spalle. Vale dal prossimo avvio del gioco." },
     "modControllerIcons": { "label": "Icone dei tasti del controller", "note": "Il gioco mostra i tasti dei tuoi controller, come impostati nella mappa dei tasti (o secondo lo schema fisso dei controlli VR completi), al posto di quelli PlayStation. Il tutorial mantiene le immagini PlayStation. Vale dal prossimo avvio del gioco." },
-    "modManualReload": { "label": "Controlli VR completi", "note": "Acceso: fanno tutto le mani. Il braccio sinistro segue il controller, ricarichi a mano (togli il caricatore, prendine uno dal petto, inseriscilo; B lo fa cadere), prendi l'equipaggiamento dai lati del petto con il grip sinistro e lo lasci per lanciarlo o piazzarlo, quando guardi in basso il petto è rivolto nella tua stessa direzione con l'equipaggiamento dritto davanti a te e la vista si alza così il corpo non la copre (gli altri giocatori non vedono differenza), e i tasti seguono uno schema fisso mostrato nella schermata Controller. Spento: il gioco funziona come sempre, con la tua mappa dei tasti. Vale dal prossimo avvio del gioco." },
-    "modHandsOnly": { "label": "Solo mani ed equipaggiamento", "note": "Acceso: il tuo corpo scompare dalla tua vista; mani, polsi con il tablet, armi, equipaggiamento e caricatori restano. Gli altri giocatori vedono comunque il personaggio intero e i colpi arrivano come sempre. Vale dal prossimo avvio del gioco." },
+    "modManualReload": { "label": "Controlli VR completi", "note": "Le mani fanno tutto: ricarichi, prendi armi ed equipaggiamento dal corpo. I tasti seguono uno schema fisso mostrato nella schermata Controller. Vale dal prossimo avvio." },
+    "modHandsOnly": { "label": "Solo mani ed equipaggiamento", "note": "Il tuo corpo scompare dalla tua vista; mani, armi ed equipaggiamento restano. Gli altri giocatori ti vedono per intero. Vale dal prossimo avvio." },
     "checkUpdates": { "label": "Cerca aggiornamenti", "note": "Attivo: il launcher cerca una nuova versione all'avvio. Spento: non la cerca mai." },
     "frameStats": { "label": "Diagnostica fotogrammi", "note": "Registra i tempi dei fotogrammi per la diagnosi." },
     "usePrivateServer": { "label": "Usa un server privato", "note": "Se spento, giochi sul server della community." },

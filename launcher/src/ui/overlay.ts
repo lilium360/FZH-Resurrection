@@ -25,10 +25,18 @@ export function setWizardRenderer(fn: () => void): void {
 }
 
 /** Redraws the screen in the launcher language being edited, so a change shows at once. */
+/** The screen drawn last: drawn again, it stays where the player had scrolled it. */
+let drawn = "";
+
 export function render(): void {
   setLang(S.launcherLanguage);
   root.className = "p pb";
+  const at = (sel: string) => root.querySelector(sel)?.scrollTop ?? 0;
+  const [main, nav] = [drawn === app.scr ? at(".b-main") : 0, at(".b-nav")];
   root.innerHTML = shell();
+  drawn = app.scr;
+  root.querySelector(".b-main")?.scrollTo(0, main);
+  root.querySelector(".b-nav")?.scrollTo(0, nav);
   toastsEl.style.bottom = dirty() ? "96px" : "";
   const l = root.querySelector<HTMLElement>("[data-log]");
   if (l) l.scrollTop = l.scrollHeight;
