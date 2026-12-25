@@ -180,7 +180,7 @@ export const SCREENS: Record<ScreenId, () => string> = {
     }</div>
     <div class="b-rows b-pad"><h6>${th("screen.about.compatibility")}</h6><p class="b-note">${th("screen.about.compatibilityNote", { app: APP })}</p></div>
     <div class="b-rows"><h6>${th("screen.about.help")}</h6>${btnRow(th("screen.about.discordRow"), th("screen.about.discordNote"), `<button class="btn" data-link="discord">${th("screen.about.discordBtn")}</button>`)}${btnRow(th("screen.about.reportRow"), th("screen.about.reportNote"), btn("data-report", "screen.about.reportBtn"))}${btnRow(th("screen.about.setupRow"), th("screen.about.setupNote"), btn("data-wizard", "screen.about.setupBtn"))}</div></div>
-   <div class="b-rows"><h6>${th("screen.about.contributors")}</h6>${btnRow("imhotg-dev", "", `<button class="btn" data-link="imhotg">GitHub</button>`)}</div>
+   <div class="b-rows"><h6>${th("screen.about.contributors")}</h6>${btnRow("lilium360", th("screen.about.founder"), `<button class="btn" data-link="founder">GitHub</button>`)}${btnRow("imhotg-dev", "", `<button class="btn" data-link="imhotg">GitHub</button>`)}</div>
    <div class="b-rows b-pad"><h6>${th("screen.about.openSource")}</h6>${licences()
      .map(([n, l]) => `<div class="b-lic"><b>${esc(n.replace("{commit}", commit))}</b><span>${esc(l)}</span></div>`)
      .join("")}

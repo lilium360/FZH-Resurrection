@@ -335,7 +335,8 @@
       "licenceTextsBtn": "Testi delle licenze",
       "hideUpdate": "Ricordamelo più tardi",
       "launcherVersion": "Launcher {version}",
-      "contributors": "Contributori"
+      "contributors": "Contributori",
+      "founder": "Founder e titolare del progetto."
     },
     "profile": {
       "title": "Profilo",

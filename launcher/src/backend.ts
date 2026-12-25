@@ -443,7 +443,7 @@ export interface LogLine {
 }
 
 /** The source repository, its licence, the bundled licence texts, the page where a problem report is filed, the call for volunteers, the Discord server, a contributor. */
-export type ExternalLink = "source" | "licence" | "licences" | "issues" | "volunteers" | "discord" | "imhotg";
+export type ExternalLink = "source" | "licence" | "licences" | "issues" | "volunteers" | "discord" | "founder" | "imhotg";
 
 export type BackendErrorCode =
   | "invalid_input"

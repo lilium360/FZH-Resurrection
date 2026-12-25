@@ -39,6 +39,7 @@ const VOLUNTEERS_URL: &str = "https://github.com/lilium360/FZH-Resurrection/disc
 /// The invitation to the community's Discord server.
 const DISCORD_URL: &str = "https://discord.gg/uuPp7hKHTm";
 /// The GitHub profile of a contributor (About screen, Contributors).
+const FOUNDER_URL: &str = "https://github.com/lilium360";
 const IMHOTG_URL: &str = "https://github.com/imhotg-dev";
 
 #[derive(Serialize)]
@@ -183,12 +184,13 @@ pub fn install_update(app: AppHandle) -> Res<()> {
 #[tauri::command]
 pub fn open_link(app: AppHandle, state: State<'_, AppState>, target: String) -> Res<()> {
     match target.as_str() {
-        "source" | "licence" | "issues" | "volunteers" | "discord" | "imhotg" => {
+        "source" | "licence" | "issues" | "volunteers" | "discord" | "founder" | "imhotg" => {
             let url = match target.as_str() {
                 "source" => SOURCE_URL,
                 "licence" => LICENCE_URL,
                 "volunteers" => VOLUNTEERS_URL,
                 "discord" => DISCORD_URL,
+                "founder" => FOUNDER_URL,
                 "imhotg" => IMHOTG_URL,
                 _ => ISSUES_URL,
             };
