@@ -44,9 +44,10 @@ struct Place {
 
 struct Placement {
     bool enabled;
+    // A little below the middle, where the eyes rest.
     Place invitation;
-    // Messages of the game and notices: a little below the middle, where the eyes rest. They mostly
-    // come over a loading screen, whose tip in the middle stays readable.
+    // Messages of the game and notices, at the same height. They mostly come over a loading screen,
+    // whose tip in the middle stays readable.
     Place message;
     // In front of the eyes: the player opened it to choose from.
     Place picker;
@@ -70,7 +71,7 @@ const Placement& Places() {
         Placement p{
             .enabled = off == nullptr || std::string_view{off} != "0",
             .invitation = {Env("SHADPS4_XR_BANNER_WIDTH_DEG", 33.0f, 5.0f, 120.0f),
-                           Env("SHADPS4_XR_BANNER_UP_DEG", 10.0f, -60.0f, 60.0f),
+                           Env("SHADPS4_XR_BANNER_UP_DEG", -8.0f, -60.0f, 60.0f),
                            Env("SHADPS4_XR_BANNER_DISTANCE", 2.0f, 0.3f, 20.0f)},
             .message = {Env("SHADPS4_XR_MESSAGE_WIDTH_DEG", 24.0f, 5.0f, 120.0f),
                         Env("SHADPS4_XR_MESSAGE_UP_DEG", -8.0f, -60.0f, 60.0f),
@@ -81,21 +82,22 @@ const Placement& Places() {
             .calibration = {Env("SHADPS4_XR_CALIBRATION_WIDTH_DEG", 27.0f, 5.0f, 120.0f),
                             Env("SHADPS4_XR_CALIBRATION_UP_DEG", -9.0f, -60.0f, 60.0f),
                             Env("SHADPS4_XR_CALIBRATION_DISTANCE", 2.0f, 0.3f, 20.0f),
-                            Env("SHADPS4_XR_CALIBRATION_LEFT_DEG", left_handed ? -8.0f : 8.0f, -60.0f,
-                                60.0f)},
+                            Env("SHADPS4_XR_CALIBRATION_LEFT_DEG", left_handed ? -8.0f : 8.0f,
+                                -60.0f, 60.0f)},
         };
         const auto shown = [](const Place& at) {
-            return fmt::format("{:.0f} degrees wide, {:.0f} up{}, {:.1f} m away", at.width_deg,
-                               at.up_deg,
-                               at.left_deg != 0.0f ? fmt::format(", {:.0f} to the left", at.left_deg)
-                                                   : std::string{},
-                               at.distance);
+            return fmt::format(
+                "{:.0f} degrees wide, {:.0f} up{}, {:.1f} m away", at.width_deg, at.up_deg,
+                at.left_deg != 0.0f ? fmt::format(", {:.0f} to the left", at.left_deg)
+                                    : std::string{},
+                at.distance);
         };
-        LOG_INFO(Core_Vr,
-                 "Banner in the headset: {}; invitations {}; messages {}; the friend picker {}; the "
-                 "calibration {}",
-                 p.enabled ? "on" : "off (SHADPS4_XR_BANNER=0)", shown(p.invitation),
-                 shown(p.message), shown(p.picker), shown(p.calibration));
+        LOG_INFO(
+            Core_Vr,
+            "Banner in the headset: {}; invitations {}; messages {}; the friend picker {}; the "
+            "calibration {}",
+            p.enabled ? "on" : "off (SHADPS4_XR_BANNER=0)", shown(p.invitation), shown(p.message),
+            shown(p.picker), shown(p.calibration));
         return p;
     }();
     return placement;
@@ -171,7 +173,7 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
     const Place& p = Places().Of(kind);
     const float up = p.up_deg * 0.017453293f;
     const float width = 2.0f * p.distance * std::tan(p.width_deg * 0.017453293f / 2.0f);
-    // Only the rows the panel fills. At the top, a taller panel keeps the banner's top edge and
+    // Only the rows the panel fills. Unless centred, a taller panel keeps the banner's top edge and
     // grows downwards.
     const float height = width * static_cast<float>(rows) / QuadWidth;
     const float banner_height = width * static_cast<float>(BannerRows) / QuadWidth;
@@ -375,8 +377,8 @@ bool BannerQuad::Upload(const OpenXrHost::Graphics& graphics, std::mutex& queue_
         .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
         .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
         .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
-        .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentRead |
-                         vk::AccessFlagBits2::eShaderRead,
+        .dstAccessMask =
+            vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eShaderRead,
         .oldLayout = vk::ImageLayout::eTransferDstOptimal,
         .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
