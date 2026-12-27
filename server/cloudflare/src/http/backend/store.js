@@ -46,7 +46,10 @@ const SCHEMA = [
 
 // entitlements.sql: the paid content the game files can load belongs to every account. The labels
 // come from the catalogue and sit in a table; labels a newer catalogue adds reach the accounts
-// already there at the next start.
+// already there at the next start. The object starts again after every few seconds of silence, and
+// each row read counts against the free plan's day: the list last carried out is kept in one row,
+// and the labels and the trigger are looked at only when the catalogue's is another.
+const PAID_CONTENT_DONE_TABLE = "CREATE TABLE IF NOT EXISTS fzh_paid_content_done(id INTEGER PRIMARY KEY, labels TEXT NOT NULL)";
 const PAID_CONTENT_TABLE = "CREATE TABLE IF NOT EXISTS fzh_paid_content(label TEXT NOT NULL PRIMARY KEY)";
 const PAID_CONTENT_TRIGGER = `CREATE TRIGGER fzh_paid_content AFTER INSERT ON account
 BEGIN
@@ -65,17 +68,25 @@ export class BackendStore {
         this.sql = storage.sql;
         this.clock = clock;
         for (const s of SCHEMA) this.sql.exec(s);
+        this.ownPaidContent();
+    }
+
+    ownPaidContent() {
+        const labels = paidContent.join("\n");
+        this.sql.exec(PAID_CONTENT_DONE_TABLE);
+        if (this.sql.exec("SELECT labels FROM fzh_paid_content_done WHERE id=1").toArray()[0]?.labels === labels) return;
         const hasTrigger = this.sql.exec("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='fzh_paid_content'").toArray().length > 0;
         this.sql.exec(PAID_CONTENT_TABLE);
         const known = new Set(this.sql.exec("SELECT label FROM fzh_paid_content").toArray().map((r) => r.label));
         const added = paidContent.filter((label) => !known.has(label));
-        if (!hasTrigger || added.length > 0) {
-            storage.transactionSync(() => {
+        this.transaction(() => {
+            if (!hasTrigger || added.length > 0) {
                 for (const label of added) this.sql.exec("INSERT OR IGNORE INTO fzh_paid_content(label) VALUES(?)", label);
                 if (!hasTrigger) this.sql.exec(PAID_CONTENT_TRIGGER);
                 this.sql.exec(PAID_CONTENT_BACKFILL);
-            });
-        }
+            }
+            this.sql.exec("INSERT OR REPLACE INTO fzh_paid_content_done(id, labels) VALUES(1, ?)", labels);
+        });
     }
 
     transaction(fn) {

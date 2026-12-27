@@ -402,13 +402,23 @@ export class Database {
             this.sql.exec(s);
         }
         for (const [table, column, type] of LOCAL_COLUMNS) {
-            const known = this.sql.exec("SELECT 1 FROM pragma_table_info(?) WHERE name=?", table, column).toArray().length > 0;
-            if (!known) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+            if (!this.hasColumn(table, column)) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
         }
         for (const s of LOCAL_INDEXES) {
             this.sql.exec(s);
         }
         this.knownTitleNames = new Set();
+    }
+
+    // Reads no row, where pragma_table_info reads one per column at every start of the object.
+    hasColumn(table, column) {
+        try {
+            this.sql.exec(`SELECT ${column} FROM ${table} LIMIT 0`).toArray();
+            return true;
+        } catch (e) {
+            if (/no such column/.test(String(e?.message))) return false;
+            throw e;
+        }
     }
 
     // Database::SetTitleName: the first name seen for a com id stays. Remembered per wake so a
