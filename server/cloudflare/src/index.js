@@ -11,7 +11,7 @@ const hubOf = (env) => env.HUB.get(env.HUB.idFromName(HUB_NAME));
 // GET /status/v1/players: how many players are signed in, for the launcher. Every launcher asks
 // while it is open, so the Hub is asked at most once per PLAYERS_SECONDS and isolate.
 const PLAYERS_PATH = "/status/v1/players";
-const PLAYERS_SECONDS = 30;
+const PLAYERS_SECONDS = 120;
 let players = { at: 0, body: "" };
 
 // Roughly where the player is, as Cloudflare sees it: which hosted relay is near two players goes by it.

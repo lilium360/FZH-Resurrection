@@ -83,7 +83,7 @@ describe("status summary", () => {
 describe("status over HTTP", () => {
     it("tells the launcher how many players are online, and nothing else", async () => {
         const r = await http("GET", "/status/v1/players", { ip: uniqueIp() });
-        expect([r.status, r.headers.get("Cache-Control")]).toEqual([200, "max-age=30"]);
+        expect([r.status, r.headers.get("Cache-Control")]).toEqual([200, "max-age=120"]);
         expect(Object.keys(r.json)).toEqual(["playersOnline"]);
         expect(Number.isInteger(r.json.playersOnline) && r.json.playersOnline >= 0).toBe(true);
         const post = await http("POST", "/status/v1/players", { ip: uniqueIp() });
