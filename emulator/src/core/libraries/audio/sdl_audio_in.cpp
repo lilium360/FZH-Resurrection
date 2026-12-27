@@ -123,11 +123,27 @@ struct Recording {
     bool closing = false;
 };
 
-/// Opens the recording device and keeps it until the port is closed, trying again every few
-/// seconds while it does not open. Not on the title's thread: there is no telling how long a
-/// device takes, and closing one can take as long as opening it.
-void KeepDevice(std::shared_ptr<Recording> recording, SDL_AudioSpec fmt,
-                std::optional<SDL_AudioDeviceID> chosen) {
+/// The recording device of that name, if it is in the system.
+std::optional<SDL_AudioDeviceID> RecordingDeviceNamed(const std::string& name) {
+    int count = 0;
+    SDL_AudioDeviceID* devices = SDL_GetAudioRecordingDevices(&count);
+    std::optional<SDL_AudioDeviceID> found;
+    for (int i = 0; devices != nullptr && i < count; ++i) {
+        const char* device_name = SDL_GetAudioDeviceName(devices[i]);
+        if (device_name != nullptr && name == device_name) {
+            found = devices[i];
+            break;
+        }
+    }
+    SDL_free(devices);
+    return found;
+}
+
+/// Opens the recording device (the one named `chosen`, or the system's when that is empty or
+/// not there) and keeps it until the port is closed, trying again every few seconds while it
+/// does not open. Not on the title's thread: there is no telling how long a device takes, and
+/// closing one can take as long as opening it.
+void KeepDevice(std::shared_ptr<Recording> recording, SDL_AudioSpec fmt, std::string chosen) {
     Common::SetCurrentThreadName("shadPS4:MicOpen");
     // SHADPS4_MIC_OPEN_AFTER=<seconds>: a device that takes that long to open, for tests.
     if (const char* after = std::getenv("SHADPS4_MIC_OPEN_AFTER"); after != nullptr) {
@@ -138,34 +154,29 @@ void KeepDevice(std::shared_ptr<Recording> recording, SDL_AudioSpec fmt,
         }
     }
     bool failure_said = false;
+    bool missing_said = false;
     for (;;) {
-        SDL_AudioDeviceID id = chosen.value_or(SDL_AUDIO_DEVICE_DEFAULT_RECORDING);
-        std::string name;
+        std::string name = chosen;
 #ifdef ENABLE_OPENXR_HOST
         // Left to the system, the microphone is the headset's, if the runtime of this
         // machine's headset names a device for it.
-        if (const std::string headset = Core::Vr::OpenXrHost::Instance().AudioInputName();
-            !chosen && !headset.empty()) {
-            int count = 0;
-            SDL_AudioDeviceID* devices = SDL_GetAudioRecordingDevices(&count);
-            for (int i = 0; devices != nullptr && i < count; ++i) {
-                const char* device_name = SDL_GetAudioDeviceName(devices[i]);
-                if (device_name != nullptr && headset == device_name) {
-                    id = devices[i];
-                    break;
-                }
-            }
-            SDL_free(devices);
+        if (name.empty()) {
+            name = Core::Vr::OpenXrHost::Instance().AudioInputName();
         }
 #endif
-        if (id != SDL_AUDIO_DEVICE_DEFAULT_RECORDING) {
-            const char* device_name = SDL_GetAudioDeviceName(id);
-            name = device_name != nullptr ? device_name : "";
+        SDL_AudioDeviceID id = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
+        if (const auto named = name.empty() ? std::nullopt : RecordingDeviceNamed(name)) {
+            id = *named;
+        } else {
+            name.clear();
+            if (!chosen.empty() && !missing_said) {
+                missing_said = true;
+                LOG_WARNING(Lib_AudioIn, "Audio input device '{}' not found, using default",
+                            chosen);
+            }
         }
 #ifdef _WIN32
-        if (id == SDL_AUDIO_DEVICE_DEFAULT_RECORDING || !name.empty()) {
-            TryRecordingDevice(name);
-        }
+        TryRecordingDevice(name);
 #endif
         SDL_AudioStream* stream = SDL_OpenAudioDeviceStream(id, &fmt, nullptr, nullptr);
         std::string error = stream != nullptr ? "" : SDL_GetError();
@@ -220,26 +231,22 @@ public:
         fmt.freq = static_cast<int>(port.freq);
 
         std::string micDevStr = EmulatorSettings.GetSDLMicDevice();
-        std::optional<SDL_AudioDeviceID> devId;
+        std::string chosen;
         if (micDevStr == "None") {
             nullDevice = true;
             LOG_INFO(Lib_AudioIn, "Audio input disabled by configuration");
-        } else if (micDevStr == "Default Device") {
+        } else if (micDevStr.empty() || micDevStr == "Default Device") {
             LOG_INFO(Lib_AudioIn, "Using default audio input device");
         } else {
-            try {
-                devId = static_cast<SDL_AudioDeviceID>(std::stoul(micDevStr));
-                LOG_INFO(Lib_AudioIn, "Using audio input device ID: {}", *devId);
-            } catch (const std::exception& e) {
-                nullDevice = true;
-                LOG_WARNING(Lib_AudioIn, "Invalid device ID '{}', disabling input", micDevStr);
-            }
+            // By name, as the launcher writes it and as the output devices are chosen.
+            chosen = micDevStr;
+            LOG_INFO(Lib_AudioIn, "Using audio input device '{}'", chosen);
         }
 
         if (!nullDevice) {
             recording = std::make_shared<Recording>();
             asked = Clock::now();
-            std::thread{KeepDevice, recording, fmt, devId}.detach();
+            std::thread{KeepDevice, recording, fmt, chosen}.detach();
         }
     }
 
