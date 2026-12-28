@@ -29,7 +29,7 @@ constexpr std::array<u8, 25> LeaveCode{0x48, 0x8b, 0x03, 0x31, 0xf6, 0x31, 0xd2,
 // AFWGameModeGameplay::OnMatchStateSet: the call of what to do once officially in progress.
 constexpr u32 BeginAt = 0x378be43;
 constexpr std::array<u8, 9> BeginCode{0x48, 0x89, 0xdf, 0xff, 0x90, 0x90, 0x09, 0x00, 0x00};
-constexpr u32 Spare = 0x4b7c480; ///< unused bytes at the end of the code
+constexpr u32 Spare = 0x4b7c800; ///< unused bytes at the end of the code, past move.cpp's
 constexpr size_t SpareSize = 12;
 
 constexpr u32 DownloadCheckTeams = 0x379e540; ///< of the CONTRACTS game mode alone
