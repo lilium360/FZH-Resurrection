@@ -80,3 +80,40 @@ export async function authCode(client, clientId = "fzh-backend", scope = "") {
     const reply = await ok(client, Command.GetAuthorizationCode, shadnet.GetAuthorizationCodeRequest, { clientId, scope }, shadnet.GetAuthorizationCodeReply);
     return reply.code;
 }
+
+// The rows the Hub's statements read and write while `fn` runs.
+export async function rowsUsed(fn) {
+    const cursors = [];
+    const restore = await inHub((hub) => {
+        const proto = Object.getPrototypeOf(hub.ctx.storage.sql);
+        const { exec } = proto;
+        proto.exec = function (...args) {
+            const cursor = exec.apply(this, args);
+            cursors.push(cursor);
+            return cursor;
+        };
+        return () => {
+            proto.exec = exec;
+        };
+    });
+    let used;
+    try {
+        await fn();
+    } finally {
+        used = await inHub(() => {
+            restore();
+            return cursors.reduce((n, c) => ({ read: n.read + c.rowsRead, written: n.written + c.rowsWritten }), { read: 0, written: 0 });
+        });
+    }
+    return used;
+}
+
+// Signs the game of `client` (a player from storage-helpers) in from `ip`; its playerStatsId.
+export async function gameLogin(client, ip) {
+    await inHub((hub) => {
+        hub.limiter.clear();
+        hub.backend.grant(String(client.userId), client.npid, ip, 600);
+    });
+    const r = await http("POST", "/parse/functions/login", { body: { uniqueNetId: String(client.userId) }, ip });
+    return r.json.result.playerStatsId;
+}

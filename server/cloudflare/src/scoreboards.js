@@ -36,6 +36,30 @@ export const DEFAULT_BOARD = Object.freeze({
     uploadSizeLimit: 6000000,
 });
 
+// The game's own boards, by board id ([LeaderboardsPS4] of its settings), and what each shows of a
+// player's record: what the game itself adds up for them (0x38C1F80 of the 1.83, with the names of
+// its DefaultPlayerStats.ini). tools/leaderboard-check.sql and -fix.sql say the same in SQL.
+export const GAME_COM_ID = "NPWR14216_00";
+
+const wins = (stat) => stat("MatchWin") + stat("PVECoopWin") + stat("PVESoloWin");
+const GAME_BOARDS = [
+    (stat) => stat("Kill"),
+    wins,
+    (stat) => stat("XP"),
+    (stat) => stat("Death"),
+    (stat) => stat("MatchComplete") + stat("PVEMatchComplete") - wins(stat),
+    (stat) => stat("Assist"),
+    (stat) => stat("Revive"),
+];
+export const GAME_BOARD_IDS = Object.freeze(GAME_BOARDS.map((_, id) => id));
+
+export const isGameBoard = (comId, boardId) => comId === GAME_COM_ID && boardId < GAME_BOARDS.length;
+
+export function gameTotal(record, boardId) {
+    const total = GAME_BOARDS[boardId]((name) => (Number.isFinite(record[name]) ? Math.trunc(record[name]) : 0));
+    return BigInt(Math.min(Math.max(total, 0), Number.MAX_SAFE_INTEGER));
+}
+
 // The configured settings of a board, or null. A later entry wins, as later lines do in shadNet.
 export function configuredBoard(comId, boardId, config = scoreboardsConfig) {
     let found = null;

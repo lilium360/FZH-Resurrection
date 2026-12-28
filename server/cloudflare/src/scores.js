@@ -1,5 +1,6 @@
 import { fromBlob, joinParts, splitParts, toBlob } from "./blobparts.js";
-import { DEFAULT_BOARD, SortMode, UpdateMode, configuredBoard, scoreboardsConfig } from "./scoreboards.js";
+import { shadnetTimestamp } from "./clock.js";
+import { DEFAULT_BOARD, GAME_BOARD_IDS, GAME_COM_ID, SortMode, UpdateMode, configuredBoard, gameTotal, scoreboardsConfig } from "./scoreboards.js";
 
 // score_db.cpp and score_cache.cpp. shadNet ranks from an in-memory cache it loads at start
 // with the best rank_limit rows of each board (ScoresForBoard). Here every answer is computed
@@ -216,6 +217,39 @@ export class ScoreStore {
             if (row && BigInt(row.t) > compareDate) return ScoreError.DateConflict;
         }
         return ScoreError.NotBest;
+    }
+
+    // Sets the game's boards to what the player's record says, up or down; a row is written only when
+    // it says something else. Returns whether any was.
+    followRecord(record, boardIds = GAME_BOARD_IDS) {
+        const userId = /^[1-9]\d{0,14}$/.test(record.uniqueNetId) ? Number(record.uniqueNetId) : null;
+        if (userId === null || this.sql.exec("SELECT 1 FROM account WHERE user_id=?", userId).toArray().length === 0) return false;
+        const timestamp = shadnetTimestamp().toString();
+        let changed = false;
+        for (const boardId of boardIds) {
+            const key = boardKey(GAME_COM_ID, boardId);
+            if (!this.ensured.has(key)) {
+                this.getBoard(GAME_COM_ID, boardId, true);
+                this.ensured.add(key);
+            }
+            const written = this.sql
+                .exec(
+                    `INSERT INTO score(communication_id, board_id, user_id, character_id, score, timestamp)
+                     VALUES(?, ?, ?, 0, CAST(? AS INTEGER), CAST(? AS INTEGER))
+                     ON CONFLICT(communication_id, board_id, user_id, character_id) DO UPDATE SET
+                     score=excluded.score, timestamp=excluded.timestamp WHERE score.score<>excluded.score RETURNING 1 AS ok`,
+                    GAME_COM_ID,
+                    boardId,
+                    userId,
+                    gameTotal(record, boardId).toString(),
+                    timestamp,
+                )
+                .toArray();
+            if (written.length === 0) continue;
+            this.boards.delete(key);
+            changed = true;
+        }
+        return changed;
     }
 
     // ScoreCache::ContainsScoreWithNoData: a CacheError value, or null.

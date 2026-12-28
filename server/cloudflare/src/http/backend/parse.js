@@ -1,5 +1,6 @@
 import { pyDumps, pyLen, pySlice } from "../pyjson.js";
 import { catalogueReply, freeReceipts, missions, products } from "./catalogue.js";
+import { takesPrefs } from "./prefs.js";
 import { nowIso } from "./store.js";
 
 // backend.py's Parse server: login, player stats, preferences, the catalogue and purchases,
@@ -255,6 +256,7 @@ function gameStats(hub, ctx, body, fields) {
                     if (p === null || !isDict(stats) || !hub.backend.session(pid)) continue;
                     applyOps(p, stats, !hub.backend.session(pid, ctx.ip), boosts);
                     touch(hub, p);
+                    hub.scores.followRecord(p);
                 }
             }
         });
@@ -295,8 +297,12 @@ export function parse(hub, ctx, resource, query, body) {
             if (typeof prefs !== "string" || pyLen(prefs) > MAX_PREFS) {
                 return { status: 400, payload: { code: 142, error: `data must be a string of at most ${MAX_PREFS} bytes` } };
             }
-            p.userPrefs = prefs;
-            touch(hub, p);
+            // A refused save is answered as a stored one, so that the game does not send it again.
+            hub.backend.transaction(() => {
+                if (!takesPrefs(hub.backend, p, prefs)) return;
+                p.userPrefs = prefs;
+                touch(hub, p);
+            });
             return { status: 200, payload: { result: { success: true, updatedAt: p.updatedAt } } };
         }
         // The game reads "result" as the base64 string itself; an object makes it fall back to defaults.
