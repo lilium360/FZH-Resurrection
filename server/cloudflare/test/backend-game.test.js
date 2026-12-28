@@ -83,6 +83,18 @@ describe("catalogue", () => {
         for (const id of ["Primary036", "Primary037", "Primary038", "Primary039", "Secondary008", "Secondary009", "Secondary010"]) expect(mine.has(id)).toBe(true);
     });
 
+    it("owns the rewards of the missions its rank completes, once each", async () => {
+        expect((await owned()).has("TrinketNightfall_0001")).toBe(false);
+        await stats({ Rank: 50 });
+        const r = await call("functions/getReceiptsByCategory", { category: "", playerStatsId: pid });
+        const ids = r.json.result.map((x) => x.productId);
+        expect(ids).toContain("TrinketNightfall_0001");
+        expect((await claim("TrinketNightfall_0001"))[0]).toBe(200);
+        const again = (await call("functions/getReceiptsByCategory", { category: "", playerStatsId: pid })).json.result.map((x) => x.productId);
+        expect(again.length).toBe(ids.length);
+        expect(again.filter((x) => x === "TrinketNightfall_0001").length).toBe(1);
+    });
+
     it("owns the free products from the start", async () => {
         const mine = await owned();
         expect(mine.has("Blue_FWZH_0001")).toBe(true);
