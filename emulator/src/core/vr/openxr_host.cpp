@@ -28,15 +28,17 @@
 #include "common/singleton.h"
 #include "common/thread.h"
 #include "common/time_of_day.h"
+#include "core/firewall_interact.h"
+#include "core/libraries/move/move.h"
 #include "core/vr/full_vr_controls.h"
 #include "core/vr/late_frame_wait.h"
 #include "core/vr/move_direction.h"
 #include "core/vr/openxr_banner_quad.h"
 #include "core/vr/openxr_host.h"
-#include "core/libraries/move/move.h"
 #include "core/vr/reload_driver.h"
 #include "core/vr/two_hand_aim.h"
 #include "imgui/invitation_prompt_layer.h"
+#include "imgui/invite_xr_input.h"
 #include "input/controller.h"
 #include "input/headset_bindings.h"
 #include "input/pad_gestures.h"
@@ -44,7 +46,6 @@
 #include "input/psvr_aim.h"
 #include "input/scripted_input.h"
 #include "input/stick_finger.h"
-#include "imgui/invite_xr_input.h"
 #include "input/view_turn.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
@@ -1359,11 +1360,35 @@ struct OpenXrHost::Impl {
         }
         // (The invitation prompt is answered with the inputs themselves, whatever they are
         // bound to, and the title gets nothing of what answered it.)
-        u32 withheld = 0;
         {
             namespace Invite = ImGui::InviteXrInput;
-            withheld = Invite::Update((menu ? Invite::Menu : 0u) | (right_a ? Invite::A : 0u) |
-                                      (right_b ? Invite::B : 0u));
+            // In a match the gun hand's lower button is free with the mode's controls; without
+            // them it is the game's action button, or any other the player has bound to it.
+            const auto action = KnownTitle::FirewallInteract::Now();
+            const bool plays = gamepad_layout && !full_mode && action.acts;
+            if (static bool acts_was = false; action.acts != acts_was) {
+                acts_was = action.acts;
+                LOG_INFO(Core_Vr, "The action button {}",
+                         acts_was ? "is the character's"
+                                  : "is nobody's or a pointer's (menus, the wrist's tablet)");
+            }
+            const auto invite =
+                Invite::Update({.held = (menu ? Invite::Menu : 0u) | (right_a ? Invite::A : 0u) |
+                                        (right_b ? Invite::B : 0u) | (left_x ? Invite::X : 0u) |
+                                        (left_y ? Invite::Y : 0u),
+                                .left_gun = gamepad_layout && full_mode && pad_hand == 0,
+                                .shared = plays,
+                                .takes = plays ? action.takes : 0,
+                                .unknown = !gamepad_layout || (!full_mode && !action.known) ||
+                                           (plays && !bindings.Gives(In::RightA, Out::Cross))});
+            const auto given = [&](bool down, u32 button) {
+                return (down && (invite.withheld & button) == 0) || (invite.tapped & button) != 0;
+            };
+            menu = given(menu, Invite::Menu);
+            right_a = given(right_a, Invite::A);
+            right_b = given(right_b, Invite::B);
+            left_x = given(left_x, Invite::X);
+            left_y = given(left_y, Invite::Y);
         }
         if (blow != blowing) {
             blowing = blow;
@@ -1428,7 +1453,11 @@ struct OpenXrHost::Impl {
         // the headset's controllers have none of (see Input::HeadsetBindings). In the full VR mode
         // the scheme is fixed instead (see FullVr).
         // Outside a match and the death cam (menus, lobby, loadout) the classic bindings play.
-        const FullVr::Game game = full_mode ? Libraries::Move::ModeGame() : FullVr::Game{};
+        FullVr::Game game = full_mode ? Libraries::Move::ModeGame() : FullVr::Game{};
+        if (const auto action = KnownTitle::FirewallInteract::Now(); full_mode) {
+            game.interact_told = action.known && action.acts;
+            game.interact_takes = action.takes;
+        }
         const bool mode_controls = full_mode && gamepad_layout && FullVr::SchemeApplies(game);
         if (tuning.takes_controls && !mode_controls) {
             left_grip = right_grip = 0.0f; // buttons like any other here
@@ -1463,10 +1492,9 @@ struct OpenXrHost::Impl {
         const bool right_gun = pad_hand != 0;
         FullVr::ByHand by_hand;
         {
-            namespace Invite = ImGui::InviteXrInput;
             FullVr::Headset raw;
-            raw.a = (right_a || test_press) && (withheld & Invite::A) == 0;
-            raw.b = right_b && (withheld & Invite::B) == 0;
+            raw.a = right_a || test_press;
+            raw.b = right_b;
             raw.x = left_x;
             raw.y = left_y;
             raw.left_grip = left_grip;
@@ -1475,7 +1503,7 @@ struct OpenXrHost::Impl {
             raw.right_trigger = right_trigger;
             raw.left_stick_click = left_stick_in;
             raw.right_stick_click = right_stick_in;
-            raw.menu = menu && (withheld & Invite::Menu) == 0;
+            raw.menu = menu;
             raw.left_x = move.x;
             raw.left_y = move.y;
             raw.right_x = finger.x;
@@ -1574,6 +1602,7 @@ struct OpenXrHost::Impl {
             if (manual_reload) {
                 const auto frame = ReloadFrame(time, seconds, game, 0.0f, false);
                 hands.other_busy = manual_reload->FreeHandBusy(frame);
+                hands.other_asks_first = manual_reload->FreeHandAsksFirst(frame);
                 hands.other_committed = manual_reload->FreeHandCommitted(frame);
             }
             // The front grip is along the gun as the game shows it (the told gun's barrel from the
@@ -1723,10 +1752,11 @@ struct OpenXrHost::Impl {
             static bool hand_logged = false;
             if (!right_gun && !hand_logged) {
                 hand_logged = true;
-                LOG_INFO(Core_Vr, "VR mode: the gun is in the left hand: buttons, sticks, places on "
-                                  "the body and the free arm mirrored (X is Cross and Y the magazine "
-                                  "release, B next weapon and A the tablet; the right stick walks, "
-                                  "the left one turns)");
+                LOG_INFO(Core_Vr,
+                         "VR mode: the gun is in the left hand: buttons, sticks, places on "
+                         "the body and the free arm mirrored (Y is the magazine "
+                         "release, B next weapon and A the tablet; the right stick walks, "
+                         "the left one turns)");
             }
         } else {
             Input::HeadsetBindings::State inputs;
@@ -1734,9 +1764,8 @@ struct OpenXrHost::Impl {
                 inputs.in[static_cast<size_t>(in)] = value;
             };
             const auto held = [](bool down) { return down ? 1.0f : 0.0f; };
-            namespace Invite = ImGui::InviteXrInput;
-            set(In::RightA, held((right_a || test_press) && (withheld & Invite::A) == 0));
-            set(In::RightB, held(right_b && (withheld & Invite::B) == 0));
+            set(In::RightA, held(right_a || test_press));
+            set(In::RightB, held(right_b));
             set(In::LeftX, held(left_x && !blow));
             set(In::LeftY, held(left_y && !blow));
             set(In::LeftGrip, left_grip);
@@ -1745,7 +1774,7 @@ struct OpenXrHost::Impl {
             set(In::RightTrigger, right_trigger);
             set(In::LeftStick, held(left_stick_in));
             set(In::RightStick, held(right_stick_in));
-            set(In::Menu, held(menu && (withheld & Invite::Menu) == 0));
+            set(In::Menu, held(menu));
             inputs.stick_x = finger.x;
             inputs.stick_y = finger.y;
             bound = (gamepad_layout ? bindings : plain_bindings).Update(seconds, inputs);
@@ -2907,6 +2936,10 @@ struct OpenXrHost::Impl {
         }
         if (const auto hand = LocateGrip(other, time)) {
             frame.other_hand = Vec3{hand->x, hand->y, hand->z};
+            if (float shift[3]; Libraries::Move::SeenFreeHandShift(shift)) {
+                frame.other_drawn =
+                    FullVr::Plus(*frame.other_hand, Vec3{shift[0], shift[1], shift[2]});
+            }
         }
         frame.other_grip = other_grip;
         XrSpaceLocation eyes{XR_TYPE_SPACE_LOCATION};
@@ -2918,6 +2951,7 @@ struct OpenXrHost::Impl {
         frame.near_gun = OtherHandByGun(time);
         frame.on_front_grip = Libraries::Move::FreeHandOnFrontGrip();
         if (mode_body) {
+            frame.neck = mode_body->neck;
             frame.pouch = mode_body->At(FullVr::BodyPlaces::Magazines);
         }
         return frame;

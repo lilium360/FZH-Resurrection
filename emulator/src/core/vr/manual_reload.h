@@ -310,6 +310,11 @@ public:
         return stage;
     }
 
+    /// A squeeze there takes a fresh magazine, once the old one is out.
+    bool TakesFreshAt(const Vec3& hand, const Vec3& head) const {
+        return AtChest(hand, head) || AtBelt(hand, head);
+    }
+
     /// Which gun is in the hands: each has its own magazine well (17 Dec: the pistol used the
     /// Taylor's, 34-47 cm off, and could not be reloaded).
     void SetWeapon(unsigned index) {

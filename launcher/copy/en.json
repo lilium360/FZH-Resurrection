@@ -183,7 +183,8 @@
             "stickClick": "Stick, click",
             "menu": "Menu",
             "bothClick": "Both sticks, click",
-            "bothHold": "Both sticks, 1 second"
+            "bothHold": "Both sticks, 1 second",
+            "hold": "{open}, half second"
           },
           "playstation": {
             "square": "Square",
@@ -204,7 +205,12 @@
               "label": "Release the magazine"
             },
             "interact": {
-              "label": "Interact"
+              "label": "Interact",
+              "note": "Squeeze near doors, access points, laptops, teammates or objects; keep holding where the game asks."
+            },
+            "invitation": {
+              "label": "Open invitation",
+              "note": "Also brings back the last unanswered invitation; {open} to accept, {no} to decline."
             },
             "turn": {
               "label": "Turn the view"

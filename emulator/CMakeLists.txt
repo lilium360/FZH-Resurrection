@@ -1433,6 +1433,7 @@ set(IMGUI src/imgui/imgui_config.h
           src/imgui/invitation_prompt_layer.h
           src/imgui/invite_banner.cpp
           src/imgui/invite_banner.h
+          src/imgui/invite_gesture.h
           src/imgui/invite_xr_input.cpp
           src/imgui/invite_xr_input.h
           src/imgui/imgui_layer.h
@@ -1549,6 +1550,9 @@ target_include_directories(vr_checks PRIVATE src)
 add_executable(input_checks tests/input/headset_bindings_check.cpp)
 target_include_directories(input_checks PRIVATE src)
 
+add_executable(invite_checks tests/input/invite_gesture_check.cpp)
+target_include_directories(invite_checks PRIVATE src)
+
 add_executable(audio_checks tests/audio/ngs2_callback_check.cpp
                src/core/libraries/ngs2/ngs2_engine.cpp src/core/libraries/ngs2/ngs2_codec.cpp
                src/core/libraries/ngs2/ngs2_dsp.cpp)
@@ -1565,6 +1569,8 @@ if (WIN32)
     target_include_directories(memory_race_checks PRIVATE src)
     add_executable(title_checks tests/core/firewall_match_start_check.cpp)
     target_include_directories(title_checks PRIVATE src)
+    add_executable(action_checks tests/core/firewall_interact_check.cpp)
+    target_include_directories(action_checks PRIVATE src)
 endif()
 
 if (ENABLE_BACHATA_RUNTIME)

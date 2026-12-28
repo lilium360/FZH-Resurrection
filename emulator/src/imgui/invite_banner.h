@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "common/types.h"
+#include "imgui/invite_gesture.h"
 
 namespace ImGui::InviteBanner {
 
@@ -49,8 +50,9 @@ void UpdateMessage(const Message& message);
 void ShowResult(Answer answer);
 void Leave();
 void SetFocused(bool focused);
-// The hints name the headset controllers' buttons rather than the gamepad's.
-void SetXrHints(bool xr);
+// The hints name the headset controllers' buttons rather than the gamepad's; `opener` is the one
+// that opens an invitation (InviteXrInput::Opener).
+void SetXrHints(bool xr, InviteXrInput::Button opener = InviteXrInput::A);
 // The invitation whose answer hints are on show; empty while there is none.
 std::string OfferedKey();
 bool IsActive();

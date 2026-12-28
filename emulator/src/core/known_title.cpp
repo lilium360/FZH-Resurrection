@@ -22,6 +22,7 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/firewall_interact.h"
 #include "core/firewall_match_start.h"
 #include "core/firewall_shop_list.h"
 #include "core/known_title.h"
@@ -1168,6 +1169,11 @@ void OnGameLoaded(VAddr base, u64 size) {
             LOG_INFO(Core, "The shop waits for a list that is on its way: no network error for it");
         } else {
             LOG_WARNING(Core, "The shop's code is not as expected: left as it is");
+        }
+        if (FirewallInteract::Apply(code)) {
+            LOG_INFO(Core, "It is told whether the action button finds something to use");
+        } else {
+            LOG_WARNING(Core, "The code that uses things is not as expected: left as it is");
         }
         if (FirewallMatchStart::Apply(code)) {
             LOG_INFO(Core, "Who leaves before a match begins does not decide it");

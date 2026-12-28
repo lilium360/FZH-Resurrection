@@ -72,11 +72,17 @@ bool ReloadDriver::ShellAtPouch(const Frame& frame) const {
 }
 
 bool ReloadDriver::FreeHandBusy(const Frame& frame) const {
-    if (reload.GetStage() != ManualReload::Stage::Loaded || reload.HoldingPulled()) {
+    const bool empty = reload.GetStage() == ManualReload::Stage::Empty && !reload.HoldingPulled();
+    if (!empty && (reload.GetStage() != ManualReload::Stage::Loaded || reload.HoldingPulled())) {
         return true;
     }
     if (!frame.gun_held) {
         return false;
+    }
+    if (empty) {
+        // The magazine is out: the hand is the reload's only where there is one to take.
+        return frame.other_hand && frame.head &&
+               reload.TakesFreshAt(*frame.other_hand, *frame.head);
     }
     if (rack.Holding() || ShellAtPouch(frame)) {
         return true;
@@ -86,6 +92,16 @@ bool ReloadDriver::FreeHandBusy(const Frame& frame) const {
     }
     const auto hand = InGunFrame(frame, *frame.other_hand);
     return hand && rack.InReach(*hand);
+}
+
+bool ReloadDriver::FreeHandAsksFirst(const Frame& frame) const {
+    const auto stage = reload.GetStage();
+    return frame.other_hand && frame.neck && !FreeHandCommitted(frame) &&
+           (stage == ManualReload::Stage::Empty ||
+            (stage == ManualReload::Stage::Loaded && ShellAtPouch(frame))) &&
+           FullVr::ReachesOut(*frame.other_hand, *frame.neck, frame.pouch) &&
+           FullVr::ReachesOut(frame.other_drawn.value_or(*frame.other_hand), *frame.neck,
+                              frame.pouch);
 }
 
 bool ReloadDriver::FreeHandCommitted(const Frame& frame) const {

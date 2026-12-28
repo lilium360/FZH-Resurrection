@@ -3169,6 +3169,7 @@ static void TendModeState() {
             LogWalking(pawn);
             KeepDominantHand(pawn, slot(0xc90, 0x803813bd0ULL));
             game.in_match = true;
+            game.knocked = knocked;
             game.eagle_eye = *reinterpret_cast<const u64*>(pawn + 0x1e00) != 0 && !knocked;
             if (slot(0x16d8, 0x80381ebb0ULL)) {
                 game.previewing =

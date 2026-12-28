@@ -499,7 +499,7 @@ mod tests {
         // In a match: crouch on the stick, interacting with the free hand's grip, equipment on it.
         assert_eq!((m["T_Dualshock_Circle_01_Icon"].as_str(), m["T_InteractPS4X_01_01_Icon"].as_str()), ("hud/rstickdown", "interact/lgrip"));
         assert_eq!((m["T_L1_01_ui"].as_str(), m["T_L2_01_ui"].as_str()), ("label/lgrip", "label/lgrip"));
-        assert_eq!((m["T_Dualshock_Cross_01_Icon"].as_str(), m["T_Dualshock_Triangle_01_Icon"].as_str()), ("hud/a", "hud/y"));
+        assert_eq!((m["T_Dualshock_Cross_01_Icon"].as_str(), m["T_Dualshock_Triangle_01_Icon"].as_str()), ("hud/lgrip", "hud/y"));
         assert_eq!(m["FW_Spectator-Cam_Parts-Button_D-Pad"], "dpad/rstick");
         // The menus keep the bindings, as the emulator does there.
         assert_eq!((m["T_PlayStation_Circle_Button_256"].as_str(), m["T_PlayStation_Cross_Button_Select_256"].as_str()), ("menu/x", "menu-select/a"));
@@ -511,7 +511,7 @@ mod tests {
         assert_eq!((m["T_AIM_L2_01_Icon"].as_str(), m["T_AIM_R2_01_Icon"].as_str()), ("hud-large/lgrip", "hud-large/rtrigger"));
         assert_eq!((m["T_Dualshock_R1_01_Icon"].as_str(), m["T_Dualshock_RS_04_Icon"].as_str()), ("hud/x", "hud/rstick"));
         assert_eq!((m["T_InteractPS4Up_01_01_Icon"].as_str(), m["T_InteractPS4Right_01_01_Icon"].as_str()), ("direction/rstickup", "direction/rstickright"));
-        assert_eq!((m["T_AIM_Cross_Highlight_01_Icon"].as_str(), m["T_AIM_RearStick_Highlight_01_Icon"].as_str()), ("highlight-half/a", "highlight-half/rstick"));
+        assert_eq!((m["T_AIM_Cross_Highlight_01_Icon"].as_str(), m["T_AIM_RearStick_Highlight_01_Icon"].as_str()), ("highlight-half/lgrip", "highlight-half/rstick"));
         assert_eq!((m["T_Dualshock_Highlight_Circle_01"].as_str(), m["T_Dualshock_Highlight_R1_01"].as_str()), ("highlight/rstickdown", "highlight/x"));
         assert_eq!((m["T_Dualshock_Highlight_DpadUp_01"].as_str(), m["T_AIM_DpadDown_Highlight_01_Icon"].as_str()), ("highlight/rstick", "highlight-half/rstick"));
         assert_eq!(of(DEFAULTS)["T_InteractPS4Down_01_01_Icon"], "pad-down/rgrip");
@@ -530,11 +530,11 @@ mod tests {
         let left = crate::settings::Settings { mod_manual_reload: true, gun_hand: "left".into(), ..Default::default() }.icons_spec();
         let m = of(&left);
         assert_eq!(m.len(), TARGETS.len());
-        // Interacting and equipment on the right grip, crouch on the left stick, fire on the left
-        // trigger, Cross on X and the magazine release on Y.
+        // Interacting (Cross with it) and equipment on the right grip, crouch on the left stick, fire
+        // on the left trigger and the magazine release on Y.
         assert_eq!((m["T_InteractPS4X_01_01_Icon"].as_str(), m["T_L1_01_ui"].as_str()), ("interact/rgrip", "label/rgrip"));
         assert_eq!((m["T_Dualshock_Circle_01_Icon"].as_str(), m["T_AIM_R2_01_Icon"].as_str()), ("hud/lstickdown", "hud-large/ltrigger"));
-        assert_eq!((m["T_Dualshock_Cross_01_Icon"].as_str(), m["T_AIM_Square_01_Icon"].as_str()), ("hud/x", "hud/y"));
+        assert_eq!((m["T_Dualshock_Cross_01_Icon"].as_str(), m["T_AIM_Square_01_Icon"].as_str()), ("hud/rgrip", "hud/y"));
         assert_eq!((m["T_Dualshock_R1_01_Icon"].as_str(), m["T_Dualshock_Triangle_01_Icon"].as_str()), ("hud/a", "hud/b"));
         // Sprint on the right stick's click, melee on the left's; the directions on the left stick.
         assert_eq!((m["T_Dualshock_LS_04_Icon"].as_str(), m["T_Dualshock_RS_04_Icon"].as_str()), ("hud/rstick", "hud/lstick"));

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 #include "core/vr/full_vr_controls.h"
 
@@ -49,7 +50,10 @@ void ButtonsAreFixed() {
     in.gun_grip = 1.0f;
     in.other_grip = 1.0f;
     const Output out = m.Update(0.0, in, Alive(), {});
+    // A gives nothing: the Cross here is the free hand's grip.
     CHECK(out.buttons == (Cross | Square | R1 | Triangle | L3 | R3 | Options));
+    in.other_grip = 0.0f;
+    CHECK(m.Update(0.1, in, Alive(), {}).buttons == (Square | R1 | Triangle | L3 | R3 | Options));
     CHECK(out.r2 == 0.8f);
     // Grips alone never press L1 or R1.
     CHECK(!Has(out, L1) && !Has(out, L2));
@@ -141,7 +145,7 @@ void AHeldIntoTheCamerasWaits() {
     Mapper m;
     Controls in;
     in.gun_lower = true;
-    CHECK(Has(m.Update(0.0, in, Alive(), {}), Cross));
+    CHECK(!Has(m.Update(0.0, in, Alive(), {}), Cross));
     Game eagle = Alive();
     eagle.eagle_eye = true;
     CHECK(!Has(m.Update(0.1, in, eagle, {}), Down));
@@ -264,6 +268,89 @@ void AfterlifeHoldsL1() {
     CHECK(!Has(m.Update(0.5, in, game, {}), L1));
 }
 
+/// The game as it uses a thing: it looks for one as Cross goes down, and Cross is held for `needs`
+/// seconds with it still there. It sees the buttons `lag` frames late.
+struct Door {
+    double needs = 0.25;
+    std::uint64_t takes = 0;
+    int used = 0;
+    double since = -1.0;
+    bool cross_was = false;
+
+    void Update(double now, bool cross, bool there) {
+        if (cross && !cross_was && there) {
+            ++takes;
+            since = now;
+        } else if (!cross || !there) {
+            since = -1.0;
+        }
+        if (since >= 0.0 && now - since >= needs) {
+            ++used;
+            since = -1.0;
+        }
+        cross_was = cross;
+    }
+};
+
+/// One squeeze of `held` seconds; `there` says when the thing can be used.
+template <typename There>
+int UsedBy(double held, There&& there, double needs = 0.25, int rate = 90, int lag = 2) {
+    Mapper m;
+    Door door{.needs = needs};
+    Controls in;
+    Game game = Alive();
+    game.interact_told = true;
+    m.Update(0.0, in, game, {});
+    in.other_grip = 1.0f;
+    std::vector<bool> sent(static_cast<size_t>(lag), false);
+    for (int frame = 1; frame <= static_cast<int>(held * rate); ++frame) {
+        const double now = static_cast<double>(frame) / rate;
+        sent.push_back(Has(m.Update(now, in, game, {}), Cross));
+        door.Update(now, sent[sent.size() - 1 - static_cast<size_t>(lag)], there(now));
+        game.interact_takes = door.takes;
+    }
+    return door.used;
+}
+
+void ASqueezeTakesWhatComes() {
+    for (const int rate : {45, 60, 90, 120}) {
+        for (const int lag : {0, 1, 2}) {
+            CHECK(UsedBy(1.0, [](double) { return true; }, 0.25, rate, lag) == 1);
+            // Squeezed up to 0.8 s before the thing is there.
+            for (int late = 1; late <= 80; ++late) {
+                CHECK(UsedBy(
+                          2.0, [&](double now) { return now >= late / 100.0; }, 0.25, rate, lag) ==
+                      1);
+            }
+            // A fist kept closed for longer opens nothing it comes to.
+            for (int late = 110; late < 200; ++late) {
+                CHECK(UsedBy(
+                          3.0, [&](double now) { return now >= late / 100.0; }, 0.25, rate, lag) ==
+                      0);
+            }
+            // A door opened and seen again is not shut by the same squeeze.
+            CHECK(UsedBy(
+                      3.0, [](double now) { return now < 0.6 || now >= 0.9; }, 0.25, rate, lag) ==
+                  1);
+            // What takes long is not disturbed.
+            CHECK(UsedBy(11.5, [](double now) { return now >= 0.4; }, 10.0, rate, lag) == 1);
+            CHECK(UsedBy(3.0, [](double) { return false; }, 0.25, rate, lag) == 0);
+        }
+    }
+    // The game a hitch late: what it takes meanwhile was let go before it was done, and is taken
+    // again, once.
+    for (const int lag : {8, 10, 12, 14, 17, 20}) {
+        CHECK(UsedBy(3.0, [](double) { return true; }, 0.25, 90, lag) == 1);
+    }
+    // Where it cannot be told what a press took, Cross stays down as before.
+    Mapper m;
+    Controls in;
+    in.other_grip = 1.0f;
+    for (int frame = 0; frame < 200; ++frame) {
+        CHECK(Has(m.Update(frame / 90.0, in, Alive(), {}), Cross));
+    }
+}
+
 void InteractByGrip() {
     Mapper m;
     Controls in;
@@ -314,6 +401,130 @@ void InteractByGrip() {
     slung.gun_held = false;
     CHECK(Has(g.Update(0.0, gun, game, slung), Cross));
     CHECK(g.GunHandWhy() == Why::Interact);
+}
+
+/// With the magazine out, or shells missing, ammunition is taken nearly anywhere before the body:
+/// a hand held out uses what the game has there, and gets the ammunition when there is nothing.
+void AHandHeldOutUsesThingsMidReload() {
+    Controls in;
+    Game game = Alive();
+    game.interact_told = true;
+    Hands hands;
+    hands.other_busy = true;
+    hands.other_asks_first = true;
+    const auto squeeze = [&](Mapper& m) {
+        in.other_grip = 0.0f;
+        m.Update(0.0, in, game, hands);
+        in.other_grip = 1.0f;
+        return m.Update(0.01, in, game, hands);
+    };
+    {
+        // Something there: used, for as long as it takes, and never the reload's.
+        Mapper m;
+        CHECK(Has(squeeze(m), Cross));
+        ++game.interact_takes;
+        for (int frame = 1; frame < 300; ++frame) {
+            const Output out = m.Update(0.01 + frame / 90.0, in, game, hands);
+            CHECK(Has(out, Cross) && out.other_grip_owned);
+        }
+    }
+    {
+        // Nothing there: the reload has the squeeze a moment later, and Cross is not pressed again.
+        Mapper m;
+        CHECK(squeeze(m).other_grip_owned);
+        const Output out = m.Update(0.12, in, game, hands);
+        CHECK(!Has(out, Cross) && !out.other_grip_owned);
+        ++game.interact_takes;
+        for (int frame = 0; frame < 200; ++frame) {
+            const Output later = m.Update(0.13 + frame / 90.0, in, game, hands);
+            CHECK(!Has(later, Cross) && !later.other_grip_owned);
+        }
+    }
+    // By the gun, close to the body, or where nothing can be told: the reload's at once.
+    for (int how = 0; how < 4; ++how) {
+        Mapper m;
+        const Hands hands_was = hands;
+        hands.other_on_gun = how == 0;
+        hands.other_front_distance = how == 1 ? 0.1f : 1e9f;
+        hands.other_asks_first = how != 2;
+        game.interact_told = how != 3;
+        const Output out = squeeze(m);
+        CHECK(!Has(out, Cross) && !out.other_grip_owned && m.OtherWhy() == Why::Reload);
+        hands = hands_was;
+        game.interact_told = true;
+    }
+    // Eyes at 1.70 m, looking ahead and down at the hand: a door's handle, the chest, the pouch at
+    // the hip and a hand beside it.
+    for (const float down : {0.0f, 0.6f, 1.2f}) {
+        // (The head turns about the neck: the neck stays, the eyes go forward and down.)
+        const Quat head{-std::sin(down * 0.5f), 0.0f, 0.0f, std::cos(down * 0.5f)};
+        const Vec3 rest{0.0f, 1.521f, 0.111f};
+        const Vec3 eyes = Minus(rest, Rotate(head, BodyPlaces::EyesToNeck));
+        const Body body = BodyPlaces::From(eyes, head, 0.0f, true);
+        const Vec3 pouch = body.At(BodyPlaces::Magazines);
+        CHECK(ReachesOut({-0.10f, 1.00f, -0.45f}, body.neck, pouch));
+        CHECK(!ReachesOut({-0.10f, 1.30f, -0.15f}, body.neck, pouch));
+        CHECK(!ReachesOut(pouch, body.neck, pouch));
+        CHECK(!ReachesOut(Plus(pouch, {-0.13f, 0.0f, 0.0f}), body.neck, pouch));
+    }
+}
+
+/// Down, a squeeze gets up wherever the hand is, and is the reload's only if nothing answers.
+void KnockedDownASqueezeGetsUp() {
+    Controls in;
+    in.other_grip = 1.0f;
+    Game game = Alive();
+    game.interact_told = true;
+    game.knocked = true;
+    for (int where = 0; where < 4; ++where) {
+        Mapper m;
+        Hands hands;
+        hands.other_slot = where == 0 ? 1 : -1;
+        hands.other_front_distance = where == 1 ? 0.05f : 1e9f;
+        hands.other_on_gun = where == 1 || where == 2;
+        hands.other_busy = where == 3;
+        const Output out = m.Update(0.0, in, game, hands);
+        CHECK(Has(out, Cross) && !Has(out, L2) && !out.front_grip && out.other_grip_owned);
+        CHECK(m.Update(0.12, in, game, hands).other_grip_owned == (where != 3));
+    }
+    // A magazine in the hand stays the reload's.
+    Mapper m;
+    Hands hands;
+    hands.other_busy = hands.other_committed = true;
+    CHECK(!Has(m.Update(0.0, in, game, hands), Cross));
+}
+
+void OneHandActsAtATime() {
+    Controls in;
+    Game game = Alive();
+    game.interact_told = true;
+    Hands hands;
+    hands.gun_held = false;
+    Mapper m;
+    in.gun_grip = 1.0f;
+    CHECK(Has(m.Update(0.0, in, game, hands), Cross));
+    ++game.interact_takes;
+    m.Update(0.05, in, game, hands);
+    // The gun hand uses something: the free one does nothing, wherever it is.
+    in.other_grip = 1.0f;
+    m.Update(0.1, in, game, hands);
+    CHECK(m.OtherHold() == Mapper::Hold::None && m.OtherWhy() == Why::OtherHandActs);
+    in.other_grip = 0.0f;
+    m.Update(0.2, in, game, hands);
+    hands.other_slot = 1;
+    in.other_grip = 1.0f;
+    CHECK(!Has(m.Update(0.3, in, game, hands), L2));
+    // A fist closed on nothing keeps nobody: Cross is up again for the other hand's press.
+    Mapper fist;
+    hands.other_slot = -1;
+    in.other_grip = 0.0f;
+    for (int frame = 0; frame < 180; ++frame) {
+        fist.Update(frame / 90.0, in, game, hands);
+    }
+    CHECK(!Has(fist.Update(2.0, in, game, hands), Cross));
+    in.other_grip = 1.0f;
+    CHECK(Has(fist.Update(2.1, in, game, hands), Cross));
+    CHECK(fist.OtherHold() == Mapper::Hold::Interact);
 }
 
 void NothingOutsideAMatch() {
@@ -822,14 +1033,14 @@ void HandsSwapForALeftGunHand() {
         CHECK(h->walk_x == 0.3f && h->walk_y == 0.6f);
         CHECK(c.stick_x == -0.8f && c.stick_y == 0.0f);
     }
-    // So the mode presses the same: Cross (A, or X), Triangle (Y, or B), L3, fire.
+    // So the mode presses the same: Triangle (Y, or B), L3, fire, and nothing for A, or X.
     for (const ByHand* h : {&r, &l}) {
         Mapper m;
         const Output out = m.Update(0.0, h->controls, Alive(), {});
-        CHECK(out.buttons == (Cross | Triangle | L3 | Options));
+        CHECK(out.buttons == (Triangle | L3 | Options));
         CHECK(out.r2 == 0.7f && out.stick_x == -0.8f);
     }
-    // A left gun hand's X is never R1, its A never Cross.
+    // A left gun hand's X is never R1.
     Headset only_a;
     only_a.a = true;
     CHECK(ToHands(only_a, false).controls.other_lower && !ToHands(only_a, false).controls.gun_lower);
@@ -968,6 +1179,10 @@ int FullVrControlsChecks() {
     DetonatorByTrigger();
     AfterlifeHoldsL1();
     InteractByGrip();
+    AHandHeldOutUsesThingsMidReload();
+    KnockedDownASqueezeGetsUp();
+    OneHandActsAtATime();
+    ASqueezeTakesWhatComes();
     NothingOutsideAMatch();
     PlacesAreMirrored();
     EnteringAPlaceTicks();

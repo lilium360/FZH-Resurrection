@@ -57,10 +57,18 @@ struct Strings {
     const char* accept = "Accept";
     const char* decline_keys = "Hold Share + Circle";
     const char* decline = "Decline";
-    const char* xr_accept_keys = "Menu, then A";
-    const char* xr_decline_keys = "Menu, then B";
+    const char* xr_accept_keys = "Hold A, then A";
+    const char* xr_decline_keys = "Hold A, then B";
     const char* xr_accept_keys_focused = "A";
     const char* xr_decline_keys_focused = "B";
+    // With the gun in the left hand.
+    const char* xr_left_accept_keys = "Hold X, then X";
+    const char* xr_left_decline_keys = "Hold X, then Y";
+    const char* xr_left_accept_keys_focused = "X";
+    const char* xr_left_decline_keys_focused = "Y";
+    // Where only Menu opens it.
+    const char* xr_menu_accept_keys = "Menu, then A";
+    const char* xr_menu_decline_keys = "Menu, then B";
     const char* joining_before = "Joining ";
     const char* joining_after = "...";
     const char* declined = "Invitation declined";
@@ -153,6 +161,7 @@ struct Content {
     Answer result = Answer::None;
     bool focused = false;
     bool xr_hints = false;
+    InviteXrInput::Button xr_opener = InviteXrInput::A;
     bool key_hints = false; // the keyboard's, before the others
     Kind kind = Kind::Invitation;
     Message message;
@@ -548,12 +557,21 @@ Hits PaintBody(Canvas& c, const Content& k) {
     const auto row_width = [&](const char* keys, const char* label) {
         return c.Measure(key_size, keys) + 2 * chip_pad + 7.0f + c.Measure(key_size, label);
     };
-    const char* accept_keys = !k.xr_hints ? (offer ? Text.offer_accept_keys : Text.accept_keys)
-                              : k.focused ? Text.xr_accept_keys_focused
-                                          : Text.xr_accept_keys;
-    const char* decline_keys = !k.xr_hints ? (offer ? Text.offer_decline_keys : Text.decline_keys)
-                               : k.focused ? Text.xr_decline_keys_focused
-                                           : Text.xr_decline_keys;
+    // (A friend offered is a question of the game's: A and B, whichever hand has the gun.)
+    const bool left = k.xr_opener == InviteXrInput::X && !offer;
+    const bool menu = k.xr_opener == InviteXrInput::Menu;
+    const char* accept_keys =
+        !k.xr_hints ? (offer ? Text.offer_accept_keys : Text.accept_keys)
+        : k.focused ? (left ? Text.xr_left_accept_keys_focused : Text.xr_accept_keys_focused)
+                    : (menu   ? Text.xr_menu_accept_keys
+                       : left ? Text.xr_left_accept_keys
+                              : Text.xr_accept_keys);
+    const char* decline_keys =
+        !k.xr_hints ? (offer ? Text.offer_decline_keys : Text.decline_keys)
+        : k.focused ? (left ? Text.xr_left_decline_keys_focused : Text.xr_decline_keys_focused)
+                    : (menu   ? Text.xr_menu_decline_keys
+                       : left ? Text.xr_left_decline_keys
+                              : Text.xr_decline_keys);
     const char* accept_label = offer ? Text.offer_accept : Text.accept;
     const char* decline_label = offer ? Text.offer_decline : Text.decline;
     const float keys_w = std::max(row_width(accept_keys, accept_label),
@@ -667,7 +685,7 @@ void Advance(Clock::time_point now) {
             g.out_bar = 0.0f;
             next(Phase::Out, VisibleSecs);
             LOG_INFO(ImGui, "Invitation banner: unanswered, leaving (still answerable by holding "
-                            "Share, or Menu twice on the headset)");
+                            "Share, or A on the headset)");
         } else if (g.phase == Phase::Result && t >= ResultSecs) {
             g.out_bar = -1.0f;
             next(Phase::Out, ResultSecs);
@@ -1463,7 +1481,8 @@ void Show(const std::string& key, const std::string& online_id, bool announce, K
         g.since = now;
         g.key = key;
         g.online_id = online_id;
-        g.content = {.xr_hints = g.content.xr_hints, .kind = kind};
+        g.content = {
+            .xr_hints = g.content.xr_hints, .xr_opener = g.content.xr_opener, .kind = kind};
         for (const char ch : online_id) {
             g.content.name += static_cast<char>(std::toupper(static_cast<u8>(ch)));
         }
@@ -1496,7 +1515,10 @@ void ShowMessage(const std::string& key, const Message& message) {
         g.since = Clock::now();
         g.key = key;
         g.online_id.clear();
-        g.content = {.xr_hints = g.content.xr_hints, .kind = Kind::Message, .message = message};
+        g.content = {.xr_hints = g.content.xr_hints,
+                     .xr_opener = g.content.xr_opener,
+                     .kind = Kind::Message,
+                     .message = message};
         g.out_bar = -1.0f;
         g.paused_at = {};
         ++g.version;
@@ -1517,7 +1539,10 @@ void ShowPicker(const std::string& key, const Picker& picker) {
         g.since = Clock::now();
         g.key = key;
         g.online_id.clear();
-        g.content = {.xr_hints = g.content.xr_hints, .kind = Kind::Picker, .picker = picker};
+        g.content = {.xr_hints = g.content.xr_hints,
+                     .xr_opener = g.content.xr_opener,
+                     .kind = Kind::Picker,
+                     .picker = picker};
         g.out_bar = -1.0f;
         g.paused_at = {};
         ++g.version;
@@ -1537,6 +1562,7 @@ void ShowCalibration(const std::string& key, const Calibration& calibration) {
         g.key = key;
         g.online_id.clear();
         g.content = {.xr_hints = g.content.xr_hints,
+                     .xr_opener = g.content.xr_opener,
                      .kind = Kind::Calibration,
                      .calibration = calibration};
         g.out_bar = -1.0f;
@@ -1618,10 +1644,11 @@ void SetFocused(bool focused) {
     }
 }
 
-void SetXrHints(bool xr) {
+void SetXrHints(bool xr, InviteXrInput::Button opener) {
     std::scoped_lock lock{g_mutex};
-    if (g.content.xr_hints != xr) {
+    if (g.content.xr_hints != xr || g.content.xr_opener != opener) {
         g.content.xr_hints = xr;
+        g.content.xr_opener = opener;
         ++g.version;
     }
 }

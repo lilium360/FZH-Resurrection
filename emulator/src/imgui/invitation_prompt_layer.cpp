@@ -957,7 +957,7 @@ void InvitationPromptUI::Draw() {
     const Prompt* current = offered.empty() ? nullptr : waiting(offered);
     if (current == nullptr) {
         // Timed out or answered: the game has its buttons back, the invitation (if unanswered)
-        // stays in the list for holding Share (or Menu twice on the headset) to bring back.
+        // stays in the list for holding Share (or A on the headset) to bring back.
         SetFocused(false);
         XrInput::Unfocus();
     }
@@ -1009,7 +1009,7 @@ void InvitationPromptUI::Draw() {
         g_focus_since = -1.0;
     }
     ImGui::InviteBanner::SetFocused(g_focused || XrInput::Focused());
-    ImGui::InviteBanner::SetXrHints(XrInput::Active());
+    ImGui::InviteBanner::SetXrHints(XrInput::Active(), XrInput::Opener());
 
     if (const Answer clicked = ImGui::InviteBanner::DrawDesktop(); clicked != Answer::None) {
         answer = clicked;

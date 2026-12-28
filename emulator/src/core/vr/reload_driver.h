@@ -29,9 +29,13 @@ public:
         /// How the gun is turned as the game is told it (-Z the muzzle, +Y its top).
         std::optional<Quat> gun_turn;
         std::optional<Vec3> other_hand;
+        /// The free hand as the game draws it, a little off the controller.
+        std::optional<Vec3> other_drawn;
         /// The free hand's grip, 0 to 1 (0 when the squeeze is the controls' own).
         float other_grip{};
         std::optional<Vec3> head;
+        /// The base of the neck, as the places on the body hang from it.
+        std::optional<Vec3> neck;
         /// The magazine release (B for a right gun hand, Y for a left one) is held.
         bool release{};
         /// The free hand is right by the gun.
@@ -58,8 +62,12 @@ public:
     explicit ReloadDriver(const ManualReload::Settings& settings) : reload{settings} {}
 
     /// Before the controls take the free hand's squeeze: whether it is the reload's this frame (a
-    /// magazine out of the gun or in the hand, or the hand at the handle while a rack is wanted).
+    /// magazine in the hand or to be taken where the hand is, or the hand at the handle while a
+    /// rack is wanted).
     bool FreeHandBusy(const Frame& frame) const;
+    /// It is, but only for ammunition the hand could take where it is, and the hand is held out as
+    /// to something of the game's: that comes first.
+    bool FreeHandAsksFirst(const Frame& frame) const;
     /// The free hand has a magazine in it, or is at the handle while a rack is wanted: it takes
     /// nothing else. (With the magazine only out of the gun, equipment can still be taken.)
     bool FreeHandCommitted(const Frame& frame) const;
