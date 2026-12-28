@@ -134,13 +134,16 @@ function purchase(hub, ctx, fields) {
     return { status: 200, payload: { result: { coins, productId: product } } };
 }
 
+// The products of the missions the player's rank completes.
+const rewardsOf = (p) => missions.filter((m) => m.rank <= rankOf(p)).flatMap((m) => m.products);
+
 // The game's own request for the rewards of complete missions: their products at no cost.
 function claim(hub, ctx, fields) {
     const p = ownPlayer(hub, ctx, fields.playerStatsId);
     if (p === null) return INVALID_SESSION;
     const ids = fields.productIds;
     const wanted = new Set(Array.isArray(ids) && ids.every((i) => typeof i === "string") ? ids.map((i) => i.toLowerCase()) : []);
-    const earned = missions.filter((m) => m.rank <= rankOf(p)).flatMap((m) => m.products);
+    const earned = rewardsOf(p);
     const earnedLower = new Set(earned.map((i) => i.toLowerCase()));
     if (wanted.size === 0 || ![...wanted].every((i) => earnedLower.has(i))) {
         return { status: 400, payload: { code: 141, error: "not the reward of a complete mission" } };
@@ -313,8 +316,9 @@ export function parse(hub, ctx, resource, query, body) {
     if (resource.startsWith("functions/getReceiptsByCategory")) {
         const p = ownPlayer(hub, ctx, fields.playerStatsId);
         if (p === null) return INVALID_SESSION;
-        const bought = hub.backend.purchases(p.objectId).map((productId) => ({ productId }));
-        return { status: 200, payload: { result: [...freeReceipts, ...bought] } };
+        // The rewards count as owned before the game claims them: not every client does.
+        const mine = new Set([...hub.backend.purchases(p.objectId), ...rewardsOf(p)]);
+        return { status: 200, payload: { result: [...freeReceipts, ...[...mine].map((productId) => ({ productId }))] } };
     }
     if (resource.startsWith("functions/setSessionId")) return setSquadSession(hub, ctx, fields);
     if (resource.startsWith("functions/getSessionId")) return getSquadSession(hub, ctx, fields);
