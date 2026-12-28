@@ -179,7 +179,8 @@ def direction(way, letter="R"):
 
 def touch(draw, cx, cy, s, side, lit=None):
     """One controller seen from above in lines (side +1 is the right one), with the control `lit`
-    filled. Each shape clears what it covers, so the handle does not show through the face."""
+    filled. The stick and the menu button are on the outer side, the buttons and the grip on the
+    inner one. Each shape clears what it covers, so the handle does not show through the face."""
     width = round(s * 0.022 * SCALE)
 
     def shape(kind, box, key=None, **kw):
@@ -194,10 +195,10 @@ def touch(draw, cx, cy, s, side, lit=None):
     gx = cx - side * s * 0.15
     shape("rounded_rectangle", (gx - s * 0.045, cy + s * 0.20, gx + s * 0.045, cy + s * 0.40), "grip", radius=s * 0.04 * SCALE)
     shape("ellipse", (cx - s * 0.27, cy - s * 0.40, cx + s * 0.27, cy + s * 0.14))
-    dot(cx - side * s * 0.10, cy - s * 0.22, s * 0.085, "stick")
-    dot(cx + side * s * 0.05, cy - s * 0.02, s * 0.052, "low")
-    dot(cx + side * s * 0.15, cy - s * 0.16, s * 0.052, "high")
-    dot(cx - side * s * 0.13, cy + s * 0.02, s * 0.03, "menu")
+    dot(cx + side * s * 0.10, cy - s * 0.22, s * 0.085, "stick")
+    dot(cx - side * s * 0.05, cy - s * 0.02, s * 0.052, "low")
+    dot(cx - side * s * 0.15, cy - s * 0.16, s * 0.052, "high")
+    dot(cx + side * s * 0.13, cy + s * 0.02, s * 0.03, "menu")
 
 
 @cache

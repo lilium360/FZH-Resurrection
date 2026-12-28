@@ -392,6 +392,20 @@ mod tests {
     }
 
     #[test]
+    fn the_sticks_are_outside_and_the_buttons_inside() {
+        let all = icons();
+        let x = |input: &str| middle(&picture(&all[format!("highlight/{input}").as_str()]).unwrap().0, 1024).0;
+        assert!(x("lstick") < x("x") && x("x") < x("y") && x("menu") < x("x"));
+        assert!(x("rstick") > x("a") && x("a") > x("b"));
+        assert!(x("y") < 512.0 && x("b") > 512.0);
+        // The grips are inside too, under the middle fingers.
+        assert!(x("lstick") < x("lgrip") && x("lgrip") < 512.0 && x("rstick") > x("rgrip") && x("rgrip") > 512.0);
+        for (left, right) in [("lstick", "rstick"), ("x", "a"), ("y", "b"), ("lgrip", "rgrip"), ("ltrigger", "rtrigger")] {
+            assert!((x(left) + x(right) - 1023.0).abs() < 2.0, "{left} and {right}");
+        }
+    }
+
+    #[test]
     fn a_directional_style_without_the_input_takes_the_hud_button_at_half_size() {
         let all = icons();
         let (own, width) = picture_of(&all, "dpad-down/rgrip").unwrap();
