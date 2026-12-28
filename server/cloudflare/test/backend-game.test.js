@@ -67,6 +67,17 @@ describe("catalogue", () => {
         expect(r.text.startsWith('{"result": [{"productId": ')).toBe(true);
     });
 
+    it("leaves out what the game never offered", async () => {
+        // Night vision, the signal booster and the nerve gas grenade are in no list of the game's.
+        const listed = (await call("functions/getProductCatalog")).json.result.map((e) => e.productId);
+        const mine = await owned();
+        for (const id of ["Equipment014", "Equipment018", "NA"]) {
+            expect(listed).not.toContain(id);
+            expect(mine.has(id)).toBe(false);
+            expect((await buy(id))[0]).not.toBe(200);
+        }
+    });
+
     it("owns the free products from the start", async () => {
         const mine = await owned();
         expect(mine.has("Blue_FWZH_0001")).toBe(true);
