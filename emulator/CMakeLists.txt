@@ -1549,6 +1549,13 @@ target_include_directories(vr_checks PRIVATE src)
 add_executable(input_checks tests/input/headset_bindings_check.cpp)
 target_include_directories(input_checks PRIVATE src)
 
+add_executable(audio_checks tests/audio/ngs2_callback_check.cpp
+               src/core/libraries/ngs2/ngs2_engine.cpp src/core/libraries/ngs2/ngs2_codec.cpp
+               src/core/libraries/ngs2/ngs2_dsp.cpp)
+target_include_directories(audio_checks PRIVATE src)
+target_link_libraries(audio_checks PRIVATE LibAtrac9 spdlog::spdlog magic_enum::magic_enum
+                      fmt::fmt Boost::headers Tracy::TracyClient)
+
 add_executable(texture_cache_checks tests/video_core/given_back_targets_check.cpp)
 target_include_directories(texture_cache_checks PRIVATE src)
 target_link_libraries(texture_cache_checks PRIVATE Boost::headers)

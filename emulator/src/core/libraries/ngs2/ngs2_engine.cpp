@@ -70,6 +70,9 @@ constexpr u32 ParamPatch = 0x5;
 constexpr u32 ParamKickEvent = 0x6;
 constexpr u32 ParamCallback = 0x7;
 
+// OrbisNgs2VoiceCallbackParam::flags, and OrbisNgs2VoiceCallbackInfo::flag
+constexpr u32 CallbackBlockEnd = 0x1;
+
 constexpr u32 SamplerSetup = 0x10000000;
 constexpr u32 SamplerAddWaveformBlocks = 0x10000001;
 constexpr u32 SamplerReplaceWaveformAddress = 0x10000002;
@@ -215,12 +218,21 @@ struct WaveformBlock {
     uintptr_t user_data{};
 };
 
+struct EndedBlock {
+    uintptr_t user_data{};
+    const void* data{};
+    u32 size{};
+    u32 repeats{};
+};
+
 struct SamplerState {
     OrbisNgs2WaveformFormat format{};
     WaveformDecoder decoder;
     bool decodable{};
 
     std::deque<WaveformBlock> queue;
+    /// The blocks that ended in the grain being rendered and that the title is to be told of.
+    std::vector<EndedBlock> ended;
     /// The title has said that no more blocks will follow the queued ones.
     bool complete{};
     bool exit_loop{};
@@ -279,6 +291,12 @@ struct Voice {
     float peak{};
 
     std::unique_ptr<SamplerState> sampler;
+
+    OrbisNgs2VoiceCallbackHandler callback{};
+    uintptr_t callback_data{};
+    u32 callback_flags{};
+    /// Which use of the voice this is: another one once it is set up again or stopped.
+    u64 use{};
 
     std::unique_ptr<Dsp::Reverb> reverb;
     std::unique_ptr<Dsp::Chorus> chorus;
@@ -342,6 +360,8 @@ struct Registry {
     std::unordered_map<OrbisNgs2Handle, HandleType> handles;
     std::vector<std::unique_ptr<System>> systems;
     u32 next_serial{1};
+    /// Never given twice, so that a voice made where another one was is not taken for it.
+    u64 next_use{1};
 };
 
 Registry& GetRegistry() {
@@ -761,13 +781,21 @@ void MixToPorts(Voice& voice, const float* const channels[], u32 num_channels, u
 
 /// Moves on from the block at the front of the queue: plays it again or drops it.
 void EndBlock(SamplerState& sampler) {
-    auto& block = sampler.queue.front();
+    const auto block = sampler.queue.front();
     const bool again = !sampler.exit_loop &&
                        (block.repeats == RepeatForever || sampler.repeats_done < block.repeats);
     if (again) {
         ++sampler.repeats_done;
     } else {
         sampler.queue.pop_front();
+        // Unreal starts a sound with an empty block and two full ones, and fills again the buffer
+        // it takes to be over at each call: a call for the empty one would have it write over the
+        // buffer that is starting. An empty block counts only when nothing follows it, or the
+        // title would never be called again.
+        if (block.size != 0 || sampler.queue.empty()) {
+            sampler.ended.push_back(
+                {block.user_data, block.data, block.size, sampler.repeats_done});
+        }
         sampler.repeats_done = 0;
         sampler.exit_loop = false;
     }
@@ -1157,6 +1185,7 @@ s32 SetupSampler(Voice& voice, const OrbisNgs2WaveformFormat& format) {
     sampler.format = format;
     sampler.decodable = sampler.decoder.Setup(format);
     sampler.queue.clear();
+    sampler.ended.clear();
     sampler.complete = false;
     sampler.exit_loop = false;
     sampler.block_started = false;
@@ -1179,6 +1208,10 @@ s32 SetupSampler(Voice& voice, const OrbisNgs2WaveformFormat& format) {
     voice.channels = sampler.decoder.Channels();
     voice.fx_handler = nullptr;
     voice.fx_user_data = {};
+    voice.callback = nullptr;
+    voice.callback_data = 0;
+    voice.callback_flags = 0;
+    voice.use = GetRegistry().next_use++;
     voice.peak = 0.0f;
     ResetFilters(voice);
     voice.state_flags = StateFlagInUse | StateFlagEmpty;
@@ -1253,6 +1286,7 @@ s32 KickEvent(Voice& voice, u32 event) {
         }
         [[fallthrough]];
     case EventStopImmediate:
+        voice.use = GetRegistry().next_use++;
         if (voice.playing || voice.sampler) {
             FinishVoice(voice);
         }
@@ -1261,6 +1295,7 @@ s32 KickEvent(Voice& voice, u32 event) {
         }
         return ORBIS_OK;
     case EventKill:
+        voice.use = GetRegistry().next_use++;
         FinishVoice(voice);
         voice.state_flags = 0;
         return ORBIS_OK;
@@ -1368,8 +1403,16 @@ s32 ApplyCommonParam(Registry& registry, Voice& voice, const OrbisNgs2VoiceParam
         }
         return KickEvent(voice, param->eventId);
     }
-    case ParamCallback:
+    case ParamCallback: {
+        const auto* param = As<OrbisNgs2VoiceCallbackParam>(header);
+        if (param == nullptr) {
+            return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
+        }
+        voice.callback = param->callbackHandler;
+        voice.callback_data = param->callbackData;
+        voice.callback_flags = param->flags;
         return ORBIS_OK;
+    }
     default:
         handled = false;
         return ORBIS_OK;
@@ -1655,6 +1698,54 @@ s32 ApplyBusParam(Voice& voice, const OrbisNgs2VoiceParamHeader* header) {
     return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_ID;
 }
 
+/// A call the title asked for, made once the registry is unlocked.
+struct PendingCallback {
+    OrbisNgs2VoiceCallbackHandler handler{};
+    u64 use{};
+    OrbisNgs2VoiceCallbackInfo info{};
+};
+
+void CollectCallbacks(Voice& voice, std::vector<PendingCallback>& pending) {
+    auto& ended = voice.sampler->ended;
+    if (voice.callback != nullptr && (voice.callback_flags & CallbackBlockEnd) != 0) {
+        for (const auto& block : ended) {
+            PendingCallback call{.handler = voice.callback, .use = voice.use};
+            call.info.callbackData = voice.callback_data;
+            call.info.voiceHandle = reinterpret_cast<OrbisNgs2Handle>(&voice);
+            call.info.flag = CallbackBlockEnd;
+            call.info.param.waveformBlock.userData = block.user_data;
+            call.info.param.waveformBlock.data = block.data;
+            call.info.param.waveformBlock.dataSize = block.size;
+            call.info.param.waveformBlock.repeatedCount = block.repeats;
+            pending.push_back(call);
+        }
+    }
+    ended.clear();
+}
+
+/// Calls the title without the registry's lock: the title takes locks of its own in there, which
+/// another of its threads may hold while it waits for the registry.
+void RunCallbacks(Registry& registry, const std::vector<PendingCallback>& pending) {
+    for (const auto& call : pending) {
+        {
+            // An earlier call or another thread may have stopped, reused or destroyed the voice.
+            std::scoped_lock lock{registry.mutex};
+            const auto* voice = Lookup<Voice>(registry, call.info.voiceHandle, HandleType::Voice);
+            if (voice == nullptr || voice->use != call.use) {
+                continue;
+            }
+        }
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+        const void* address = reinterpret_cast<const void*>(call.handler);
+        if (Core::GuestCpu::IsGuestFunctionAddress(address)) {
+            Core::GuestCpu::RunGuestFunctionOrAbort(address, "Ngs2 voice callback", &call.info);
+            continue;
+        }
+#endif
+        call.handler(&call.info);
+    }
+}
+
 /// Unpatches everything that feeds a rack that is going away.
 void DetachRack(System& system, const Rack& rack) {
     for (const auto& other : system.racks) {
@@ -1756,7 +1847,7 @@ s32 SystemDestroy(OrbisNgs2Handle handle, OrbisNgs2ContextBufferInfo* out_buffer
 
 s32 SystemRender(OrbisNgs2Handle handle, const OrbisNgs2RenderBufferInfo* buffers, u32 count) {
     auto& registry = GetRegistry();
-    std::scoped_lock lock{registry.mutex};
+    std::unique_lock lock{registry.mutex};
     auto* system = Lookup<System>(registry, handle, HandleType::System);
     if (system == nullptr) {
         return ORBIS_NGS2_ERROR_INVALID_SYSTEM_HANDLE;
@@ -1792,6 +1883,7 @@ s32 SystemRender(OrbisNgs2Handle handle, const OrbisNgs2RenderBufferInfo* buffer
         RebuildOrder(*system);
     }
 
+    std::vector<PendingCallback> pending;
     for (const auto& rack : system->racks) {
         if (!rack->IsSampler()) {
             continue;
@@ -1799,6 +1891,7 @@ s32 SystemRender(OrbisNgs2Handle handle, const OrbisNgs2RenderBufferInfo* buffer
         for (const auto& voice : rack->voices) {
             if (voice->playing && !voice->paused && voice->sampler) {
                 RenderSampler(*system, *voice, grain);
+                CollectCallbacks(*voice, pending);
             }
         }
     }
@@ -1810,6 +1903,8 @@ s32 SystemRender(OrbisNgs2Handle handle, const OrbisNgs2RenderBufferInfo* buffer
             voice->has_input = false;
         }
     }
+    lock.unlock();
+    RunCallbacks(registry, pending);
     return ORBIS_OK;
 }
 
