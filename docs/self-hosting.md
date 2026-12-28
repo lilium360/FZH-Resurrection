@@ -206,9 +206,9 @@ play only. With the operator's key as bearer: `PUT /admin/v1/accounts/<Online ID
 `{"hidden": true}`. Those below move up, nobody else sees the account there, and it goes on seeing its own numbers
 with rank 0. A game that is running reads the leaderboard again only after a restart.
 
-`{"hidden": false}` lets it back on and drops the scores it had, since a board keeps the best score ever sent: set
-the profile right first (`PUT /admin/v1/accounts/<Online ID>/player`). The game sends its own scores again at the
-next lobby. `GET /admin/v1/accounts/<Online ID>` tells whether an account is hidden.
+`{"hidden": false}` lets it back on and drops the scores it had: set the profile right first
+(`PUT /admin/v1/accounts/<Online ID>/player`). The account comes back with the totals of its record at the next
+lobby. `GET /admin/v1/accounts/<Online ID>` tells whether an account is hidden.
 
 The flag is the column `leaderboard_hidden` of the table `account`. On Cloudflare it can be set in the dashboard
 too (Durable Objects, `Hub`, Data Studio), and applies at once:
@@ -222,6 +222,44 @@ To let an account back on from there, remove its scores as well:
 ```sql
 DELETE FROM score WHERE user_id=(SELECT user_id FROM account WHERE username='<Online ID>' COLLATE NOCASE);
 UPDATE account SET leaderboard_hidden=0 WHERE username='<Online ID>' COLLATE NOCASE;
+```
+
+## What the leaderboard shows
+
+The seven boards of the game show the totals of each player's record, whatever number a game sends: at the end of a
+match the host sends the totals of everybody in it under its own name. They follow the record when the results of
+a match arrive, and at the player's next lobby.
+
+Boards written before servers did this may hold somebody else's totals. They are set right by themselves as people
+play. To do it at once, run `server/cloudflare/tools/leaderboard-check.sql` in the dashboard's Data Studio: it
+changes nothing and lists each row that is off, with what it says now and what it would say. Then
+`leaderboard-fix.sql` makes those changes. While the server is awake it goes on showing a board it has in memory
+until that board changes or the server has slept, which takes some seconds of silence.
+
+## A player's earlier profile
+
+A game that signs in but cannot read its player's profile (loadouts, looks, options; not experience and coins) goes
+on with a new player's and saves it. The server does not store a new player's profile over a real one until the
+player's next login, when the game reads the real one again. If that login saves a new player's again, or if any
+save loses much of the profile, it is stored and the earlier profile is kept, one for each player. It stays for at least
+30 days if it holds more than the one that replaced it.
+
+To put it back, with the player's game closed, run this in the dashboard's Data Studio (Durable Objects, `Hub`).
+Nothing restarts and no key is needed:
+
+```sql
+UPDATE backend_player SET data=json_set(data, '$.userPrefs', k.user_prefs)
+FROM backend_prefs_previous AS k
+WHERE k.unique_net_id=backend_player.unique_net_id
+  AND backend_player.unique_net_id=(SELECT CAST(user_id AS TEXT) FROM account WHERE username='<Online ID>' COLLATE NOCASE);
+```
+
+Who has one, and from when:
+
+```sql
+SELECT a.username, k.kept_at, length(k.user_prefs) AS kept, length(json_extract(p.data, '$.userPrefs')) AS now
+FROM backend_prefs_previous AS k JOIN backend_player AS p USING(unique_net_id)
+  LEFT JOIN account AS a ON a.user_id=CAST(k.unique_net_id AS INTEGER);
 ```
 
 ## Shared shader list

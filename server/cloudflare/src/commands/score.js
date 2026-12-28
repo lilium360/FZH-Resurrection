@@ -3,6 +3,7 @@ import { reply } from "../dispatcher.js";
 import { latin1, sizePrefixed, u32le } from "../payload.js";
 import { big, decodeProto, encodeProto, encodeProtoWithField, s64, shadnet, u64 } from "../proto.js";
 import { ErrorType } from "../protocol.js";
+import { isGameBoard } from "../scoreboards.js";
 import { CacheError, ScoreError } from "../scores.js";
 
 // cmd_score.cpp. Every request starts with the 12-byte communication id, kept byte for byte.
@@ -62,6 +63,20 @@ export function getBoardInfos({ hub, reader }) {
     );
 }
 
+// The game's own boards show the players' records, whatever number is sent: at the end of a match the
+// host sends the totals of everybody in it, and nothing tells whose they are. It sends them before the
+// results that change the records; those set the boards by themselves (http/backend/parse.js). At each
+// lobby a game sends its own player's, which brings in a record that was changed any other way.
+function recordGameScore(hub, session, comId, boardId, cfg, sent) {
+    const mine = () => hub.scores.find(hub.scores.ranked(comId, boardId), session.userId, 0);
+    let entry = mine();
+    if (entry?.score !== sent) {
+        const record = hub.backend.player(String(session.userId));
+        if (record !== null && hub.scores.followRecord(record, [boardId])) entry = mine();
+    }
+    return reply(ErrorType.NoError, u32le(entry ? entry.rank : cfg.rankLimit + 1));
+}
+
 // Replies with the rank as a raw u32: rank_limit + 1 when the score is not on the board.
 export function recordScore({ hub, session, reader }) {
     const comId = readComId(reader);
@@ -69,6 +84,7 @@ export function recordScore({ hub, session, reader }) {
     if (!req || reader.error) return reply(ErrorType.Malformed);
     const cfg = hub.scores.getBoard(comId, req.boardId, true);
     if (!cfg) return reply(ErrorType.DbFail);
+    if (isGameBoard(comId, req.boardId)) return recordGameScore(hub, session, comId, req.boardId, cfg, s64(req.score));
     const entry = {
         userId: session.userId,
         pcId: req.pcId,

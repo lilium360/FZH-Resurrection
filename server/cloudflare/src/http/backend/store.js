@@ -26,6 +26,13 @@ const SCHEMA = [
         unique_net_id TEXT NOT NULL PRIMARY KEY,
         object_id     TEXT NOT NULL UNIQUE,
         data          TEXT NOT NULL)`,
+    // One earlier profile per player (prefs.js). refused_login is the login, by when its session
+    // expires, whose saves are not taken.
+    `CREATE TABLE IF NOT EXISTS backend_prefs_previous(
+        unique_net_id TEXT NOT NULL PRIMARY KEY,
+        user_prefs    TEXT NOT NULL,
+        kept_at       TEXT NOT NULL,
+        refused_login REAL) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS backend_purchase(
         object_id  TEXT NOT NULL,
         product_id TEXT NOT NULL)`,
@@ -151,6 +158,11 @@ export class BackendStore {
         return Boolean(row) && (ip === null || row.ip === ip);
     }
 
+    // Tells one login of the player from another: when its session expires.
+    login(playerStatsId) {
+        return this.sql.exec("SELECT expires FROM backend_session WHERE player_stats_id=?", playerStatsId).toArray()[0]?.expires ?? null;
+    }
+
     anySessionFrom(ip) {
         return this.sql.exec("SELECT 1 FROM backend_session WHERE ip=? AND expires > ? LIMIT 1", ip, this.clock()).toArray().length > 0;
     }
@@ -171,6 +183,21 @@ export class BackendStore {
             p.uniqueNetId,
             p.objectId,
             JSON.stringify(p),
+        );
+    }
+
+    previousPrefs(uniqueNetId) {
+        const row = this.sql.exec("SELECT user_prefs, kept_at, refused_login FROM backend_prefs_previous WHERE unique_net_id=?", uniqueNetId).toArray()[0];
+        return row ? { prefs: row.user_prefs, keptAt: row.kept_at, refusedLogin: row.refused_login } : null;
+    }
+
+    keepPrefs(uniqueNetId, { prefs, keptAt, refusedLogin }) {
+        this.sql.exec(
+            "INSERT OR REPLACE INTO backend_prefs_previous(unique_net_id, user_prefs, kept_at, refused_login) VALUES(?, ?, ?, ?)",
+            uniqueNetId,
+            prefs,
+            keptAt,
+            refusedLogin,
         );
     }
 
@@ -208,6 +235,7 @@ export class BackendStore {
         if (row) {
             purchases = this.sql.exec("DELETE FROM backend_purchase WHERE object_id=?", row.object_id).rowsWritten;
             this.sql.exec("DELETE FROM backend_player WHERE unique_net_id=?", accountId);
+            this.sql.exec("DELETE FROM backend_prefs_previous WHERE unique_net_id=?", accountId);
         }
         this.sql.exec("DELETE FROM backend_grant WHERE account_id=?", accountId);
         this.sql.exec("DELETE FROM backend_session WHERE account_id=?", accountId);
