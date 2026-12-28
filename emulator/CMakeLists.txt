@@ -1563,6 +1563,8 @@ target_link_libraries(texture_cache_checks PRIVATE Boost::headers)
 if (WIN32)
     add_executable(memory_race_checks tests/core/memory_removal_race_check.cpp)
     target_include_directories(memory_race_checks PRIVATE src)
+    add_executable(title_checks tests/core/firewall_match_start_check.cpp)
+    target_include_directories(title_checks PRIVATE src)
 endif()
 
 if (ENABLE_BACHATA_RUNTIME)
