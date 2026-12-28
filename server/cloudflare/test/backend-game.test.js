@@ -78,6 +78,11 @@ describe("catalogue", () => {
         }
     });
 
+    it("gives everybody the weapons the game sold only with a finished pass", async () => {
+        const mine = await owned();
+        for (const id of ["Primary036", "Primary037", "Primary038", "Primary039", "Secondary008", "Secondary009", "Secondary010"]) expect(mine.has(id)).toBe(true);
+    });
+
     it("owns the free products from the start", async () => {
         const mine = await owned();
         expect(mine.has("Blue_FWZH_0001")).toBe(true);
