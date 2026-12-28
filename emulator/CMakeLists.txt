@@ -1571,6 +1571,8 @@ if (WIN32)
     target_include_directories(title_checks PRIVATE src)
     add_executable(action_checks tests/core/firewall_interact_check.cpp)
     target_include_directories(action_checks PRIVATE src)
+    add_executable(shop_checks tests/core/firewall_shop_check.cpp)
+    target_include_directories(shop_checks PRIVATE src)
 endif()
 
 if (ENABLE_BACHATA_RUNTIME)

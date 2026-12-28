@@ -1166,7 +1166,8 @@ void OnGameLoaded(VAddr base, u64 size) {
     if (Common::ElfInfo::Instance().GameSerial() == "CUSA11182") {
         const std::span<u8> code{reinterpret_cast<u8*>(base), static_cast<size_t>(size)};
         if (FirewallShop::Apply(code)) {
-            LOG_INFO(Core, "The shop waits for a list that is on its way: no network error for it");
+            LOG_INFO(Core, "The shop waits for a list that is on its way, and rewards for a higher rank are "
+                           "passed over: no network error for either");
         } else {
             LOG_WARNING(Core, "The shop's code is not as expected: left as it is");
         }

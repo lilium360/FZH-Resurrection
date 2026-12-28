@@ -77,7 +77,7 @@ if ($Targets) {
     & $cmake --build $BuildDir --target @Targets --parallel $Jobs @extra
     exit $LASTEXITCODE
 }
-& $cmake --build $BuildDir --target shadps4 vr_checks input_checks invite_checks audio_checks title_checks action_checks --parallel $Jobs @extra
+& $cmake --build $BuildDir --target shadps4 vr_checks input_checks invite_checks audio_checks title_checks action_checks shop_checks --parallel $Jobs @extra
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & (Join-Path $BuildDir 'vr_checks.exe')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -90,4 +90,6 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & (Join-Path $BuildDir 'title_checks.exe')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & (Join-Path $BuildDir 'action_checks.exe')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& (Join-Path $BuildDir 'shop_checks.exe')
 exit $LASTEXITCODE
