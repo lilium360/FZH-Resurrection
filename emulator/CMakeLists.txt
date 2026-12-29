@@ -1433,6 +1433,7 @@ set(IMGUI src/imgui/imgui_config.h
           src/imgui/invitation_prompt_layer.h
           src/imgui/invite_banner.cpp
           src/imgui/invite_banner.h
+          src/imgui/invite_gesture.h
           src/imgui/invite_xr_input.cpp
           src/imgui/invite_xr_input.h
           src/imgui/imgui_layer.h
@@ -1549,6 +1550,16 @@ target_include_directories(vr_checks PRIVATE src)
 add_executable(input_checks tests/input/headset_bindings_check.cpp)
 target_include_directories(input_checks PRIVATE src)
 
+add_executable(invite_checks tests/input/invite_gesture_check.cpp)
+target_include_directories(invite_checks PRIVATE src)
+
+add_executable(audio_checks tests/audio/ngs2_callback_check.cpp
+               src/core/libraries/ngs2/ngs2_engine.cpp src/core/libraries/ngs2/ngs2_codec.cpp
+               src/core/libraries/ngs2/ngs2_dsp.cpp)
+target_include_directories(audio_checks PRIVATE src)
+target_link_libraries(audio_checks PRIVATE LibAtrac9 spdlog::spdlog magic_enum::magic_enum
+                      fmt::fmt Boost::headers Tracy::TracyClient)
+
 add_executable(texture_cache_checks tests/video_core/given_back_targets_check.cpp)
 target_include_directories(texture_cache_checks PRIVATE src)
 target_link_libraries(texture_cache_checks PRIVATE Boost::headers)
@@ -1556,6 +1567,14 @@ target_link_libraries(texture_cache_checks PRIVATE Boost::headers)
 if (WIN32)
     add_executable(memory_race_checks tests/core/memory_removal_race_check.cpp)
     target_include_directories(memory_race_checks PRIVATE src)
+    add_executable(title_checks tests/core/firewall_match_start_check.cpp)
+    target_include_directories(title_checks PRIVATE src)
+    add_executable(action_checks tests/core/firewall_interact_check.cpp)
+    target_include_directories(action_checks PRIVATE src)
+    add_executable(shop_checks tests/core/firewall_shop_check.cpp)
+    target_include_directories(shop_checks PRIVATE src)
+    add_executable(density_checks tests/core/firewall_density_check.cpp)
+    target_include_directories(density_checks PRIVATE src)
 endif()
 
 if (ENABLE_BACHATA_RUNTIME)

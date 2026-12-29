@@ -183,7 +183,8 @@
             "stickClick": "Levetta, clic",
             "menu": "Menu",
             "bothClick": "Due levette, clic",
-            "bothHold": "Due levette, 1 secondo"
+            "bothHold": "Due levette, 1 secondo",
+            "hold": "{open}, mezzo secondo"
           },
           "playstation": {
             "square": "Quadrato",
@@ -204,7 +205,12 @@
               "label": "Sgancia il caricatore"
             },
             "interact": {
-              "label": "Interagisci"
+              "label": "Interagisci",
+              "note": "Stringi vicino a porte, accessi, laptop, compagni o oggetti; tieni premuto dove il gioco lo richiede."
+            },
+            "invitation": {
+              "label": "Apri invito",
+              "note": "Richiama anche l'ultimo invito senza risposta; {open} per accettare, {no} per rifiutare."
             },
             "turn": {
               "label": "Ruota la visuale"

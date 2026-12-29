@@ -64,12 +64,12 @@ const DPAD_SHIFTS: &[&str] = &["rgrip", "lgrip", "menu", "rstick"];
 /// tutorial's directions (the weapon's attachment up) on the right stick pushed alone. The menus' icons are added by
 /// `icons_spec`: there the bindings play.
 const FULL_VR_ICONS: &str =
-    "cross=a,interact=lgrip,circle=rstickdown,square=b,triangle=y,l1=lgrip,r1=x,l2=lgrip,r2=rtrigger,l3=lstick,r3=rstick,options=menu,dpaddown=a,dpad=rstick;rstick";
+    "cross=lgrip,interact=lgrip,circle=rstickdown,square=b,triangle=y,l1=lgrip,r1=x,l2=lgrip,r2=rtrigger,l3=lstick,r3=rstick,options=menu,dpaddown=a,dpad=rstick;rstick";
 /// The same with the gun in the left hand: every input is its twin on the other controller (X for A,
 /// Y for B, the left grip and trigger for the right ones) and the sticks swap, the right one walking
 /// and the left one turning; the menu button stays where it is.
 const FULL_VR_ICONS_LEFT: &str =
-    "cross=x,interact=rgrip,circle=lstickdown,square=y,triangle=b,l1=rgrip,r1=a,l2=rgrip,r2=ltrigger,l3=rstick,r3=lstick,options=menu,dpaddown=x,dpad=lstick;lstick";
+    "cross=rgrip,interact=rgrip,circle=lstickdown,square=y,triangle=b,l1=rgrip,r1=a,l2=rgrip,r2=ltrigger,l3=rstick,r3=lstick,options=menu,dpaddown=x,dpad=lstick;lstick";
 /// The hand that holds the gun in the full VR mode.
 const GUN_HANDS: &[&str] = &["right", "left"];
 /// Where the left stick walks: where the weapon points, as the game has it, or where the head faces.
@@ -1210,7 +1210,8 @@ mod tests {
         assert_ne!(mode.icons_spec(), Settings::default().icons_spec());
         // The menus' cross and circle are the bound ones, as the emulator plays them there.
         let menus = Settings { bind_cross: "b".into(), bind_circle: "y".into(), ..mode.clone() };
-        assert!(menus.icons_spec().contains("cross=a,") && menus.icons_spec().contains(",menucross=b,menucircle=y;"));
+        // In a match it is the free hand's grip that acts, and A no longer.
+        assert!(menus.icons_spec().starts_with("cross=lgrip,interact=lgrip,") && menus.icons_spec().contains(",menucross=b,menucircle=y;"));
     }
 
     #[test]

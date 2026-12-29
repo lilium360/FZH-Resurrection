@@ -171,6 +171,11 @@ public:
         pulse_until = 0.0;
     }
 
+    /// Whether an input is bound to a button.
+    bool Gives(In in, Out out) const {
+        return bound[static_cast<std::size_t>(out)][static_cast<std::size_t>(in)];
+    }
+
     /// "cross=a, circle=x, ...; directional buttons: rgrip + right stick", for the log.
     std::string Describe() const {
         std::string text;

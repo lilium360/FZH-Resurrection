@@ -10,7 +10,7 @@ type Part = "trigger" | "grip" | "upper" | "lower" | "stick" | "menu";
 /** The part it is on, the key as shown, what it does (`map.does`), the PlayStation button the game gets, as text. */
 type Line = [part: Part, key: string, does: string, ps?: string];
 
-const control = (k: string, more = ""): string => t(`screen.gamepad.map.control.${k}`) + (more ? ` ${more}` : "");
+const control = (k: string, more = "", params = {}): string => t(`screen.gamepad.map.control.${k}`, params) + (more ? ` ${more}` : "");
 const ps = (k: string): string => t(`screen.gamepad.map.playstation.${k}`);
 
 let calibrating = false;
@@ -64,13 +64,14 @@ function map(leftGun: boolean): string {
     ["grip", control("grip"), "hold"],
     ["trigger", control("trigger"), "fire", "R2"],
     ["upper", gunUp, "magazine", ps("square")],
-    ["lower", gunLow, "interact", ps("cross")],
+    ["lower", control("hold", "", { open: gunLow }), "invitation"],
     ["stick", control("stick", "←→"), "turn"],
     ["stick", control("stick", "↓"), "crouch", ps("circle")],
     ["stick", control("stick", "↑"), "attachment", ps("arrows")],
     ["stick", control("stickClick"), "melee", "R3"],
   ];
   const free: Line[] = [
+    ["grip", control("grip"), "interact", ps("cross")],
     ["grip", control("grip"), "grab"],
     ["grip", control("gripChest"), "equipment"],
     ["trigger", control("trigger"), "underbarrel", "L1"],
@@ -94,7 +95,7 @@ function map(leftGun: boolean): string {
   const chest = { first: t(`screen.gamepad.map.chestSide.${freeSide}`), second: t(`screen.gamepad.map.chestSide.${gunSide}`) };
   const group = (dot: string, title: string, content: string) => `<h6><i class="b-ctl-dot ${dot}"></i>${title}</h6>${content}`;
   return (
-    group("g", th("screen.gamepad.map.gunHandSide", side(gunSide)), lines((p) => `g-${p}`, gun)) +
+    group("g", th("screen.gamepad.map.gunHandSide", side(gunSide)), lines((p) => `g-${p}`, gun, { open: gunLow, no: gunUp })) +
     group("f", th("screen.gamepad.map.freeHandSide", side(freeSide)), lines((p) => `f-${p}`, free, chest)) +
     group("", th("screen.gamepad.map.bothHands"), lines(() => "sticks", both)) +
     group("", th("screen.gamepad.map.watching"), lines((p) => `g-${p}`, watching))

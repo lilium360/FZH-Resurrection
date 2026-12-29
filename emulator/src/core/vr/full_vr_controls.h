@@ -86,7 +86,8 @@ struct Headset {
 };
 
 /// The headset's controllers by the hand that holds the gun, and the stick that walks (in a match
-/// with the mode's controls). A right gun hand: A Cross, B the magazine release, X R1, Y Triangle,
+/// with the mode's controls). A right gun hand: B the magazine release, X R1, Y Triangle, A nothing
+/// of the game's but the next objective's camera while watching (held, it opens an invitation),
 /// the right trigger fires, the right grip holds the gun; the left stick walks and its click runs,
 /// the right stick turns. A left gun hand is its mirror image: X and Y are the gun hand's, A and B
 /// the free hand's, the left trigger and grip are the gun's, the right stick walks and the left one
@@ -125,6 +126,8 @@ struct Game {
     bool in_match{};
     /// No character, watching the others (the controller's death cam).
     bool death_cam{};
+    /// Down, waiting for a teammate (or getting up alone, with the perk for it).
+    bool knocked{};
     /// Hacked into a camera (Eagle Eye perk), alive.
     bool eagle_eye{};
     /// The game shows its throw arc or placement ghost.
@@ -135,6 +138,9 @@ struct Game {
     bool underbarrel{};
     /// One of the character's interact components has something in focus.
     bool interact_focus{};
+    /// Counts the presses of Cross that took something, while that can be told.
+    bool interact_told{};
+    std::uint64_t interact_takes{};
     /// The pause menu is open over the match: it takes the classic bindings, as every menu does.
     bool menu_open{};
     /// The d-pad direction that toggles the gun's attachment.
@@ -173,6 +179,9 @@ struct Hands {
     /// The manual reload has the free hand (a magazine out of the gun or in the hand, or the hand
     /// at the charging handle while a rack is wanted).
     bool other_busy{};
+    /// Busy, but only with ammunition the hand could take where it is, and the hand is stretched
+    /// out (see ReachesOut): what the game has there to use comes first.
+    bool other_asks_first{};
     /// The free hand holds a magazine or the gun's charging handle: it takes nothing from a place
     /// on the body. (Busy without that, the magazine out of the gun, equipment can still be taken.)
     bool other_committed{};
@@ -216,6 +225,7 @@ enum class Why {
     Underbarrel,
     Detonator,
     OtherHandHasEquipment,
+    OtherHandActs,
     FrontGrip,
     Interact,
     NothingToInteract,
@@ -240,6 +250,8 @@ inline const char* WhyText(Why why) {
         return "the slot holds the detonator";
     case Why::OtherHandHasEquipment:
         return "the other hand holds equipment";
+    case Why::OtherHandActs:
+        return "the other hand is using something";
     case Why::FrontGrip:
         return "on the gun's front grip";
     case Why::Interact:
@@ -535,6 +547,16 @@ struct FrontGrip {
     }
 };
 
+/// The free hand is held out, as to a door, and not to the ammunition on the body: this far from
+/// the base of the neck along the ground (the head goes forward as it looks down), and away from
+/// the pouch at the hip.
+inline bool ReachesOut(const Vec3& hand, const Vec3& neck, const std::optional<Vec3>& pouch) {
+    constexpr float Out = 0.32f;
+    const Vec3 d = Minus(hand, neck);
+    return std::sqrt(d.x * d.x + d.z * d.z) > Out &&
+           (!pouch || Distance(hand, *pouch) > BodyPlaces::ShellsReach);
+}
+
 /// The way the chest faces along the ground, from the head: it follows the head once that has
 /// turned more than `Lag` away, and settles on the head's way while the head is about level (a
 /// head looking down at the body, to take something, does not turn it).
@@ -604,6 +626,14 @@ public:
     /// A cancelled item's button stays down this long after the cancel, so the game takes the
     /// cancel before the release (a release first would throw it).
     static constexpr double CancelHold = 0.4;
+    /// The game looks for a thing to use only as Cross goes down. A squeeze whose press took none
+    /// within `InteractTry` lets go for `InteractGap` and presses again, for `InteractFor` from the
+    /// squeeze (a fist kept closed while walking opens no doors). One that found something holds
+    /// and presses no more, even if the game refused it: the door it opened would shut, the sound
+    /// of the refusal repeat.
+    static constexpr double InteractTry = 0.1;
+    static constexpr double InteractGap = 0.06;
+    static constexpr double InteractFor = 1.0;
 
     /// The free hand takes the front grip within `FrontTake` of it (see Hands) and keeps it while
     /// squeezed up to `FrontKeep` away.
@@ -646,8 +676,9 @@ public:
         }
         out.r2 = hands.gun_held ? in.gun_trigger : 0.0f;
 
-        // A: cross, or the next objective's camera (d-pad down) while watching; a press that
-        // was already held when the cameras came stays unused until let go.
+        // A: the next objective's camera (d-pad down) while watching; alive, the free hand's grip
+        // does the actions and A none. A press that was already held when the cameras came stays
+        // unused until let go.
         if (camera != was_camera) {
             a_spent = in.gun_lower;
             was_camera = camera;
@@ -655,8 +686,8 @@ public:
         if (!in.gun_lower) {
             a_spent = false;
         }
-        if (in.gun_lower && !a_spent) {
-            out.buttons |= camera ? Down : Cross;
+        if (in.gun_lower && !a_spent && camera) {
+            out.buttons |= Down;
         }
 
         Stick(now, in, game, camera, out);
@@ -699,6 +730,15 @@ private:
         int slot{0};
         double cancel_from{};
         double detonate_until{};
+        /// Squeezed at, the hand's Cross goes down at, and whether a press has taken something.
+        double interact_since{};
+        double interact_from{};
+        std::uint64_t interact_takes{};
+        bool interact_taken{};
+        /// Nothing answered in time: no more Cross until let go.
+        bool interact_over{};
+        /// The reload waits for the squeeze, should nothing answer the first press.
+        bool interact_asks{};
         Why why{Why::None};
     };
 
@@ -707,6 +747,13 @@ private:
     }
     static bool HoldsItem(Hold hold) {
         return hold == Hold::Equipment || hold == Hold::Cancelling || hold == Hold::Detonator;
+    }
+    /// Why a hand is to do nothing for what the other one does, None if it may. (A fist closed on
+    /// nothing is no reason.)
+    static Why KeptBy(const HandState& hand) {
+        return HoldsItem(hand.hold)                                 ? Why::OtherHandHasEquipment
+               : hand.hold == Hold::Interact && hand.interact_taken ? Why::OtherHandActs
+                                                                    : Why::None;
     }
 
     void Stick(double now, const Controls& in, const Game& game, bool camera, Output& out) {
@@ -768,6 +815,17 @@ private:
         }
     }
 
+    static void StartInteract(HandState& hand, double now, const Game& game, bool asks = false) {
+        hand.hold = Hold::Interact;
+        hand.why = game.interact_focus ? Why::Interact : Why::NothingToInteract;
+        hand.interact_since = now;
+        hand.interact_from = now;
+        hand.interact_takes = game.interact_takes;
+        hand.interact_taken = false;
+        hand.interact_over = false;
+        hand.interact_asks = asks;
+    }
+
     /// What a hand that holds something does this update: let go, cancel, set off.
     static void Tend(HandState& hand, double now, bool let_go, bool trigger_pressed, int place,
                      const Game& game) {
@@ -797,8 +855,26 @@ private:
                 hand.detonate_until = now + Detonate;
             }
             break;
-        case Hold::Blocked:
         case Hold::Interact:
+            if (let_go) {
+                hand.hold = Hold::None;
+            } else if (hand.interact_taken || hand.interact_over) {
+                break;
+            } else if (game.interact_takes != hand.interact_takes) {
+                hand.interact_taken = true;
+            } else if (game.interact_told && now - hand.interact_from >= InteractTry) {
+                if (hand.interact_asks) {
+                    // The reload sees a fresh squeeze from here on.
+                    hand.hold = Hold::None;
+                    hand.owned = false;
+                } else if (now + InteractGap - hand.interact_since <= InteractFor) {
+                    hand.interact_from = now + InteractGap;
+                } else {
+                    hand.interact_over = true;
+                }
+            }
+            break;
+        case Hold::Blocked:
         case Hold::Afterlife:
         case Hold::FrontGrip:
             if (let_go) {
@@ -831,19 +907,26 @@ private:
         hand.last_place = usable_slot;
 
         const bool was_front = hand.hold == Hold::FrontGrip;
+        const bool asks = hands.other_busy && !game.knocked && hands.other_asks_first &&
+                          game.interact_told && !hands.other_on_gun &&
+                          hands.other_front_distance > FrontTake;
         if (pressed && hand.hold == Hold::None) {
             if (game.death_cam) {
                 hand.hold = Hold::Afterlife;
                 hand.why = Why::Afterlife;
             } else if (!game.in_match) {
                 hand.why = Why::NotInMatch;
+            } else if (game.knocked && !hands.other_committed && KeptBy(gun) == Why::None &&
+                       (game.interact_told || !hands.other_busy)) {
+                // Down, a squeeze is first of all to get up; the reload has it if nothing answers.
+                StartInteract(hand, now, game, hands.other_busy);
             } else if (hands.other_slot >= 0 && !hands.other_committed) {
-                if (HoldsItem(gun.hold)) {
-                    hand.why = Why::OtherHandHasEquipment;
+                if (const Why kept = KeptBy(gun); kept != Why::None) {
+                    hand.why = kept;
                 } else {
                     TakeFromPlace(hand, hands.other_slot, game);
                 }
-            } else if (hands.other_busy) {
+            } else if (hands.other_busy && (!asks || KeptBy(gun) != Why::None)) {
                 hand.why = Why::Reload;
             } else if (hands.gun_held && hands.other_front_distance <= FrontTake &&
                        hands.other_front_distance <= hands.other_magazine_distance) {
@@ -853,12 +936,12 @@ private:
                 hand.why = hands.other_magazine_distance < hands.other_front_distance
                                ? Why::Magazine
                                : Why::OnTheGun;
+            } else if (const Why kept = KeptBy(gun); kept != Why::None) {
+                hand.why = kept;
             } else {
                 // With nothing else there the grip interacts, whether or not the game has
-                // something in focus this frame (live, 21 Dec: the focus came and went within a
-                // second by doors and door blockers, and 61 of 68 squeezes found none).
-                hand.hold = Hold::Interact;
-                hand.why = game.interact_focus ? Why::Interact : Why::NothingToInteract;
+                // something in focus: it looks for it only as Cross goes down.
+                StartInteract(hand, now, game, asks);
             }
         }
         Tend(hand, now, let_go, trigger_pressed, hands.other_cancel_slot, game);
@@ -912,19 +995,19 @@ private:
             } else if (hands.gun_held) {
                 hand.why = Why::GunInHand;
             } else if (place >= 0) {
-                if (HoldsItem(other.hold)) {
-                    hand.why = Why::OtherHandHasEquipment;
+                if (const Why kept = KeptBy(other); kept != Why::None) {
+                    hand.why = kept;
                 } else {
                     TakeFromPlace(hand, place, game);
                 }
             } else if (!hands.gun_free) {
                 hand.why = Why::Weapon;
+            } else if (const Why kept = KeptBy(other); kept != Why::None) {
+                hand.why = kept;
             } else {
                 // With nothing else there the grip interacts, whether or not the game has
-                // something in focus this frame (live, 21 Dec: the focus came and went within a
-                // second by doors and door blockers, and 61 of 68 squeezes found none).
-                hand.hold = Hold::Interact;
-                hand.why = game.interact_focus ? Why::Interact : Why::NothingToInteract;
+                // something in focus: it looks for it only as Cross goes down.
+                StartInteract(hand, now, game);
             }
         }
         Tend(hand, now, let_go, trigger_pressed, place, game);
@@ -949,7 +1032,9 @@ private:
                 }
                 break;
             case Hold::Interact:
-                out.buttons |= Cross;
+                if (now >= hand->interact_from && !hand->interact_over) {
+                    out.buttons |= Cross;
+                }
                 break;
             case Hold::Afterlife:
                 out.buttons |= L1;

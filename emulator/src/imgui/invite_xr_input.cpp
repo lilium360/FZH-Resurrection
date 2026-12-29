@@ -14,62 +14,54 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr auto DoublePress = std::chrono::milliseconds{400};
 constexpr auto ActiveFor = std::chrono::seconds{1};
 
 std::mutex g_mutex;
+Gesture g_gesture;
 bool g_answerable = false;
 bool g_recallable = false;
-bool g_focused = false;
-u32 g_held = 0;
-// Held since a press the game was not given, until let go, so that it never sees half of one.
-u32 g_withheld = 0;
-Clock::time_point g_menu_to_game{};
+Button g_opener = A;
 Clock::time_point g_last_update{};
 std::deque<Event> g_events;
 
-void Queue(Event event) {
-    if (g_events.size() < 8) {
-        g_events.push_back(event);
+const char* Name(Event event) {
+    switch (event) {
+    case Event::Accept:
+        return "accepted";
+    case Event::Decline:
+        return "declined";
+    case Event::Recall:
+        return "the newest unanswered one is brought back";
+    default:
+        return "";
     }
 }
 
 } // namespace
 
-u32 Update(u32 held) {
+Gesture::Out Update(Gesture::In in) {
     std::scoped_lock lock{g_mutex};
     const auto now = Clock::now();
     g_last_update = now;
-    const u32 pressed = held & ~g_held;
-    g_held = held;
-    g_withheld &= held;
-
-    if ((pressed & Menu) != 0) {
-        if (g_answerable) {
-            g_focused = !g_focused;
-            g_withheld |= Menu;
-            LOG_INFO(ImGui, "Invitation, headset controllers: Menu {}",
-                     g_focused ? "focuses the banner (A accepts, B declines)"
-                               : "lets the banner go, unanswered");
-        } else if (g_recallable && now - g_menu_to_game < DoublePress) {
-            g_focused = true;
-            g_withheld |= Menu;
-            g_menu_to_game = {};
-            Queue(Event::Recall);
-            LOG_INFO(ImGui, "Invitation, headset controllers: Menu twice brings back the newest "
-                            "unanswered invitation, focused");
-        } else {
-            g_menu_to_game = now;
+    g_opener = in.unknown ? Menu : in.left_gun ? X : A;
+    const bool was = g_gesture.Focused();
+    in.answerable = g_answerable;
+    in.recallable = g_recallable;
+    in.now = std::chrono::duration<double>(now.time_since_epoch()).count();
+    const auto out = g_gesture.Update(in);
+    if (g_gesture.Focused() != was) {
+        LOG_INFO(ImGui, "Invitation, headset controllers: the banner is {}",
+                 was           ? "let go"
+                 : in.left_gun ? "focused (X accepts, Y declines)"
+                               : "focused (A accepts, B declines)");
+    }
+    if (out.event != Event::None) {
+        LOG_INFO(ImGui, "Invitation, headset controllers: {}", Name(out.event));
+        if (g_events.size() < 8) {
+            g_events.push_back(out.event);
         }
     }
-    if (g_focused && (pressed & (A | B)) != 0) {
-        const bool accept = (pressed & A) != 0;
-        g_focused = false;
-        g_withheld |= pressed & (A | B);
-        Queue(accept ? Event::Accept : Event::Decline);
-        LOG_INFO(ImGui, "Invitation, headset controllers: {}", accept ? "A accepts" : "B declines");
-    }
-    return g_withheld;
+    return out;
 }
 
 void Publish(bool answerable, bool recallable) {
@@ -90,21 +82,21 @@ Event Take() {
 
 bool Focused() {
     std::scoped_lock lock{g_mutex};
-    return g_focused;
+    return g_gesture.Focused();
 }
 
 void Focus() {
     std::scoped_lock lock{g_mutex};
-    if (!g_focused) {
-        g_focused = true;
+    if (!g_gesture.Focused()) {
+        g_gesture.Ask();
         LOG_INFO(ImGui, "Invitation, headset controllers: the banner is focused (A, B)");
     }
 }
 
 void Unfocus() {
     std::scoped_lock lock{g_mutex};
-    if (g_focused) {
-        g_focused = false;
+    if (g_gesture.Focused()) {
+        g_gesture.Unfocus();
         LOG_INFO(ImGui, "Invitation, headset controllers: the banner is let go");
     }
 }
@@ -112,6 +104,11 @@ void Unfocus() {
 bool Active() {
     std::scoped_lock lock{g_mutex};
     return g_last_update != Clock::time_point{} && Clock::now() - g_last_update < ActiveFor;
+}
+
+Button Opener() {
+    std::scoped_lock lock{g_mutex};
+    return g_opener;
 }
 
 } // namespace ImGui::InviteXrInput
