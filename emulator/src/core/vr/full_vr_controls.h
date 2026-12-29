@@ -66,13 +66,12 @@ struct Controls {
     float other_grip{};
     float gun_trigger{};
     float other_trigger{};
-    /// The walking stick's click (L3): the left stick's, the right one's for a left gun hand.
+    /// The walking stick's click (L3): the left stick's, or the right one's if that one walks.
     bool left_stick_click{};
     /// The turning stick's click (R3): the right stick's, or the left one's.
     bool right_stick_click{};
     bool menu{};
-    /// The turning stick (the right one, the left one for a left gun hand; its directions are not
-    /// mirrored): -1 left to 1 right, 1 pushed away.
+    /// The turning stick (the one that does not walk; its directions are never mirrored): -1 left to 1 right, 1 pushed away.
     float stick_x{};
     float stick_y{};
 };
@@ -90,15 +89,15 @@ struct Headset {
 /// of the game's but the next objective's camera while watching (held, it opens an invitation),
 /// the right trigger fires, the right grip holds the gun; the left stick walks and its click runs,
 /// the right stick turns. A left gun hand is its mirror image: X and Y are the gun hand's, A and B
-/// the free hand's, the left trigger and grip are the gun's, the right stick walks and the left one
-/// turns (the player's free hand moves, as in the other hand's case).
+/// the free hand's, the left trigger and grip are the gun's. Which stick walks is the player's own
+/// choice, whichever hand holds the gun; the other one turns.
 struct ByHand {
     Controls controls;
     float walk_x{};
     float walk_y{};
     bool walk_click{};
 };
-inline ByHand ToHands(const Headset& h, bool right_gun) {
+inline ByHand ToHands(const Headset& h, bool right_gun, bool left_walks) {
     ByHand out;
     Controls& c = out.controls;
     c.gun_lower = right_gun ? h.a : h.x;
@@ -109,13 +108,13 @@ inline ByHand ToHands(const Headset& h, bool right_gun) {
     c.other_grip = right_gun ? h.left_grip : h.right_grip;
     c.gun_trigger = right_gun ? h.right_trigger : h.left_trigger;
     c.other_trigger = right_gun ? h.left_trigger : h.right_trigger;
-    c.left_stick_click = right_gun ? h.left_stick_click : h.right_stick_click;
-    c.right_stick_click = right_gun ? h.right_stick_click : h.left_stick_click;
+    c.left_stick_click = left_walks ? h.left_stick_click : h.right_stick_click;
+    c.right_stick_click = left_walks ? h.right_stick_click : h.left_stick_click;
     c.menu = h.menu;
-    c.stick_x = right_gun ? h.right_x : h.left_x;
-    c.stick_y = right_gun ? h.right_y : h.left_y;
-    out.walk_x = right_gun ? h.left_x : h.right_x;
-    out.walk_y = right_gun ? h.left_y : h.right_y;
+    c.stick_x = left_walks ? h.right_x : h.left_x;
+    c.stick_y = left_walks ? h.right_y : h.left_y;
+    out.walk_x = left_walks ? h.left_x : h.right_x;
+    out.walk_y = left_walks ? h.left_y : h.right_y;
     out.walk_click = c.left_stick_click;
     return out;
 }

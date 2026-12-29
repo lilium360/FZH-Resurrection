@@ -454,7 +454,8 @@
     "bindR3": { "label": "R3", "note": "Corpo a corpo." },
     "bindOptions": { "label": "OPTIONS", "note": "Menu di pausa." },
     "dpadShift": { "label": "Frecce direzionali", "note": "Tieni premuto questo tasto e spingi la levetta destra per gli accessori dell'arma; da abbattuto, per le telecamere. Una pressione breve da sola fa ancora ciò a cui quel tasto è assegnato." },
-    "gunHand": { "label": "Mano dell'arma", "note": "La mano che tiene l'arma. Sinistra rispecchia tutti i comandi e il gioco diventa per mancini. Vale dal prossimo avvio." },
+    "gunHand": { "label": "Mano dell'arma", "note": "La mano che tiene l'arma. Sinistra rispecchia i tasti e il gioco diventa per mancini. Vale dal prossimo avvio." },
+    "walkStick": { "label": "Levetta per camminare", "note": "La levetta con cui cammini e corri, qualunque mano tenga l'arma; l'altra ruota la visuale. Vale dal prossimo avvio del gioco." },
     "walkDirection": { "label": "Direzione di camminata", "note": "Con Arma cammini dove punta l'arma, come nel gioco originale; con Testa cammini dove guardi. Vale dal prossimo avvio del gioco." },
     "frameRate": { "label": "Frequenza fotogrammi", "note": "Regolala sulla frequenza del visore. 90 consigliati." },
     "asyncShaders": { "label": "Compilazione shader in sottofondo", "note": "Evita gli scatti. Alcuni oggetti possono comparire con qualche fotogramma di ritardo." },
@@ -571,6 +572,7 @@
   "dpadShift": { "rgrip": "Grip destro + levetta destra", "lgrip": "Grip sinistro + levetta destra", "menu": "Menu sinistro + levetta destra", "rstick": "Levetta destra premuta + direzione" },
   "walkDirection": { "weapon": "Arma", "head": "Testa" },
   "gunHand": { "right": "Destra", "left": "Sinistra" },
+  "walkStick": { "left": "Sinistra", "right": "Destra" },
   "fovSource": { "headset": "Native PCVR", "psvr": "PlayStationVR" },
   "cache": {
     "title": "Cache degli shader",

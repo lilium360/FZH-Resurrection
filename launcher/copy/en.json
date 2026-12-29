@@ -454,7 +454,8 @@
     "bindR3": { "label": "R3", "note": "Melee." },
     "bindOptions": { "label": "OPTIONS", "note": "Pause menu." },
     "dpadShift": { "label": "Directional buttons", "note": "Hold this and push the right stick to toggle weapon attachments; when you are down, to switch spectator cameras. A short press alone still does what that button is mapped to." },
-    "gunHand": { "label": "Gun hand", "note": "The hand that holds the gun. Left mirrors every control and the game plays left-handed. Applies the next time the game starts." },
+    "gunHand": { "label": "Gun hand", "note": "The hand that holds the gun. Left mirrors the buttons and the game plays left-handed. Applies the next time the game starts." },
+    "walkStick": { "label": "Walking stick", "note": "The stick that walks and runs, whichever hand holds the gun; the other one turns. Applies the next time the game starts." },
     "walkDirection": { "label": "Walk direction", "note": "Weapon walks where your weapon points, as in the original game; Head walks where you look. Applies the next time the game starts." },
     "frameRate": { "label": "Frame rate", "note": "Match your headset refresh rate. 90 recommended." },
     "asyncShaders": { "label": "Background shader compilation", "note": "Prevents stutter. Some objects may pop in a few frames late." },
@@ -571,6 +572,7 @@
   "dpadShift": { "rgrip": "Right grip + right stick", "lgrip": "Left grip + right stick", "menu": "Left menu + right stick", "rstick": "Right stick click + direction" },
   "walkDirection": { "weapon": "Weapon", "head": "Head" },
   "gunHand": { "right": "Right", "left": "Left" },
+  "walkStick": { "left": "Left", "right": "Right" },
   "fovSource": { "headset": "Native PCVR", "psvr": "PlayStationVR" },
   "cache": {
     "title": "Shader cache",

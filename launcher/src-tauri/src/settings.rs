@@ -66,13 +66,19 @@ const DPAD_SHIFTS: &[&str] = &["rgrip", "lgrip", "menu", "rstick"];
 const FULL_VR_ICONS: &str =
     "cross=lgrip,interact=lgrip,circle=rstickdown,square=b,triangle=y,l1=lgrip,r1=x,l2=lgrip,r2=rtrigger,l3=lstick,r3=rstick,options=menu,dpaddown=a,dpad=rstick;rstick";
 /// The same with the gun in the left hand: every input is its twin on the other controller (X for A,
-/// Y for B, the left grip and trigger for the right ones) and the sticks swap, the right one walking
-/// and the left one turning; the menu button stays where it is.
+/// Y for B, the left grip and trigger for the right ones); the menu button stays where it is, and so
+/// do the sticks, which follow `walk_stick` (see `icons_spec`).
 const FULL_VR_ICONS_LEFT: &str =
-    "cross=rgrip,interact=rgrip,circle=lstickdown,square=y,triangle=b,l1=rgrip,r1=a,l2=rgrip,r2=ltrigger,l3=rstick,r3=lstick,options=menu,dpaddown=x,dpad=lstick;lstick";
+    "cross=rgrip,interact=rgrip,circle=rstickdown,square=y,triangle=b,l1=rgrip,r1=a,l2=rgrip,r2=ltrigger,l3=lstick,r3=rstick,options=menu,dpaddown=x,dpad=rstick;rstick";
+/// The icons with the sticks' parts exchanged: the right stick walks and the left one turns.
+fn swap_sticks(icons: &str) -> String {
+    icons.replace("lstick", "\0").replace("rstick", "lstick").replace('\0', "rstick")
+}
 /// The hand that holds the gun in the full VR mode.
 const GUN_HANDS: &[&str] = &["right", "left"];
-/// Where the left stick walks: where the weapon points, as the game has it, or where the head faces.
+/// The stick that walks in the full VR mode; the other one turns.
+const WALK_STICKS: &[&str] = &["left", "right"];
+/// Where the walking stick walks: where the weapon points, as the game has it, or where the head faces.
 const WALK_DIRECTIONS: &[&str] = &["weapon", "head"];
 /// Whose field of view the game draws: the host headset's own or a PlayStation VR's.
 const FOV_SOURCES: &[&str] = &["headset", "psvr"];
@@ -195,9 +201,12 @@ pub struct Settings {
     /// (`SHADPS4_VR_HANDS_ONLY=1`).
     pub mod_hands_only: bool,
     /// The full VR mode's gun hand, "right" or "left" (`SHADPS4_XR_PAD_HAND`): with "left" the game
-    /// plays left-handed and every control and place is mirrored. Without the mode the gun is in the
-    /// right hand.
+    /// plays left-handed and every place and control but the sticks is mirrored. Without the mode the
+    /// gun is in the right hand.
     pub gun_hand: String,
+    /// The full VR mode's stick that walks, "left" or "right" (`SHADPS4_VR_WALK_STICK`), whichever
+    /// hand holds the gun; the other one turns.
+    pub walk_stick: String,
     /// Floating dust round the player (`SHADPS4_VR_DUST=1`).
     pub dust: bool,
     /// No film grain, colour fringing, depth of field or motion blur, and full character models
@@ -263,6 +272,7 @@ impl Default for Settings {
             mod_manual_reload: false,
             mod_hands_only: false,
             gun_hand: "right".into(),
+            walk_stick: "left".into(),
             dust: false,
             clean_picture: true,
             check_updates: true,
@@ -375,6 +385,7 @@ impl Settings {
             mod_manual_reload: self.mod_manual_reload,
             mod_hands_only: self.mod_hands_only,
             gun_hand: choice("meta.gunHand.label", "Gun hand", &self.gun_hand, GUN_HANDS)?,
+            walk_stick: choice("meta.walkStick.label", "Walking stick", &self.walk_stick, WALK_STICKS)?,
             dust: self.dust,
             clean_picture: self.clean_picture,
             check_updates: self.check_updates,
@@ -584,6 +595,7 @@ impl Settings {
         ));
         let full = aim && self.mod_manual_reload;
         env.push(("SHADPS4_VR_FULL_MODE", if full { "1" } else { "" }.into()));
+        env.push(("SHADPS4_VR_WALK_STICK", if full && self.walk_stick == "right" { "right" } else { "" }.into()));
         env.push(("SHADPS4_VR_HANDS_ONLY", if full && self.mod_hands_only { "1" } else { "" }.into()));
         env.push(("SHADPS4_VR_DUST", if self.dust { "1" } else { "" }.into()));
         env.push(("SHADPS4_XR_BINDINGS", self.bindings()));
@@ -718,7 +730,8 @@ impl Settings {
     pub fn icons_spec(&self) -> String {
         if self.mod_manual_reload {
             let icons = if self.gun_hand == "left" { FULL_VR_ICONS_LEFT } else { FULL_VR_ICONS };
-            let (bindings, shift) = icons.split_once(';').unwrap_or((icons, ""));
+            let icons = if self.walk_stick == "right" { swap_sticks(icons) } else { icons.to_string() };
+            let (bindings, shift) = icons.split_once(';').unwrap_or((icons.as_str(), ""));
             format!("{bindings},menucross={},menucircle={};{shift}", self.bind_cross, self.bind_circle)
         } else {
             format!("{};{}", self.bindings(), self.dpad_shift)
@@ -1232,6 +1245,27 @@ mod tests {
     }
 
     #[test]
+    fn the_walking_stick_is_its_own_choice() {
+        let mode = Settings { mod_manual_reload: true, mod_controller_icons: true, ..Settings::default() };
+        let stick = |s: &Settings| env_map(s)["SHADPS4_VR_WALK_STICK"].clone();
+        for hand in GUN_HANDS {
+            let left = Settings { gun_hand: (*hand).into(), ..mode.clone() };
+            let right = Settings { walk_stick: "right".into(), ..left.clone() };
+            assert_eq!((stick(&left).as_str(), stick(&right).as_str()), ("", "right"));
+            assert!(left.icons_spec().contains("circle=rstickdown,") && left.icons_spec().contains(",l3=lstick,r3=rstick,"));
+            assert!(right.icons_spec().contains("circle=lstickdown,") && right.icons_spec().contains(",l3=rstick,r3=lstick,"));
+            assert!(right.icons_spec().contains(",dpad=lstick,") && right.icons_spec().ends_with(";lstick"));
+        }
+        // Without the mode the game's own controls play, with the left stick walking.
+        assert_eq!(stick(&Settings { walk_stick: "right".into(), ..Settings::default() }), "");
+        assert!(Settings { walk_stick: "both".into(), ..Settings::default() }.normalized().is_err());
+        // Settings of before, when a left gun hand swapped the sticks: the left one walks now.
+        let stored = |v: Value| Settings::from_stored(&v).walk_stick;
+        assert_eq!(stored(json!({"gunHand": "left"})), "left");
+        assert_eq!(stored(json!({"gunHand": "left", "walkStick": "right"})), "right");
+    }
+
+    #[test]
     fn a_left_gun_hand_mirrors_the_full_vr_icons() {
         let right = Settings { mod_manual_reload: true, mod_controller_icons: true, ..Settings::default() };
         let left = Settings { gun_hand: "left".into(), ..right.clone() };
@@ -1243,7 +1277,7 @@ mod tests {
             m
         };
         let (r, l) = (spec(&right), spec(&left));
-        // Each input is its twin on the other controller; the menu button and the menus stay.
+        // Each input is its twin on the other controller; the menu button, the sticks and the menus stay.
         let twin = |i: &str| -> String {
             match i {
                 "a" => "x".into(),
@@ -1251,6 +1285,7 @@ mod tests {
                 "x" => "a".into(),
                 "y" => "b".into(),
                 "menu" => "menu".into(),
+                stick if stick.contains("stick") => stick.into(),
                 other if other.starts_with('l') => format!("r{}", &other[1..]),
                 other if other.starts_with('r') => format!("l{}", &other[1..]),
                 other => other.into(),
@@ -1264,8 +1299,8 @@ mod tests {
                 assert_eq!(l[button], twin(input), "{button}");
             }
         }
-        // Fire on the left trigger, interact on the right grip, crouch on the left stick down.
-        assert_eq!((l["r2"].as_str(), l["interact"].as_str(), l["circle"].as_str()), ("ltrigger", "rgrip", "lstickdown"));
+        // Fire on the left trigger, interact on the right grip, crouch on the right stick down.
+        assert_eq!((l["r2"].as_str(), l["interact"].as_str(), l["circle"].as_str()), ("ltrigger", "rgrip", "rstickdown"));
         assert_ne!(left.pak_inputs(), right.pak_inputs());
         // Without the mode the hand changes nothing.
         let plain = Settings { mod_controller_icons: true, ..Settings::default() };

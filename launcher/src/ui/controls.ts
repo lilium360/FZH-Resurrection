@@ -56,7 +56,7 @@ function picture(leftGun: boolean): string {
   </svg>`;
 }
 
-function map(leftGun: boolean): string {
+function map(leftGun: boolean, leftWalks: boolean): string {
   const [gunUp, gunLow, freeUp, freeLow] = leftGun ? ["Y", "X", "B", "A"] : ["B", "A", "Y", "X"];
   const [gunSide, freeSide] = leftGun ? ["left", "right"] : ["right", "left"];
   const menu: Line = ["menu", control("menu"), "menu", "Options"];
@@ -65,10 +65,6 @@ function map(leftGun: boolean): string {
     ["trigger", control("trigger"), "fire", "R2"],
     ["upper", gunUp, "magazine", ps("square")],
     ["lower", control("hold", "", { open: gunLow }), "invitation"],
-    ["stick", control("stick", "←→"), "turn"],
-    ["stick", control("stick", "↓"), "crouch", ps("circle")],
-    ["stick", control("stick", "↑"), "attachment", ps("arrows")],
-    ["stick", control("stickClick"), "melee", "R3"],
   ];
   const free: Line[] = [
     ["grip", control("grip"), "interact", ps("cross")],
@@ -77,9 +73,21 @@ function map(leftGun: boolean): string {
     ["trigger", control("trigger"), "underbarrel", "L1"],
     ["upper", freeUp, "nextWeapon", ps("triangle")],
     ["lower", freeLow, "tablet", "R1"],
+  ];
+  const turning: Line[] = [
+    ["stick", control("stick", "←→"), "turn"],
+    ["stick", control("stick", "↓"), "crouch", ps("circle")],
+    ["stick", control("stick", "↑"), "attachment", ps("arrows")],
+    ["stick", control("stickClick"), "melee", "R3"],
+  ];
+  const walking: Line[] = [
     ["stick", control("stick"), "walk"],
     ["stick", control("stickClick"), "sprint", "L3"],
   ];
+  // The sticks go by the player's own choice, not by the gun hand.
+  const gunWalks = leftGun === leftWalks;
+  gun.push(...(gunWalks ? walking : turning));
+  free.push(...(gunWalks ? turning : walking));
   const both: Line[] = [
     ["stick", control("bothClick"), "resetView"],
     ["stick", control("bothHold"), "calibrate"],
@@ -98,7 +106,7 @@ function map(leftGun: boolean): string {
     group("g", th("screen.gamepad.map.gunHandSide", side(gunSide)), lines((p) => `g-${p}`, gun, { open: gunLow, no: gunUp })) +
     group("f", th("screen.gamepad.map.freeHandSide", side(freeSide)), lines((p) => `f-${p}`, free, chest)) +
     group("", th("screen.gamepad.map.bothHands"), lines(() => "sticks", both)) +
-    group("", th("screen.gamepad.map.watching"), lines((p) => `g-${p}`, watching))
+    group("", th("screen.gamepad.map.watching"), lines((p) => `${p === "stick" && gunWalks ? "f" : "g"}-${p}`, watching))
   );
 }
 
@@ -114,8 +122,8 @@ function calibration(): string {
 /** The Controllers screen with the full VR controls on: their buttons are fixed. */
 export function fixedControls(): string {
   const leftGun = S.gunHand === "left";
-  return `<div class="b-ctl"><div class="b-rows b-ctl-two">${row("gunHand")}${row("walkDirection")}</div>
-   <div class="b-rows b-ctl-map"><div class="b-ctl-side"><h6>${th("screen.gamepad.map.yourControllers")}</h6>${picture(leftGun)}<p class="b-note">${th("screen.gamepad.map.hover")}</p></div><div class="b-ctl-list">${map(leftGun)}</div></div>
+  return `<div class="b-ctl"><div class="b-rows b-ctl-two">${row("gunHand")}${row("walkStick")}${row("walkDirection")}</div>
+   <div class="b-rows b-ctl-map"><div class="b-ctl-side"><h6>${th("screen.gamepad.map.yourControllers")}</h6>${picture(leftGun)}<p class="b-note">${th("screen.gamepad.map.hover")}</p></div><div class="b-ctl-list">${map(leftGun, S.walkStick === "left")}</div></div>
    ${calibration()}</div>`;
 }
 

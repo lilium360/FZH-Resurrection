@@ -39,11 +39,13 @@ export type ControllerInput = (typeof CONTROLLER_INPUTS)[number];
 export const DPAD_SHIFTS = ["rgrip", "lgrip", "menu", "rstick"] as const;
 export type DpadShift = (typeof DPAD_SHIFTS)[number];
 
-/** Where the left stick walks: where the weapon points (as in the game) or where the head faces. */
+/** Where the walking stick walks: where the weapon points (as in the game) or where the head faces. */
 export const WALK_DIRECTIONS = ["weapon", "head"] as const;
 export type WalkDirection = (typeof WALK_DIRECTIONS)[number];
 export const GUN_HANDS = ["right", "left"] as const;
 export type GunHand = (typeof GUN_HANDS)[number];
+export const WALK_STICKS = ["left", "right"] as const;
+export type WalkStick = (typeof WALK_STICKS)[number];
 
 /** Whose field of view the game draws: the headset's own or a PlayStation VR's. */
 export const FOV_SOURCES = ["headset", "psvr"] as const;
@@ -113,8 +115,10 @@ export interface Settings {
   modManualReload: boolean;
   /** With the full VR mode: only the hands and wrists of the player's body are drawn (SHADPS4_VR_HANDS_ONLY=1). */
   modHandsOnly: boolean;
-  /** The full VR mode's gun hand (SHADPS4_XR_PAD_HAND): with "left" the game plays left-handed and the controls are mirrored. */
+  /** The full VR mode's gun hand (SHADPS4_XR_PAD_HAND): with "left" the game plays left-handed and the controls but the sticks are mirrored. */
   gunHand: GunHand;
+  /** The full VR mode's stick that walks (SHADPS4_VR_WALK_STICK), whichever hand holds the gun; the other one turns. */
+  walkStick: WalkStick;
   /** Floating dust round the player (SHADPS4_VR_DUST=1). */
   dust: boolean;
   /** No film grain, colour fringing, depth of field or motion blur (pak entries). */
@@ -176,6 +180,7 @@ export const DEFAULT_SETTINGS: Settings = {
   modManualReload: false,
   modHandsOnly: false,
   gunHand: "right",
+  walkStick: "left",
   dust: false,
   cleanPicture: true,
   checkUpdates: true,

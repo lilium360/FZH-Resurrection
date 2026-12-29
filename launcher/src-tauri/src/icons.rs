@@ -527,8 +527,15 @@ mod tests {
         let of = |spec: &str| -> HashMap<String, String> {
             chosen(spec).into_iter().map(|(t, i)| (t.rsplit('/').next().unwrap().to_string(), i)).collect()
         };
-        let left = crate::settings::Settings { mod_manual_reload: true, gun_hand: "left".into(), ..Default::default() }.icons_spec();
-        let m = of(&left);
+        let left = crate::settings::Settings { mod_manual_reload: true, gun_hand: "left".into(), ..Default::default() };
+        // The sticks stay where a right gun hand has them, unless the right one is chosen to walk.
+        let m = of(&left.icons_spec());
+        assert_eq!((m["T_Dualshock_Circle_01_Icon"].as_str(), m["T_AIM_R2_01_Icon"].as_str()), ("hud/rstickdown", "hud-large/ltrigger"));
+        assert_eq!((m["T_Dualshock_LS_04_Icon"].as_str(), m["T_Dualshock_RS_04_Icon"].as_str()), ("hud/lstick", "hud/rstick"));
+        assert_eq!((m["FW_Spectator-Cam_Parts-Button_D-Pad"].as_str(), m["T_InteractPS4Up_01_01_Icon"].as_str()), ("dpad/rstick", "direction/rstickup"));
+        let all = icons();
+        assert!(m.values().all(|i| picture_of(&all, i).is_some()));
+        let m = of(&crate::settings::Settings { walk_stick: "right".into(), ..left }.icons_spec());
         assert_eq!(m.len(), TARGETS.len());
         // Interacting (Cross with it) and equipment on the right grip, crouch on the left stick, fire
         // on the left trigger and the magazine release on Y.
@@ -545,7 +552,6 @@ mod tests {
         assert_eq!((m["T_AIM_L1_Highlight_01_Icon"].as_str(), m["T_Dualshock_Highlight_DpadUp_01"].as_str()), ("highlight-half/rgrip", "highlight/lstick"));
         // The menus keep the bindings.
         assert_eq!((m["T_PlayStation_Circle_Button_256"].as_str(), m["T_PlayStation_Cross_Button_256"].as_str()), ("menu/x", "menu/a"));
-        let all = icons();
         assert!(m.values().all(|i| picture_of(&all, i).is_some()));
     }
 
