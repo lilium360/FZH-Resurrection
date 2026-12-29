@@ -1488,8 +1488,9 @@ struct OpenXrHost::Impl {
         Input::HeadsetBindings::Result bound;
         FullVr::Output mode_out;
         // The hands' roles (FullVr::ToHands). Out of the mode's controls the left stick walks, as
-        // ever; in them, with the gun in the left hand, the right one does.
+        // ever; in them, the one the player chose.
         const bool right_gun = pad_hand != 0;
+        const bool left_walks = Libraries::Move::LeftStickWalks();
         FullVr::ByHand by_hand;
         {
             FullVr::Headset raw;
@@ -1508,7 +1509,8 @@ struct OpenXrHost::Impl {
             raw.left_y = move.y;
             raw.right_x = finger.x;
             raw.right_y = finger.y;
-            by_hand = FullVr::ToHands(raw, right_gun || !mode_controls);
+            by_hand = FullVr::ToHands(raw, right_gun || !mode_controls,
+                                      left_walks || !mode_controls);
         }
         const XrVector2f walk_stick{by_hand.walk_x, by_hand.walk_y};
         const bool walk_click = by_hand.walk_click;
@@ -1749,14 +1751,19 @@ struct OpenXrHost::Impl {
                          Holds[static_cast<size_t>(gun_hold_logged)], full_vr.HeldSlot(),
                          hands.gun_slot);
             }
+            static bool stick_logged = false;
+            if (!stick_logged) {
+                stick_logged = true;
+                LOG_INFO(Core_Vr, "VR mode: the {} stick walks, the other one turns",
+                         left_walks ? "left" : "right");
+            }
             static bool hand_logged = false;
             if (!right_gun && !hand_logged) {
                 hand_logged = true;
                 LOG_INFO(Core_Vr,
-                         "VR mode: the gun is in the left hand: buttons, sticks, places on "
-                         "the body and the free arm mirrored (Y is the magazine "
-                         "release, B next weapon and A the tablet; the right stick walks, "
-                         "the left one turns)");
+                         "VR mode: the gun is in the left hand: buttons, places on the body "
+                         "and the free arm mirrored (Y is the magazine release, B next weapon "
+                         "and A the tablet)");
             }
         } else {
             Input::HeadsetBindings::State inputs;

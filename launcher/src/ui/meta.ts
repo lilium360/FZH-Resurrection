@@ -17,6 +17,7 @@ import {
   EFFECTS,
   WALK_DIRECTIONS,
   GUN_HANDS,
+  WALK_STICKS,
   type PickKind,
   type Settings,
 } from "../backend";
@@ -61,6 +62,7 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
   dpadShift: { t: "sel", o: DPAD_SHIFTS },
   walkDirection: { t: "seg", o: WALK_DIRECTIONS },
   gunHand: { t: "seg", o: GUN_HANDS },
+  walkStick: { t: "seg", o: WALK_STICKS },
   frameRate: { t: "seg", o: FRAME_RATES },
   asyncShaders: { t: "tog" },
   pixelDensity: { t: "sel", o: PIXEL_DENSITIES },

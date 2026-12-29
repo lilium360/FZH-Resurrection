@@ -1022,8 +1022,8 @@ void HandsSwapForALeftGunHand() {
     left_handed.right_y = 0.6f;
     left_handed.left_x = -0.8f;
     left_handed.left_y = 0.0f;
-    const ByHand r = ToHands(right_handed, true);
-    const ByHand l = ToHands(left_handed, false);
+    const ByHand r = ToHands(right_handed, true, true);
+    const ByHand l = ToHands(left_handed, false, false);
     for (const ByHand* h : {&r, &l}) {
         const Controls& c = h->controls;
         CHECK(c.gun_lower && !c.gun_upper && !c.other_lower && c.other_upper);
@@ -1043,15 +1043,47 @@ void HandsSwapForALeftGunHand() {
     // A left gun hand's X is never R1.
     Headset only_a;
     only_a.a = true;
-    CHECK(ToHands(only_a, false).controls.other_lower && !ToHands(only_a, false).controls.gun_lower);
+    CHECK(ToHands(only_a, false, false).controls.other_lower);
+    CHECK(!ToHands(only_a, false, false).controls.gun_lower);
     // The turning stick's directions are not mirrored: pushed left it turns left with either hand.
     Headset left_push;
     left_push.left_x = -0.9f;
-    CHECK(ToHands(left_push, false).controls.stick_x == -0.9f && ToHands(left_push, false).walk_x == 0.0f);
+    CHECK(ToHands(left_push, false, false).controls.stick_x == -0.9f);
+    CHECK(ToHands(left_push, false, false).walk_x == 0.0f);
     // Each hand's drawn grip follows its own controller: the gun hand's grip is the left one.
     Squeeze gun_hand, free_hand;
-    const ByHand squeezed = ToHands(left_handed, false);
+    const ByHand squeezed = ToHands(left_handed, false, false);
     CHECK(gun_hand.Update(squeezed.controls.gun_grip) && !free_hand.Update(squeezed.controls.other_grip));
+}
+
+// Which stick walks does not depend on the gun hand (issue 62): with the gun in either hand the
+// chosen stick walks and its click runs, the other one turns and its click strikes, and nothing
+// but the sticks changes places.
+void TheWalkingStickIsItsOwnChoice() {
+    Headset h;
+    h.x = h.b = true;
+    h.left_grip = 0.9f;
+    h.right_trigger = 0.7f;
+    h.left_x = 0.3f;
+    h.left_y = 0.6f;
+    h.right_x = -0.8f;
+    h.right_y = 0.1f;
+    h.left_stick_click = true;
+    for (const bool right_gun : {true, false}) {
+        const ByHand left = ToHands(h, right_gun, true);
+        CHECK(left.walk_x == 0.3f && left.walk_y == 0.6f && left.walk_click);
+        CHECK(left.controls.stick_x == -0.8f && left.controls.stick_y == 0.1f);
+        CHECK(left.controls.left_stick_click && !left.controls.right_stick_click);
+        const ByHand right = ToHands(h, right_gun, false);
+        CHECK(right.walk_x == -0.8f && right.walk_y == 0.1f && !right.walk_click);
+        CHECK(right.controls.stick_x == 0.3f && right.controls.stick_y == 0.6f);
+        CHECK(!right.controls.left_stick_click && right.controls.right_stick_click);
+        for (const ByHand* by : {&left, &right}) {
+            CHECK(by->controls.gun_lower == !right_gun && by->controls.gun_upper == right_gun);
+            CHECK(by->controls.gun_grip == (right_gun ? 0.0f : 0.9f));
+            CHECK(by->controls.gun_trigger == (right_gun ? 0.7f : 0.0f));
+        }
+    }
 }
 
 // Every place of a left gun hand is where the right gun hand's is, seen in a mirror (left and right
@@ -1200,6 +1232,7 @@ int FullVrControlsChecks() {
     WhyANothingSqueeze();
     FrontGripStretch();
     HandsSwapForALeftGunHand();
+    TheWalkingStickIsItsOwnChoice();
     LeftPlacesAreTheMirrorImage();
     if (failures != 0) {
         std::printf("full VR controls: %d checks failed\n", failures);

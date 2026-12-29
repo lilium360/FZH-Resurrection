@@ -73,6 +73,14 @@ bool GunHandRight() {
     return right;
 }
 
+bool LeftStickWalks() {
+    static const bool left = [] {
+        const char* stick = std::getenv("SHADPS4_VR_WALK_STICK");
+        return stick == nullptr || (stick[0] != 'r' && stick[0] != 'R');
+    }();
+    return left;
+}
+
 static bool HandsOnlyWanted() {
     static const bool on = FullModeWanted() && EnvOn("SHADPS4_VR_HANDS_ONLY");
     return on;
