@@ -40,6 +40,9 @@ constexpr size_t VirtualPointer = 0x948;
 constexpr size_t VirtualTouch = 0x958;
 constexpr size_t VirtualOwnerIsLocal = 0x988;
 constexpr size_t VirtualThingInteract = 0x838;
+// The component's pointer, and whether that has a button of a page under it.
+constexpr size_t ComponentPointer = 0xaa0;
+constexpr size_t PointerOnButton = 0x478;
 // The character's: whether it is played here, and its left, right and default components.
 constexpr size_t VirtualPlayedHere = 0x688;
 constexpr size_t CharacterComponents = 0xae0;
@@ -47,8 +50,8 @@ constexpr size_t CharacterComponents = 0xae0;
 struct State {
     /// The image is the one known: the rest can be told.
     bool known{};
-    /// The player's character is there and the button is not its pointer's (the menus' pages, the
-    /// tablet on the wrist).
+    /// The player's character is there and none of its pointers is on a button (of the menus' pages,
+    /// of the tablet on the wrist), which the press would push.
     bool acts{};
     /// Counts the presses that found something.
     u64 takes{};
@@ -99,10 +102,18 @@ inline void PS4_SYSV_ABI OnTick(void* character, float seconds) {
         std::array<void*, 3> components;
         std::memcpy(components.data(), static_cast<const u8*>(character) + CharacterComponents,
                     sizeof(components));
-        // (The pointer is one hand's; the others know nothing of it.)
+        // (The pointer is one hand's; the others know nothing of it. One that is only on says
+        // nothing: the warning for standing still leaves the right hand's on for the rest of the
+        // match, and the doors open all the same.)
         const bool points = std::ranges::any_of(components, [](void* component) {
-            return component != nullptr &&
-                   (Ask(component, VirtualPointer) || Ask(component, VirtualTouch));
+            if (component == nullptr ||
+                (!Ask(component, VirtualPointer) && !Ask(component, VirtualTouch))) {
+                return false;
+            }
+            const u8* pointer; // there: both ask it
+            std::memcpy(&pointer, static_cast<const u8*>(component) + ComponentPointer,
+                        sizeof(pointer));
+            return pointer[PointerOnButton] != 0;
         });
         acted_ms.store(points ? 0 : NowMs());
     }

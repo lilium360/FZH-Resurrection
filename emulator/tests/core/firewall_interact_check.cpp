@@ -103,7 +103,9 @@ void Tick(Object& character) {
 void ActsForTheCharacterPlayedHere() {
     Object character;
     std::array<Object, 3> components;
+    std::array<Object, 3> pointers;
     for (size_t i = 0; i < 3; ++i) {
+        components[i].Point(ComponentPointer, &pointers[i]);
         components[i].Put(VirtualPointer, Answer(false));
         components[i].Put(VirtualTouch, Answer(false));
         character.Point(CharacterComponents + 8 * i, &components[i]);
@@ -112,20 +114,29 @@ void ActsForTheCharacterPlayedHere() {
     character.Put(VirtualPlayedHere, Answer(false));
     Tick(character);
     CHECK(ticks == 1 && ticked == 0.25f && !Now().acts);
-    // Played here, whatever it was as it began; not with a pointer in any hand.
+    // Played here, whatever it was as it began; not with any hand's pointer on a button.
     character.Put(VirtualPlayedHere, Answer(true));
     Tick(character);
     CHECK(ticks == 2 && Now().known && Now().acts);
-    for (auto& component : components) {
+    for (size_t i = 0; i < 3; ++i) {
+        u8& on_button = reinterpret_cast<u8*>(&pointers[i])[PointerOnButton];
         for (const size_t pointer : {VirtualPointer, VirtualTouch}) {
-            component.Put(pointer, Answer(true));
+            components[i].Put(pointer, Answer(true));
+            Tick(character);
+            CHECK(Now().acts); // on, over nothing
+            on_button = 1;
             Tick(character);
             CHECK(!Now().acts);
-            component.Put(pointer, Answer(false));
+            components[i].Put(pointer, Answer(false));
             Tick(character);
-            CHECK(Now().acts);
+            CHECK(Now().acts); // what an unlit one was last on
+            on_button = 0;
         }
     }
+    // A hand without a pointer.
+    components[0].Point(ComponentPointer, nullptr);
+    Tick(character);
+    CHECK(Now().acts);
     // Before it has its components.
     character.Point(CharacterComponents, nullptr);
     Tick(character);

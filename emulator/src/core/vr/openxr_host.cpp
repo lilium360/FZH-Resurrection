@@ -1368,9 +1368,9 @@ struct OpenXrHost::Impl {
             const bool plays = gamepad_layout && !full_mode && action.acts;
             if (static bool acts_was = false; action.acts != acts_was) {
                 acts_was = action.acts;
-                LOG_INFO(Core_Vr, "The action button {}",
-                         acts_was ? "is the character's"
-                                  : "is nobody's or a pointer's (menus, the wrist's tablet)");
+                LOG_DEBUG(Core_Vr, "The action button {}",
+                          acts_was ? "is the character's"
+                                   : "is nobody's, or pushes what a pointer is on");
             }
             const auto invite =
                 Invite::Update({.held = (menu ? Invite::Menu : 0u) | (right_a ? Invite::A : 0u) |
