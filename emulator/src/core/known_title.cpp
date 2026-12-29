@@ -22,6 +22,7 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/firewall_density.h"
 #include "core/firewall_interact.h"
 #include "core/firewall_match_start.h"
 #include "core/firewall_shop_list.h"
@@ -1180,6 +1181,13 @@ void OnGameLoaded(VAddr base, u64 size) {
             LOG_INFO(Core, "Who leaves before a match begins does not decide it");
         } else {
             LOG_WARNING(Core, "The match's code is not as expected: left as it is");
+        }
+        const double density = Firewall::ReadPictures().density;
+        if (FirewallDensity::Apply(code, density)) {
+            LOG_INFO(Core, "The maps' own pixel densities are multiplied by {}",
+                     std::min(density, 1.0));
+        } else {
+            LOG_WARNING(Core, "The code that sets the pixel density is not as expected: left as it is");
         }
         return;
     }
