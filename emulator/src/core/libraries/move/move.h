@@ -62,7 +62,7 @@ bool ArmHookWanted();
 /// The gun is in the right hand: SHADPS4_XR_PAD_HAND (the launcher's gun hand) does not start with
 /// "l". The full VR mode mirrors every place, arm and button for a left gun hand.
 bool GunHandRight();
-/// In the full VR mode's controls the left stick walks and the right one turns, unless
+/// With the full VR mode the left stick walks and the right one turns, in menus and matches, unless
 /// SHADPS4_VR_WALK_STICK (the launcher's walking stick) starts with "r". The gun hand has no say.
 bool LeftStickWalks();
 
