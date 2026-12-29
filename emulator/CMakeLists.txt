@@ -1575,6 +1575,8 @@ if (WIN32)
     target_include_directories(shop_checks PRIVATE src)
     add_executable(density_checks tests/core/firewall_density_check.cpp)
     target_include_directories(density_checks PRIVATE src)
+    add_executable(throw_checks tests/core/firewall_action_start_check.cpp)
+    target_include_directories(throw_checks PRIVATE src)
 endif()
 
 if (ENABLE_BACHATA_RUNTIME)
