@@ -13,6 +13,7 @@
 #include <ctime>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #include <windows.h>
 
@@ -1487,10 +1488,14 @@ struct OpenXrHost::Impl {
         }
         Input::HeadsetBindings::Result bound;
         FullVr::Output mode_out;
-        // The hands' roles (FullVr::ToHands). Out of the mode's controls the left stick walks, as
-        // ever; in them, the one the player chose.
+        // The hands' roles (FullVr::ToHands). With the full VR mode the stick the player chose walks
+        // everywhere: out of a match the classic bindings get the two sticks exchanged.
         const bool right_gun = pad_hand != 0;
         const bool left_walks = Libraries::Move::LeftStickWalks();
+        if (full_mode && gamepad_layout && !mode_controls && !left_walks) {
+            std::swap(move, finger);
+            std::swap(left_stick_in, right_stick_in);
+        }
         FullVr::ByHand by_hand;
         {
             FullVr::Headset raw;
