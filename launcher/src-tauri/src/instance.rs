@@ -126,17 +126,17 @@ pub fn apply(user_dir: &Path, settings: &Settings) -> Res<()> {
     write_json(&overrides_path, &edit_host_overrides(read_json(&overrides_path), &server))
 }
 
-/// The `Name` of the optional patch that the "free turn" mod switches on.
+/// The `Name` of the optional patch without which the game covers the view with FACE CAMERA when the
+/// player turns round: always on.
 pub const FREE_TURN_PATCH: &str = "No turn-around warning";
 
-/// A patch file with the optional patch named `name` switched on or off (`isEnabled`).
-pub fn with_patch_enabled(xml: &[u8], name: &str, enabled: bool) -> Vec<u8> {
+/// A patch file with the optional patch named `name` switched on (`isEnabled`).
+fn with_patch_on(xml: &[u8], name: &str) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(xml) else { return xml.to_vec() };
     let Some(at) = text.find(&format!("Name=\"{name}\"")) else { return xml.to_vec() };
     let (Some(start), Some(len)) = (text[..at].rfind("<Metadata"), text[at..].find('>')) else { return xml.to_vec() };
     let tag = &text[start..at + len];
-    let (from, to) = if enabled { ("isEnabled=\"false\"", "isEnabled=\"true\"") } else { ("isEnabled=\"true\"", "isEnabled=\"false\"") };
-    format!("{}{}{}", &text[..start], tag.replace(from, to), &text[at + len..]).into_bytes()
+    format!("{}{}{}", &text[..start], tag.replace("isEnabled=\"false\"", "isEnabled=\"true\""), &text[at + len..]).into_bytes()
 }
 
 fn lists_title(titles: &Value) -> bool {
@@ -146,7 +146,7 @@ fn lists_title(titles: &Value) -> bool {
 /// Copies the bundled patch files into `user\patches\fzh` and registers each for the game in
 /// files.json. A file registered for the game that is no longer bundled is unregistered, and
 /// deleted when no other title uses it: the emulator applies one patch file per game.
-pub fn install_patches(source: &Path, user_dir: &Path, settings: &Settings) -> Res<Vec<String>> {
+pub fn install_patches(source: &Path, user_dir: &Path) -> Res<Vec<String>> {
     let target = user_dir.join("patches").join("fzh");
     std::fs::create_dir_all(&target).map_err(|e| BackendError::io_path(target.display(), e))?;
     let entries = std::fs::read_dir(source)
@@ -157,7 +157,7 @@ pub fn install_patches(source: &Path, user_dir: &Path, settings: &Settings) -> R
         if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("xml")) && path.is_file() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let bytes = std::fs::read(&path).map_err(|e| BackendError::io_path(path.display(), e))?;
-            write_atomic(&target.join(&name), &with_patch_enabled(&bytes, FREE_TURN_PATCH, settings.mod_free_turn))?;
+            write_atomic(&target.join(&name), &with_patch_on(&bytes, FREE_TURN_PATCH))?;
             names.push(name);
         }
     }
@@ -201,9 +201,7 @@ pub fn patches_installed(source: &Path, user_dir: &Path) -> bool {
         }
         bundled.push(name.clone());
         let installed = std::fs::read(target.join(&name)).ok();
-        let same = std::fs::read(entry.path()).ok().is_some_and(|a| {
-            [true, false].iter().any(|on| installed.as_deref() == Some(&with_patch_enabled(&a, FREE_TURN_PATCH, *on)[..]))
-        });
+        let same = std::fs::read(entry.path()).ok().is_some_and(|a| installed.as_deref() == Some(&with_patch_on(&a, FREE_TURN_PATCH)[..]));
         if !same || index.get(&name).is_none() {
             return false;
         }
@@ -318,28 +316,30 @@ mod tests {
     }
 
     #[test]
-    fn optional_patch_follows_the_setting() {
+    fn the_optional_patch_is_always_on() {
         let xml = br#"<Patch>
   <Metadata Name="Always" isEnabled="true"><PatchList/></Metadata>
   <Metadata Title="T" Name="No turn-around warning" Note="n" isEnabled="false">
     <PatchList><Line Type="bytes" Address="0x1" Value="90"/></PatchList>
   </Metadata>
 </Patch>"#;
-        let on = String::from_utf8(with_patch_enabled(xml, FREE_TURN_PATCH, true)).unwrap();
+        let on = String::from_utf8(with_patch_on(xml, FREE_TURN_PATCH)).unwrap();
         assert!(on.contains(r#"Name="No turn-around warning" Note="n" isEnabled="true""#));
         assert!(on.contains(r#"Name="Always" isEnabled="true""#));
-        assert_eq!(with_patch_enabled(on.as_bytes(), FREE_TURN_PATCH, false), xml.to_vec());
-        assert_eq!(with_patch_enabled(b"<a/>", FREE_TURN_PATCH, true), b"<a/>".to_vec());
+        assert_eq!(with_patch_on(on.as_bytes(), FREE_TURN_PATCH), on.as_bytes());
+        assert_eq!(with_patch_on(b"<a/>", FREE_TURN_PATCH), b"<a/>".to_vec());
 
         let root = std::env::temp_dir().join(format!("fzh-mod-test-{}", std::process::id()));
         let (src, user) = (root.join("src"), root.join("user"));
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("P.xml"), xml).unwrap();
-        let settings = Settings { mod_free_turn: true, ..Settings::default() };
-        install_patches(&src, &user, &settings).unwrap();
+        install_patches(&src, &user).unwrap();
         let written = std::fs::read_to_string(user.join("patches").join("fzh").join("P.xml")).unwrap();
         assert_eq!(written, on);
         assert!(patches_installed(&src, &user));
+        // Left off by an older launcher, it is put in again.
+        std::fs::write(user.join("patches").join("fzh").join("P.xml"), xml).unwrap();
+        assert!(!patches_installed(&src, &user));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -354,7 +354,7 @@ mod tests {
         std::fs::create_dir_all(user.join("patches").join("fzh")).unwrap();
         std::fs::write(user.join("patches").join("fzh").join("files.json"), br#"{"Other.xml": ["CUSA00001"]}"#).unwrap();
         assert!(!patches_installed(&src, &user));
-        assert_eq!(install_patches(&src, &user, &Settings::default()).unwrap(), vec!["A.xml"]);
+        assert_eq!(install_patches(&src, &user).unwrap(), vec!["A.xml"]);
         assert!(patches_installed(&src, &user));
         let index = read_json(&user.join("patches").join("fzh").join("files.json"));
         assert_eq!(index, json!({"Other.xml": ["CUSA00001"], "A.xml": ["CUSA11182"]}));
@@ -376,7 +376,7 @@ mod tests {
         write_json(&fzh.join("files.json"), &before).unwrap();
         std::fs::write(fzh.join("New.xml"), b"<n/>").unwrap();
         assert!(!patches_installed(&src, &user), "a stale entry for the game is not a finished installation");
-        assert_eq!(install_patches(&src, &user, &Settings::default()).unwrap(), vec!["New.xml"]);
+        assert_eq!(install_patches(&src, &user).unwrap(), vec!["New.xml"]);
         let index = read_json(&fzh.join("files.json"));
         assert_eq!(index, json!({"Shared.xml": ["CUSA00001"], "Other.xml": ["CUSA00001"], "New.xml": ["CUSA11182"]}));
         assert!(!fzh.join("Old.xml").exists());

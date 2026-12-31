@@ -494,7 +494,7 @@ mod tests {
         let of = |spec: &str| -> HashMap<String, String> {
             chosen(spec).into_iter().map(|(t, i)| (t.rsplit('/').next().unwrap().to_string(), i)).collect()
         };
-        let mode = crate::settings::Settings { mod_manual_reload: true, ..Default::default() }.icons_spec();
+        let mode = crate::settings::Settings::default().icons_spec();
         let m = of(&mode);
         // In a match: crouch on the stick, interacting with the free hand's grip, equipment on it.
         assert_eq!((m["T_Dualshock_Circle_01_Icon"].as_str(), m["T_InteractPS4X_01_01_Icon"].as_str()), ("hud/rstickdown", "interact/lgrip"));
@@ -527,7 +527,7 @@ mod tests {
         let of = |spec: &str| -> HashMap<String, String> {
             chosen(spec).into_iter().map(|(t, i)| (t.rsplit('/').next().unwrap().to_string(), i)).collect()
         };
-        let left = crate::settings::Settings { mod_manual_reload: true, gun_hand: "left".into(), ..Default::default() };
+        let left = crate::settings::Settings { gun_hand: "left".into(), ..Default::default() };
         // The sticks stay where a right gun hand has them, unless the right one is chosen to walk.
         let m = of(&left.icons_spec());
         assert_eq!((m["T_Dualshock_Circle_01_Icon"].as_str(), m["T_AIM_R2_01_Icon"].as_str()), ("hud/rstickdown", "hud-large/ltrigger"));
@@ -555,22 +555,24 @@ mod tests {
         assert!(m.values().all(|i| picture_of(&all, i).is_some()));
     }
 
-    /// The icons alone in a pak, the full VR mode's unless `FZH_MOD_ICONS` gives a spec, from the
-    /// game pak of a real dump: for a bench run that builds its own mod pak, as a second pak in the
-    /// same folder (the game loads every pak there).
+    /// The icons, sentences and tutorial of the full VR mode alone in a pak, from the game pak of a
+    /// real dump: for a bench run that builds its own mod pak, as a second pak in the same folder (the
+    /// game loads every pak there). `FZH_MOD_HAND=left` for the left hand.
     ///
     ///   set FZH_MOD_GAME_PAK=<...\firewall\content\paks\firewall-ps4.pak>
-    ///   set FZH_MOD_OUT=<...\CUSA11182-mods\firewall\content\paks\zz-fzh-icons_P.pak>
+    ///   set FZH_MOD_ALONE=<...\CUSA11182-mods\firewall\content\paks\zz-fzh-icons_P.pak>
     ///   cargo test --lib live_icons_alone -- --ignored
     #[test]
     #[ignore]
     fn live_icons_alone() {
         let game_pak = std::path::PathBuf::from(std::env::var("FZH_MOD_GAME_PAK").expect("set FZH_MOD_GAME_PAK"));
-        let out = std::env::var("FZH_MOD_OUT").expect("set FZH_MOD_OUT");
-        let spec = std::env::var("FZH_MOD_ICONS")
-            .unwrap_or_else(|_| crate::settings::Settings { mod_manual_reload: true, ..Default::default() }.icons_spec());
-        let files = files(&game_pak, &spec).unwrap();
+        let hand = std::env::var("FZH_MOD_HAND").unwrap_or_else(|_| "right".into());
+        let spec = crate::settings::Settings { gun_hand: hand, ..Default::default() }.icons_spec();
+        let mut files = files(&game_pak, &spec).unwrap();
         assert_eq!(files.len(), chosen(&spec).len() * 2, "every texture the spec names is replaced");
+        files.extend(crate::texts::files(&game_pak, &spec, &mut Vec::new()).unwrap());
+        files.extend(crate::assetfix::silent_tutorial(&game_pak).unwrap());
+        let out = std::env::var("FZH_MOD_ALONE").expect("set FZH_MOD_ALONE");
         std::fs::write(out, pak::write(&files)).unwrap();
     }
 }

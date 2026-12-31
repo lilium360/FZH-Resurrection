@@ -1,0 +1,435 @@
+*	Hints	HINTS_047	=	HINTS_097
+*	Hints	HINTS_053	=	HINTS_098
+*	Hints	HINTS_054	=	HINTS_099
+*	Hints	HINTS_068	=	HINTS_101
+*	Hints	HINTS_089	=	HINTS_103
+*	Hints	HINTS_117	=	HINTS_008
+*	Hints	HINTS_171	=	HINTS_046
+de	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+de	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+de	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+de	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+de	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+de	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+de	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+de	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+de	Hints	HINTS_008	R3	{Melee}
+de	Hints	HINTS_026	nach unten	{NextObjectiveDeathCam}
+de	Hints	HINTS_027	nach oben	{NearestFriendlyDeathCam}
+de	Hints	HINTS_028	den Richtungstasten	{Cameras}
+de	Hints	HINTS_046	R1	{CycleWristTablet}
+de	Hints	HINTS_097	R2 auf dem PlayStation®VR-Ziel-Controller	{RightHandAction1}
+de	Hints	HINTS_098	der Kreis-Taste	{Crouch}
+de	Hints	HINTS_099	der Kreuz-Taste	{Interact}
+de	Hints	HINTS_100	den Richtungstasten	{Attachments}
+de	Hints	HINTS_101	dem linken Stick	{Move}
+de	Hints	HINTS_101	L3	{Sprint}
+de	Hints	HINTS_103	dem rechten Stick	{Turn}
+de	Hints	HINTS_183	auf die Kreis-Taste	{ExitDeathCam}
+de	Tutorial	TUTORIAL_016	den linken Stick	{Move}
+de	Tutorial	TUTORIAL_019	den hinteren Stick	{Turn}
+de	Tutorial	TUTORIAL_020	den vorderen Stick	{Move}
+de	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+de	Tutorial	TUTORIAL_027	die Unten-Taste	{Interact}
+de	Tutorial	TUTORIAL_028	die Unten-Taste	{Interact}
+de	Tutorial	TUTORIAL_029	die Unten-Taste	{Interact}
+de	Tutorial	TUTORIAL_030	die X-Taste	{Interact}
+de	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+en	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+en	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+en	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+en	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+en	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+en	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+en	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+en	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+en	Hints	HINTS_008	R3	{Melee}
+en	Hints	HINTS_026	the down button	{NextObjectiveDeathCam}
+en	Hints	HINTS_027	the up button	{NearestFriendlyDeathCam}
+en	Hints	HINTS_028	the directional buttons	{Cameras}
+en	Hints	HINTS_046	R1	{CycleWristTablet}
+en	Hints	HINTS_097	R2	{RightHandAction1}
+en	Hints	HINTS_097	 on the PlayStation®VR aim controller	
+en	Hints	HINTS_098	the Circle button	{Crouch}
+en	Hints	HINTS_099	the Cross button	{Interact}
+en	Hints	HINTS_100	the directional buttons	{Attachments}
+en	Hints	HINTS_101	the Left Stick	{Move}
+en	Hints	HINTS_101	L3	{Sprint}
+en	Hints	HINTS_103	the Right Stick	{Turn}
+en	Hints	HINTS_183	the Circle Button	{ExitDeathCam}
+en	Tutorial	TUTORIAL_016	the forward stick	{Move}
+en	Tutorial	TUTORIAL_019	the rear stick	{Turn}
+en	Tutorial	TUTORIAL_020	the forward stick	{Move}
+en	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+en	Tutorial	TUTORIAL_027	the Down button	{Interact}
+en	Tutorial	TUTORIAL_028	the Down button	{Interact}
+en	Tutorial	TUTORIAL_029	the down button	{Interact}
+en	Tutorial	TUTORIAL_030	the X button	{Interact}
+en	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+en-GB	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+en-GB	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+en-GB	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+en-GB	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+en-GB	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+en-GB	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+en-GB	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+en-GB	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+en-GB	Hints	HINTS_008	R3	{Melee}
+en-GB	Hints	HINTS_026	the down button	{NextObjectiveDeathCam}
+en-GB	Hints	HINTS_027	the up button	{NearestFriendlyDeathCam}
+en-GB	Hints	HINTS_028	the directional buttons	{Cameras}
+en-GB	Hints	HINTS_046	R1	{CycleWristTablet}
+en-GB	Hints	HINTS_097	R2	{RightHandAction1}
+en-GB	Hints	HINTS_097	 on the PlayStation®VR aim controller	
+en-GB	Hints	HINTS_098	the Circle button	{Crouch}
+en-GB	Hints	HINTS_099	the Cross button	{Interact}
+en-GB	Hints	HINTS_100	the directional buttons	{Attachments}
+en-GB	Hints	HINTS_101	the Left Stick	{Move}
+en-GB	Hints	HINTS_101	L3	{Sprint}
+en-GB	Hints	HINTS_103	the Right Stick	{Turn}
+en-GB	Hints	HINTS_183	the Circle Button	{ExitDeathCam}
+en-GB	Tutorial	TUTORIAL_016	the forward stick	{Move}
+en-GB	Tutorial	TUTORIAL_019	the rear stick	{Turn}
+en-GB	Tutorial	TUTORIAL_020	the forward stick	{Move}
+en-GB	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+en-GB	Tutorial	TUTORIAL_027	the Down button	{Interact}
+en-GB	Tutorial	TUTORIAL_028	the Down button	{Interact}
+en-GB	Tutorial	TUTORIAL_029	the down button	{Interact}
+en-GB	Tutorial	TUTORIAL_030	the X button	{Interact}
+en-GB	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+es	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+es	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+es	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+es	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+es	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+es	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+es	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+es	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+es	Hints	HINTS_008	el botón R3	{Melee}
+es	Hints	HINTS_026	el botón hacia abajo	{NextObjectiveDeathCam}
+es	Hints	HINTS_027	el botón hacia arriba	{NearestFriendlyDeathCam}
+es	Hints	HINTS_028	los botones de dirección	{Cameras}
+es	Hints	HINTS_046	el botón R1	{CycleWristTablet}
+es	Hints	HINTS_097	el botón R2	{RightHandAction1}
+es	Hints	HINTS_097	 en tu mando pistola de PlayStation®VR	
+es	Hints	HINTS_098	el botón círculo	{Crouch}
+es	Hints	HINTS_099	el botón equis	{Interact}
+es	Hints	HINTS_100	los botones de dirección	{Attachments}
+es	Hints	HINTS_101	el joystick izquierdo	{Move}
+es	Hints	HINTS_101	el botón L3	{Sprint}
+es	Hints	HINTS_103	el joystick derecho	{Turn}
+es	Hints	HINTS_183	el botón círculo	{ExitDeathCam}
+es	Tutorial	TUTORIAL_016	el joystick izquierdo	{Move}
+es	Tutorial	TUTORIAL_019	el joystick derecho	{Turn}
+es	Tutorial	TUTORIAL_020	el joystick izquierdo	{Move}
+es	Tutorial	TUTORIAL_021	el botón R2	{RightHandAction1}
+es	Tutorial	TUTORIAL_027	el botón hacia abajo	{Interact}
+es	Tutorial	TUTORIAL_028	el botón hacia abajo	{Interact}
+es	Tutorial	TUTORIAL_029	el botón hacia abajo	{Interact}
+es	Tutorial	TUTORIAL_030	el botón equis	{Interact}
+es	Tutorial	TUTORIAL_034	el botón R2	{RightHandAction1}
+es-419	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+es-419	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+es-419	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+es-419	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+es-419	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+es-419	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+es-419	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+es-419	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+es-419	Hints	HINTS_008	R3	{Melee}
+es-419	Hints	HINTS_026	el botón hacia abajo	{NextObjectiveDeathCam}
+es-419	Hints	HINTS_027	el botón hacia arriba	{NearestFriendlyDeathCam}
+es-419	Hints	HINTS_028	los botones de dirección	{Cameras}
+es-419	Hints	HINTS_046	R1	{CycleWristTablet}
+es-419	Hints	HINTS_097	R2	{RightHandAction1}
+es-419	Hints	HINTS_097	 con el Control pistola de PlayStation®VR	
+es-419	Hints	HINTS_098	el botón círculo	{Crouch}
+es-419	Hints	HINTS_099	el botón equis	{Interact}
+es-419	Hints	HINTS_100	los botones de dirección	{Attachments}
+es-419	Hints	HINTS_101	el joystick izquierdo	{Move}
+es-419	Hints	HINTS_101	L3	{Sprint}
+es-419	Hints	HINTS_103	el joystick derecho	{Turn}
+es-419	Hints	HINTS_183	el botón círculo	{ExitDeathCam}
+es-419	Tutorial	TUTORIAL_016	el joystick izquierdo	{Move}
+es-419	Tutorial	TUTORIAL_019	el joystick trasero	{Turn}
+es-419	Tutorial	TUTORIAL_020	el joystick frontal	{Move}
+es-419	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+es-419	Tutorial	TUTORIAL_027	el botón hacia abajo	{Interact}
+es-419	Tutorial	TUTORIAL_028	el botón hacia abajo	{Interact}
+es-419	Tutorial	TUTORIAL_029	el botón hacia abajo	{Interact}
+es-419	Tutorial	TUTORIAL_030	el botón equis	{Interact}
+es-419	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+fr	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+fr	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+fr	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+fr	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+fr	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+fr	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+fr	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+fr	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+fr	Hints	HINTS_008	R3	{Melee}
+fr	Hints	HINTS_026	la touche bas	{NextObjectiveDeathCam}
+fr	Hints	HINTS_027	la touche haut	{NearestFriendlyDeathCam}
+fr	Hints	HINTS_028	les touches directionnelles	{Cameras}
+fr	Hints	HINTS_046	R1	{CycleWristTablet}
+fr	Hints	HINTS_097	la touche R2 de la manette de visée PlayStation®VR	{RightHandAction1}
+fr	Hints	HINTS_098	la touche cercle	{Crouch}
+fr	Hints	HINTS_099	la touche croix	{Interact}
+fr	Hints	HINTS_100	les touches directionnelles	{Attachments}
+fr	Hints	HINTS_101	le joystick gauche	{Move}
+fr	Hints	HINTS_101	L3	{Sprint}
+fr	Hints	HINTS_103	le joystick droit	{Turn}
+fr	Hints	HINTS_183	la touche cercle	{ExitDeathCam}
+fr	Tutorial	TUTORIAL_016	le joystick gauche	{Move}
+fr	Tutorial	TUTORIAL_019	le joystick arrière	{Turn}
+fr	Tutorial	TUTORIAL_020	le joystick avant	{Move}
+fr	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+fr	Tutorial	TUTORIAL_027	la touche bas	{Interact}
+fr	Tutorial	TUTORIAL_028	la touche bas	{Interact}
+fr	Tutorial	TUTORIAL_029	la touche bas	{Interact}
+fr	Tutorial	TUTORIAL_030	la touche X	{Interact}
+fr	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+it	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+it	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+it	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+it	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+it	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+it	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+it	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+it	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+it	Hints	HINTS_008	R3	{Melee}
+it	Hints	HINTS_026	il tasto Giù	{NextObjectiveDeathCam}
+it	Hints	HINTS_027	il tasto su	{NearestFriendlyDeathCam}
+it	Hints	HINTS_028	i tasti direzionali	{Cameras}
+it	Hints	HINTS_046	R1	{CycleWristTablet}
+it	Hints	HINTS_097	R2, sul Controller di mira PlayStation®VR,	{RightHandAction1}
+it	Hints	HINTS_098	il tasto Cerchio	{Crouch}
+it	Hints	HINTS_099	il tasto X	{Interact}
+it	Hints	HINTS_100	i tasti direzionali	{Attachments}
+it	Hints	HINTS_101	la levetta sinistra	{Move}
+it	Hints	HINTS_101	L3	{Sprint}
+it	Hints	HINTS_103	la levetta destra	{Turn}
+it	Hints	HINTS_183	il tasto Cerchio	{ExitDeathCam}
+it	Tutorial	TUTORIAL_016	la levetta sinistra	{Move}
+it	Tutorial	TUTORIAL_019	la levetta posteriore	{Turn}
+it	Tutorial	TUTORIAL_020	la levetta anteriore	{Move}
+it	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+it	Tutorial	TUTORIAL_027	il tasto Giù	{Interact}
+it	Tutorial	TUTORIAL_028	il tasto Giù	{Interact}
+it	Tutorial	TUTORIAL_029	il tasto Giù	{Interact}
+it	Tutorial	TUTORIAL_030	il tasto X	{Interact}
+it	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+ja	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+ja	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+ja	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+ja	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+ja	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+ja	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+ja	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+ja	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+ja	Hints	HINTS_008	R3ボタン	{Melee}
+ja	Hints	HINTS_026	方向キー下	{NextObjectiveDeathCam}
+ja	Hints	HINTS_027	方向キー上	{NearestFriendlyDeathCam}
+ja	Hints	HINTS_028	方向キー	{Cameras}
+ja	Hints	HINTS_046	R1ボタン	{CycleWristTablet}
+ja	Hints	HINTS_097	PlayStation®VRシューティング\r\nコントローラーのR2ボタン	{RightHandAction1}
+ja	Hints	HINTS_098	○ボタン	{Crouch}
+ja	Hints	HINTS_099	×ボタン	{Interact}
+ja	Hints	HINTS_100	方向キー	{Attachments}
+ja	Hints	HINTS_101	左スティック	{Move}
+ja	Hints	HINTS_101	L3ボタン	{Sprint}
+ja	Hints	HINTS_103	右スティック	{Turn}
+ja	Hints	HINTS_183	○ボタン	{ExitDeathCam}
+ja	Tutorial	TUTORIAL_016	左スティック	{Move}
+ja	Tutorial	TUTORIAL_016	左スティック	{Move}
+ja	Tutorial	TUTORIAL_016	L3ボタン	{Sprint}
+ja	Tutorial	TUTORIAL_019	右スティック	{Turn}
+ja	Tutorial	TUTORIAL_021	R2ボタン	{RightHandAction1}
+ja	Tutorial	TUTORIAL_027	方向キー下	{Interact}
+ja	Tutorial	TUTORIAL_028	方向キー下	{Interact}
+ja	Tutorial	TUTORIAL_029	方向キー下	{Interact}
+ja	Tutorial	TUTORIAL_030	×ボタン	{Interact}
+ja	Tutorial	TUTORIAL_034	R2ボタン	{RightHandAction1}
+ko	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+ko	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+ko	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+ko	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+ko	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+ko	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+ko	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+ko	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+ko	Hints	HINTS_008	R3 버튼	{Melee}
+ko	Hints	HINTS_026	아래쪽 방향키	{NextObjectiveDeathCam}
+ko	Hints	HINTS_027	위쪽 방향키	{NearestFriendlyDeathCam}
+ko	Hints	HINTS_028	방향키	{Cameras}
+ko	Hints	HINTS_046	R1 버튼	{CycleWristTablet}
+ko	Hints	HINTS_097	PlayStation®VR 슈팅 컨트롤러의 R2 버튼	{RightHandAction1}
+ko	Hints	HINTS_098	동그라미 버튼	{Crouch}
+ko	Hints	HINTS_099	엑스 버튼	{Interact}
+ko	Hints	HINTS_100	방향키	{Attachments}
+ko	Hints	HINTS_101	왼쪽 스틱	{Move}
+ko	Hints	HINTS_101	L3 버튼	{Sprint}
+ko	Hints	HINTS_103	오른쪽 스틱	{Turn}
+ko	Hints	HINTS_183	동그라미 버튼	{ExitDeathCam}
+ko	Tutorial	TUTORIAL_016	왼쪽 스틱	{Move}
+ko	Tutorial	TUTORIAL_016	L3 버튼	{Sprint}
+ko	Tutorial	TUTORIAL_019	오른쪽 스틱	{Turn}
+ko	Tutorial	TUTORIAL_020	앞쪽 스틱	{Move}
+ko	Tutorial	TUTORIAL_021	R2 버튼	{RightHandAction1}
+ko	Tutorial	TUTORIAL_027	아래쪽 방향키	{Interact}
+ko	Tutorial	TUTORIAL_028	아래쪽 방향키	{Interact}
+ko	Tutorial	TUTORIAL_029	아래쪽 방향키	{Interact}
+ko	Tutorial	TUTORIAL_030	엑스 버튼	{Interact}
+ko	Tutorial	TUTORIAL_034	R2 버튼	{RightHandAction1}
+pl	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+pl	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+pl	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+pl	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+pl	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+pl	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+pl	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+pl	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+pl	Hints	HINTS_008	R3	{Melee}
+pl	Hints	HINTS_026	przycisk w dół	{NextObjectiveDeathCam}
+pl	Hints	HINTS_027	przycisk w górę	{NearestFriendlyDeathCam}
+pl	Hints	HINTS_028	przycisków kierunku	{Cameras}
+pl	Hints	HINTS_046	R1	{CycleWristTablet}
+pl	Hints	HINTS_097	R2 na kontrolerze celowniczym PlayStation®VR	{RightHandAction1}
+pl	Hints	HINTS_098	przycisku kółko	{Crouch}
+pl	Hints	HINTS_099	przycisku krzyżyk	{Interact}
+pl	Hints	HINTS_100	przycisków kierunku	{Attachments}
+pl	Hints	HINTS_101	lewego drążka	{Move}
+pl	Hints	HINTS_101	L3	{Sprint}
+pl	Hints	HINTS_103	prawego drążka	{Turn}
+pl	Hints	HINTS_183	przycisk kółko	{ExitDeathCam}
+pl	Tutorial	TUTORIAL_016	lewy drążek	{Move}
+pl	Tutorial	TUTORIAL_019	tylnym drążku	{Turn}
+pl	Tutorial	TUTORIAL_020	przedni drążek	{Move}
+pl	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+pl	Tutorial	TUTORIAL_027	przycisk „w dół”	{Interact}
+pl	Tutorial	TUTORIAL_028	przycisk „w dół”	{Interact}
+pl	Tutorial	TUTORIAL_029	przycisk „w dół”	{Interact}
+pl	Tutorial	TUTORIAL_030	przycisk X	{Interact}
+pl	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+pt	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+pt	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+pt	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+pt	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+pt	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+pt	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+pt	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+pt	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+pt	Hints	HINTS_008	o botão R3	{Melee}
+pt	Hints	HINTS_026	o botão para baixo	{NextObjectiveDeathCam}
+pt	Hints	HINTS_027	o botão para cima	{NearestFriendlyDeathCam}
+pt	Hints	HINTS_028	os botões de direções	{Cameras}
+pt	Hints	HINTS_046	o botão R1	{CycleWristTablet}
+pt	Hints	HINTS_097	o botão R2	{RightHandAction1}
+pt	Hints	HINTS_097	 no controlador de mira PlayStation®VR	
+pt	Hints	HINTS_098	o botão Círculo	{Crouch}
+pt	Hints	HINTS_099	o botão X	{Interact}
+pt	Hints	HINTS_100	os botões de direções	{Attachments}
+pt	Hints	HINTS_101	o Manípulo Esquerdo	{Move}
+pt	Hints	HINTS_101	o botão L3	{Sprint}
+pt	Hints	HINTS_103	o Manípulo Direito	{Turn}
+pt	Hints	HINTS_183	o botão Círculo	{ExitDeathCam}
+pt	Tutorial	TUTORIAL_016	o manípulo esquerdo	{Move}
+pt	Tutorial	TUTORIAL_019	o manípulo traseiro	{Turn}
+pt	Tutorial	TUTORIAL_020	no manípulo dianteiro	em {Move}
+pt	Tutorial	TUTORIAL_021	o botão R2	{RightHandAction1}
+pt	Tutorial	TUTORIAL_027	o botão para baixo	{Interact}
+pt	Tutorial	TUTORIAL_028	o botão para baixo	{Interact}
+pt	Tutorial	TUTORIAL_029	o botão para baixo	{Interact}
+pt	Tutorial	TUTORIAL_030	o botão X	{Interact}
+pt	Tutorial	TUTORIAL_034	o botão R2	{RightHandAction1}
+pt-BR	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+pt-BR	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+pt-BR	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+pt-BR	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+pt-BR	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+pt-BR	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+pt-BR	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+pt-BR	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+pt-BR	Hints	HINTS_008	R3	{Melee}
+pt-BR	Hints	HINTS_026	o botão para baixo	{NextObjectiveDeathCam}
+pt-BR	Hints	HINTS_027	o botão para cima	{NearestFriendlyDeathCam}
+pt-BR	Hints	HINTS_028	os botões de direção	{Cameras}
+pt-BR	Hints	HINTS_046	R1	{CycleWristTablet}
+pt-BR	Hints	HINTS_097	R2	{RightHandAction1}
+pt-BR	Hints	HINTS_097	 no Controle de mira PlayStation®VR	
+pt-BR	Hints	HINTS_098	o botão círculo	{Crouch}
+pt-BR	Hints	HINTS_099	o botão xis	{Interact}
+pt-BR	Hints	HINTS_100	os botões de direção	{Attachments}
+pt-BR	Hints	HINTS_101	o controle esquerdo	{Move}
+pt-BR	Hints	HINTS_101	L3	{Sprint}
+pt-BR	Hints	HINTS_103	o controle direito	{Turn}
+pt-BR	Hints	HINTS_183	o botão círculo	{ExitDeathCam}
+pt-BR	Tutorial	TUTORIAL_016	No controle esquerdo	Com {Move}
+pt-BR	Tutorial	TUTORIAL_019	o controle traseiro	{Turn}
+pt-BR	Tutorial	TUTORIAL_020	o controle dianteiro	{Move}
+pt-BR	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+pt-BR	Tutorial	TUTORIAL_027	o botão para baixo	{Interact}
+pt-BR	Tutorial	TUTORIAL_028	o botão para baixo	{Interact}
+pt-BR	Tutorial	TUTORIAL_029	o botão para baixo	{Interact}
+pt-BR	Tutorial	TUTORIAL_030	o botão X	{Interact}
+pt-BR	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+ru	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+ru	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+ru	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+ru	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+ru	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+ru	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+ru	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+ru	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+ru	Hints	HINTS_008	R3	{Melee}
+ru	Hints	HINTS_026	вниз	{NextObjectiveDeathCam}
+ru	Hints	HINTS_027	вверх	{NearestFriendlyDeathCam}
+ru	Hints	HINTS_028	направления	{Cameras}
+ru	Hints	HINTS_046	R1	{CycleWristTablet}
+ru	Hints	HINTS_097	R2 на контроллере прицеливания PlayStation®VR	{RightHandAction1}
+ru	Hints	HINTS_098	«круг»	{Crouch}
+ru	Hints	HINTS_099	крест	{Interact}
+ru	Hints	HINTS_100	направлений	{Attachments}
+ru	Hints	HINTS_101	левого джойстика	{Move}
+ru	Hints	HINTS_101	L3	{Sprint}
+ru	Hints	HINTS_103	правого джойстика	{Turn}
+ru	Hints	HINTS_183	«круг»	{ExitDeathCam}
+ru	Tutorial	TUTORIAL_016	левый джойстик	{Move}
+ru	Tutorial	TUTORIAL_019	задний джойстик	{Turn}
+ru	Tutorial	TUTORIAL_020	передний джойстик	{Move}
+ru	Tutorial	TUTORIAL_021	R2	{RightHandAction1}
+ru	Tutorial	TUTORIAL_027	«вниз»	{Interact}
+ru	Tutorial	TUTORIAL_028	«вниз»	{Interact}
+ru	Tutorial	TUTORIAL_029	«вниз»	{Interact}
+ru	Tutorial	TUTORIAL_030	Х	{Interact}
+ru	Tutorial	TUTORIAL_034	R2	{RightHandAction1}
+zh-Hant	GlobalUI	GLOBAL_UI_006	[L1]	{UsePrimaryEquipment}
+zh-Hant	GlobalUI	GLOBAL_UI_007	[L2]	{UseSecondaryEquipment}
+zh-Hant	GlobalUI	GLOBAL_UI_008	[L3]	{Melee}
+zh-Hant	GlobalUI	GLOBAL_UI_009	[L3]	{Sprint}
+zh-Hant	GlobalUI	GLOBAL_UI_010	[R1]	{CycleWristTablet}
+zh-Hant	GlobalUI	GLOBAL_UI_011	[R2]	{RightHandAction1}
+zh-Hant	GlobalUI	GLOBAL_UI_012	[R3]	{Melee}
+zh-Hant	GlobalUI	GLOBAL_UI_013	[R3]	{Sprint}
+zh-Hant	Hints	HINTS_008	R3	{Melee}
+zh-Hant	Hints	HINTS_026	方向按鈕 下	{NextObjectiveDeathCam}
+zh-Hant	Hints	HINTS_027	方向按鈕 上	{NearestFriendlyDeathCam}
+zh-Hant	Hints	HINTS_028	方向按鈕	{Cameras}
+zh-Hant	Hints	HINTS_046	R1	{CycleWristTablet}
+zh-Hant	Hints	HINTS_097	 PlayStation®VR 射擊控制器上的 R2	{RightHandAction1}
+zh-Hant	Hints	HINTS_098	圓圈按鈕	{Crouch}
+zh-Hant	Hints	HINTS_099	交叉按鈕	{Interact}
+zh-Hant	Hints	HINTS_100	方向按鈕	{Attachments}
+zh-Hant	Hints	HINTS_101	左操作桿	{Move}
+zh-Hant	Hints	HINTS_101	L3	{Sprint}
+zh-Hant	Hints	HINTS_103	右操作桿	{Turn}
+zh-Hant	Hints	HINTS_183	圓圈按鈕	{ExitDeathCam}
+zh-Hant	Tutorial	TUTORIAL_016	左操作桿	{Move}
+zh-Hant	Tutorial	TUTORIAL_019	後操作桿	{Turn}
+zh-Hant	Tutorial	TUTORIAL_020	前操作桿	{Move}
+zh-Hant	Tutorial	TUTORIAL_021	R2 按鈕	{RightHandAction1}
+zh-Hant	Tutorial	TUTORIAL_027	方向按鈕 下	{Interact}
+zh-Hant	Tutorial	TUTORIAL_028	方向按鈕 下	{Interact}
+zh-Hant	Tutorial	TUTORIAL_029	方向按鈕 下	{Interact}
+zh-Hant	Tutorial	TUTORIAL_030	交叉按鈕	{Interact}
+zh-Hant	Tutorial	TUTORIAL_034	R2 按鈕	{RightHandAction1}

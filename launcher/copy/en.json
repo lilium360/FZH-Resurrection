@@ -140,24 +140,12 @@
     },
     "mods": {
       "title": "Mods",
-      "subtitle": "Optional changes to the game. All off by default.",
-      "comfort": "Comfort",
-      "interface": "Interface",
-      "vrControls": "VR controls",
-      "needsFullVr": "This option needs Full VR controls."
+      "subtitle": "Optional changes to the game."
     },
     "gamepad": {
         "title": "Controllers",
-        "subtitle": "Set up your controllers here: where the rifle sits in your hand and which button does what.",
-        "calibration": "Grip calibration",
+        "subtitle": "Choose how you play, see what each control does and adjust the rifle in your hand.",
         "reset": "Reset",
-        "movement": "Movement",
-        "bindings": "Button map",
-        "bindingsNote": "Which button on your controllers presses each PlayStation button of the game. Applies on the next launch.",
-        "bindingsReset": "Restore defaults",
-        "duplicate": "Two game buttons use the same controller button: pressing it presses both.",
-        "unbound": "A game button set to None cannot be pressed in the game.",
-        "calibrationLive": "With the game running, Save moves the rifle at once. Or hold both sticks in the headset to adjust there.",
         "map": {
           "yourControllers": "Your controllers",
           "hover": "Hover over a command to find it on the controller.",
@@ -165,6 +153,7 @@
           "freeHand": "Free hand",
           "gunHandSide": "Gun hand: {side}",
           "freeHandSide": "Free hand: {side}",
+          "gear": "Reloading and explosives",
           "bothHands": "Both controllers",
           "watching": "After death and in Eagle Eye",
           "side": {
@@ -179,19 +168,14 @@
             "trigger": "Trigger",
             "grip": "Grip",
             "gripChest": "Grip at chest",
+            "gripHip": "Grip at hip",
+            "gripTrigger": "Grip, then trigger",
             "stick": "Stick",
             "stickClick": "Stick, click",
             "menu": "Menu",
             "bothClick": "Both sticks, click",
             "bothHold": "Both sticks, 1 second",
             "hold": "{open}, half second"
-          },
-          "playstation": {
-            "square": "Square",
-            "cross": "Cross",
-            "circle": "Circle",
-            "triangle": "Triangle",
-            "arrows": "D-pad"
           },
           "does": {
             "hold": {
@@ -237,6 +221,18 @@
               "label": "Underbarrel weapon, detonator",
               "note": "With your hand on the front grip or on the detonator"
             },
+            "shells": {
+              "label": "Reload a pump shotgun",
+              "note": "Take one shell at your free hand's hip and bring it under the shotgun: one is enough to fill it. If it was empty, pull the pump"
+            },
+            "rack": {
+              "label": "Pull the handle, the slide or the pump",
+              "note": "At any time, except on revolvers. A round in the chamber comes out and goes back to your reserve"
+            },
+            "phone": {
+              "label": "Set off the C4",
+              "note": "Once it is placed, take the phone from the same spot on your chest and pull that hand's trigger"
+            },
             "nextWeapon": {
               "label": "Next weapon"
             },
@@ -255,10 +251,6 @@
             "resetView": {
               "label": "Reset the view",
               "note": "Press and release quickly: brings the view and equipment back in front of you"
-            },
-            "resetViewPlain": {
-              "label": "Reset the view",
-              "note": "Press and release quickly: brings the view back in front of you"
             },
             "calibrate": {
               "label": "Rifle calibration",
@@ -442,18 +434,6 @@
     "gripPitch": { "label": "Tilt: up", "note": "Tilts the muzzle upward. Negative values tilt it down." },
     "gripYaw": { "label": "Tilt: right", "note": "Turns the muzzle to the right. Negative values turn it left." },
     "gripRoll": { "label": "Tilt: roll", "note": "Rolls the rifle clockwise. Negative values roll it counterclockwise." },
-    "bindCross": { "label": "✕ Cross", "note": "Interact. Confirm in menus." },
-    "bindCircle": { "label": "○ Circle", "note": "Crouch. Cancel in menus, leave the spectator camera." },
-    "bindSquare": { "label": "□ Square", "note": "Reload." },
-    "bindTriangle": { "label": "△ Triangle", "note": "Switch weapon." },
-    "bindL1": { "label": "L1", "note": "Primary equipment." },
-    "bindR1": { "label": "R1", "note": "Cycle the wrist tablet." },
-    "bindL2": { "label": "L2", "note": "Secondary equipment." },
-    "bindR2": { "label": "R2", "note": "Fire." },
-    "bindL3": { "label": "L3", "note": "Sprint." },
-    "bindR3": { "label": "R3", "note": "Melee." },
-    "bindOptions": { "label": "OPTIONS", "note": "Pause menu." },
-    "dpadShift": { "label": "Directional buttons", "note": "Hold this and push the right stick to toggle weapon attachments; when you are down, to switch spectator cameras. A short press alone still does what that button is mapped to." },
     "gunHand": { "label": "Gun hand", "note": "The hand that holds the gun. Left mirrors the buttons and the game plays left-handed. Applies the next time the game starts." },
     "walkStick": { "label": "Walking stick", "note": "The stick that walks and runs, whichever hand holds the gun; the other one turns. Applies the next time the game starts." },
     "walkDirection": { "label": "Walk direction", "note": "Weapon walks where your weapon points, as in the original game; Head walks where you look. Applies the next time the game starts." },
@@ -476,9 +456,6 @@
     "anisotropicFiltering": { "label": "Anisotropic filtering", "note": "Keeps angled surfaces sharp." },
     "antialiasing": { "label": "Antialiasing", "note": "TAA smooths the most but softens the image: raise Sharpness to compensate. MSAA stays sharp, with a subtle effect." },
     "fpsCounter": { "label": "FPS counter", "note": "Frames per second, shown in the game window." },
-    "modFreeTurn": { "label": "Disable the FACE CAMERA warning", "note": "Removes the FACE CAMERA text and arrows that cover the view when you turn your back. Applies the next time the game starts." },
-    "modControllerIcons": { "label": "Controller button icons", "note": "The game shows your controller buttons, as set in the button map (or as the fixed layout of Full VR controls has them), in place of the PlayStation ones. The tutorial keeps its PlayStation pictures. Applies the next time the game starts." },
-    "modManualReload": { "label": "Full VR controls", "note": "Your hands do everything: reload, take weapons and equipment from your body. The buttons follow a fixed layout shown on the Controllers screen. Applies on the next launch." },
     "modHandsOnly": { "label": "Hands and equipment only", "note": "Your body disappears from your own view; hands, weapons and equipment stay. Other players still see all of you. Applies on the next launch." },
     "checkUpdates": { "label": "Check for updates", "note": "On: the launcher looks for a new version when it starts. Off: it never looks." },
     "frameStats": { "label": "Frame diagnostics", "note": "Logs frame timing for troubleshooting." },
@@ -568,8 +545,6 @@
 
   "server": { "official": "community server", "private": "private server {address}" },
 
-  "input": { "a": "Right A", "b": "Right B", "x": "Left X", "y": "Left Y", "lgrip": "Left grip", "rgrip": "Right grip", "ltrigger": "Left trigger", "rtrigger": "Right trigger", "lstick": "Left stick click", "rstick": "Right stick click", "menu": "Left menu" },
-  "dpadShift": { "rgrip": "Right grip + right stick", "lgrip": "Left grip + right stick", "menu": "Left menu + right stick", "rstick": "Right stick click + direction" },
   "walkDirection": { "weapon": "Weapon", "head": "Head" },
   "gunHand": { "right": "Right", "left": "Left" },
   "walkStick": { "left": "Left", "right": "Right" },
@@ -679,6 +654,7 @@
       "linkedSeparate": "Base game and update linked. Nothing copied.",
       "linkedMerged": "Game folder linked. Nothing copied.",
       "modPakWritten": "Mod pak written ({size})",
+      "textsLeft": "Mod pak: texts left as the game has them: {list}",
       "patchesInstalled": "Emulator patches installed ({names})",
       "gameReady": "Game ready",
       "prepareFailed": "Preparation failed: {reason}",
@@ -925,7 +901,6 @@
     "shadersFailed": "Preparing the shaders failed: {reason}",
     "shadersSkipped": "Preparing the shaders failed twice: PLAY starts the game without them. {reason}",
     "calibrationReset": "Calibration reset — save to keep it",
-    "bindingsReset": "Button map restored — save to keep it",
     "hostingStarted": "Hosting on this PC",
     "hostingStopped": "Hosting stopped",
     "savePrivateFirst": "Save the server address first",

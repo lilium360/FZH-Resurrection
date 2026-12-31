@@ -1,0 +1,406 @@
+de	name	Down	NACH UNTEN
+de	name	Left	NACH LINKS
+de	name	LeftGrip	GRIFF LINKS
+de	name	LeftStick	STICK LINKS
+de	name	LeftTrigger	TRIGGER LINKS
+de	name	Menu	MENÜ
+de	name	Right	NACH RECHTS
+de	name	RightGrip	GRIFF RECHTS
+de	name	RightStick	STICK RECHTS
+de	name	RightTrigger	TRIGGER RECHTS
+de	name	Up	NACH OBEN
+de	Hints	HINTS_050	Drücke {ReloadWeapon}, um das Magazin auszuwerfen, nimm mit der anderen Hand ein neues von deiner Hüfte und schieb es hinein. War die Waffe leer, zieh den Ladehebel.
+de	Hints	HINTS_061	Um die Waffe zu wechseln, lass die aktuelle los und nimm die andere von deinem Körper: das Gewehr von der Brust, die Pistole von der Hüfte.
+de	Hints	HINTS_112	Du kannst das Werfen einer Granate abbrechen, indem du die Granate zurück an deine Brust legst.
+de	Hints	HINTS_131	Drücke {ReloadWeapon}, um das Magazin auszuwerfen, nimm mit der anderen Hand ein neues von deiner Hüfte und schieb es hinein. War die Waffe leer, zieh den Ladehebel.
+de	Hints	HINTS_147	Um die Waffe zu wechseln, lass die aktuelle los und nimm die andere von deinem Körper: das Gewehr von der Brust, die Pistole von der Hüfte.
+de	Tutorial	TUTORIAL_009	Gehe in Deckung, nimm den Zünder mit der freien Hand von deiner Brust und drücke ab. Rücke dann durch die Tür vor.
+de	Tutorial	TUTORIAL_012	Nimm deine Ausrüstung mit der freien Hand von deiner Brust und begib dich in den markierten Bereich.
+de	Tutorial	TUTORIAL_025	Nimm eine Granate mit der freien Hand von deiner Brust.
+de	Tutorial	TUTORIAL_026	Nimm deine Ausrüstung mit der freien Hand von deiner Brust.
+de	Tutorial	TUTORIAL_031	Drücke {ReloadWeapon}, um das Magazin auszuwerfen, nimm mit der anderen Hand ein neues von deiner Hüfte und schieb es hinein. War die Waffe leer, zieh den Ladehebel.
+de	Tutorial	TUTORIAL_032	Drücke {ReloadWeapon}, um das Magazin auszuwerfen, nimm mit der anderen Hand ein neues von deiner Hüfte und schieb es hinein. War die Waffe leer, zieh den Ladehebel.
+de	Tutorial	TUTORIAL_037	Hol mit dem Arm aus und öffne die Hand, um die Granate durch jede der Öffnungen zu werfen.
+de	Tutorial	TUTORIAL_038	Hol mit dem Arm aus und öffne die Hand, um die Granate durch jedes der Fenster zu werfen.
+de	Tutorial	TUTORIAL_039	Öffne die Hand, um die Ausrüstung an der Stelle zu platzieren.
+de	Tutorial	TUTORIAL_043	Lass deine Waffe los und nimm die andere von deinem Körper, um fortzufahren: das Gewehr ist an deiner Brust, die Pistole an deiner Hüfte.
+de	Tutorial	TUTORIAL_044	Lass deine Waffe los und nimm die andere von deinem Körper, um fortzufahren: das Gewehr ist an deiner Brust, die Pistole an deiner Hüfte.
+de	Tutorial	TUTORIAL_047	Nimm die andere Waffe von deinem Körper.
+de	Tutorial	TUTORIAL_056	Wenn die Anzeige grün wird, öffne die Hand, um die Mine zu legen.
+en	name	Down	DOWN
+en	name	Left	LEFT
+en	name	LeftGrip	LEFT GRIP
+en	name	LeftStick	LEFT STICK
+en	name	LeftTrigger	LEFT TRIGGER
+en	name	Menu	MENU
+en	name	Right	RIGHT
+en	name	RightGrip	RIGHT GRIP
+en	name	RightStick	RIGHT STICK
+en	name	RightTrigger	RIGHT TRIGGER
+en	name	Up	UP
+en	Hints	HINTS_050	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en	Hints	HINTS_061	To swap weapons, let go of the one in your hand and take the other from your body: the rifle from your chest, the pistol from your hip.
+en	Hints	HINTS_112	You can cancel a grenade throw by putting the grenade back on your chest.
+en	Hints	HINTS_131	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en	Hints	HINTS_147	To swap weapons, let go of the one in your hand and take the other from your body: the rifle from your chest, the pistol from your hip.
+en	Tutorial	TUTORIAL_009	Get behind cover, take the detonator from your chest with your free hand and pull its trigger, then go through the door.
+en	Tutorial	TUTORIAL_012	Take your equipment from your chest with your free hand and move over the highlighted area
+en	Tutorial	TUTORIAL_025	Take a grenade from your chest with your free hand.
+en	Tutorial	TUTORIAL_026	Take your equipment from your chest with your free hand.
+en	Tutorial	TUTORIAL_031	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en	Tutorial	TUTORIAL_032	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en	Tutorial	TUTORIAL_037	Swing your arm and open your hand to throw the grenade through each of the openings.
+en	Tutorial	TUTORIAL_038	Swing your arm and open your hand to throw the grenade through each of the windows.
+en	Tutorial	TUTORIAL_039	Open your hand to plant the equipment at the location.
+en	Tutorial	TUTORIAL_043	Let go of your weapon and take the other one from your body to continue: the rifle is on your chest, the pistol on your hip.
+en	Tutorial	TUTORIAL_044	Let go of your weapon and take the other one from your body to continue: the rifle is on your chest, the pistol on your hip.
+en	Tutorial	TUTORIAL_047	Take the other weapon from your body.
+en	Tutorial	TUTORIAL_056	When the marker turns green, open your hand to plant the mine.
+en-GB	name	Down	DOWN
+en-GB	name	Left	LEFT
+en-GB	name	LeftGrip	LEFT GRIP
+en-GB	name	LeftStick	LEFT STICK
+en-GB	name	LeftTrigger	LEFT TRIGGER
+en-GB	name	Menu	MENU
+en-GB	name	Right	RIGHT
+en-GB	name	RightGrip	RIGHT GRIP
+en-GB	name	RightStick	RIGHT STICK
+en-GB	name	RightTrigger	RIGHT TRIGGER
+en-GB	name	Up	UP
+en-GB	Hints	HINTS_050	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en-GB	Hints	HINTS_061	To swap weapons, let go of the one in your hand and take the other from your body: the rifle from your chest, the pistol from your hip.
+en-GB	Hints	HINTS_112	You can cancel a grenade throw by putting the grenade back on your chest.
+en-GB	Hints	HINTS_131	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en-GB	Hints	HINTS_147	To swap weapons, let go of the one in your hand and take the other from your body: the rifle from your chest, the pistol from your hip.
+en-GB	Tutorial	TUTORIAL_009	Get behind cover, take the detonator from your chest with your free hand and pull its trigger, then go through the door.
+en-GB	Tutorial	TUTORIAL_012	Take your equipment from your chest with your free hand and move over the highlighted area
+en-GB	Tutorial	TUTORIAL_025	Take a grenade from your chest with your free hand.
+en-GB	Tutorial	TUTORIAL_026	Take your equipment from your chest with your free hand.
+en-GB	Tutorial	TUTORIAL_031	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en-GB	Tutorial	TUTORIAL_032	Press {ReloadWeapon} to drop the magazine, take a new one from your hip with your other hand and push it in. If the gun was empty, pull the charging handle.
+en-GB	Tutorial	TUTORIAL_037	Swing your arm and open your hand to throw the grenade through each of the openings.
+en-GB	Tutorial	TUTORIAL_038	Swing your arm and open your hand to throw the grenade through each of the windows.
+en-GB	Tutorial	TUTORIAL_039	Open your hand to plant the equipment at the location.
+en-GB	Tutorial	TUTORIAL_043	Let go of your weapon and take the other one from your body to continue: the rifle is on your chest, the pistol on your hip.
+en-GB	Tutorial	TUTORIAL_044	Let go of your weapon and take the other one from your body to continue: the rifle is on your chest, the pistol on your hip.
+en-GB	Tutorial	TUTORIAL_047	Take the other weapon from your body.
+en-GB	Tutorial	TUTORIAL_056	When the marker turns green, open your hand to plant the mine.
+es	name	Down	ABAJO
+es	name	Left	A LA IZQUIERDA
+es	name	LeftGrip	AGARRE IZQUIERDO
+es	name	LeftStick	JOYSTICK IZQUIERDO
+es	name	LeftTrigger	GATILLO IZQUIERDO
+es	name	Menu	MENÚ
+es	name	Right	A LA DERECHA
+es	name	RightGrip	AGARRE DERECHO
+es	name	RightStick	JOYSTICK DERECHO
+es	name	RightTrigger	GATILLO DERECHO
+es	name	Up	ARRIBA
+es	Hints	HINTS_050	Pulsa {ReloadWeapon} para soltar el cargador, coge uno nuevo de la cadera con la otra mano e introdúcelo. Si el arma estaba vacía, tira de la palanca de carga.
+es	Hints	HINTS_061	Para cambiar de arma, suelta la que llevas y coge la otra de tu cuerpo: el fusil del pecho, la pistola de la cadera.
+es	Hints	HINTS_112	Puedes cancelar un lanzamiento de granada volviendo a poner la granada en tu pecho.
+es	Hints	HINTS_131	Pulsa {ReloadWeapon} para soltar el cargador, coge uno nuevo de la cadera con la otra mano e introdúcelo. Si el arma estaba vacía, tira de la palanca de carga.
+es	Hints	HINTS_147	Para cambiar de arma, suelta la que llevas y coge la otra de tu cuerpo: el fusil del pecho, la pistola de la cadera.
+es	Tutorial	TUTORIAL_009	Ponte a cubierto, coge el detonador del pecho con la mano libre y aprieta el gatillo. Luego cruza la puerta.
+es	Tutorial	TUTORIAL_012	Coge tu equipamiento del pecho con la mano libre y muévete hacia la zona resaltada.
+es	Tutorial	TUTORIAL_025	Coge una granada del pecho con la mano libre.
+es	Tutorial	TUTORIAL_026	Coge tu equipamiento del pecho con la mano libre.
+es	Tutorial	TUTORIAL_031	Pulsa {ReloadWeapon} para soltar el cargador, coge uno nuevo de la cadera con la otra mano e introdúcelo. Si el arma estaba vacía, tira de la palanca de carga.
+es	Tutorial	TUTORIAL_032	Pulsa {ReloadWeapon} para soltar el cargador, coge uno nuevo de la cadera con la otra mano e introdúcelo. Si el arma estaba vacía, tira de la palanca de carga.
+es	Tutorial	TUTORIAL_037	Mueve el brazo y abre la mano para lanzar la granada por cada una de las aberturas.
+es	Tutorial	TUTORIAL_038	Mueve el brazo y abre la mano para lanzar la granada por cada una de las ventanas.
+es	Tutorial	TUTORIAL_039	Abre la mano para colocar el equipamiento en la ubicación.
+es	Tutorial	TUTORIAL_043	Suelta tu arma y coge la otra de tu cuerpo para continuar: el fusil está en tu pecho, la pistola en tu cadera.
+es	Tutorial	TUTORIAL_044	Suelta tu arma y coge la otra de tu cuerpo para continuar: el fusil está en tu pecho, la pistola en tu cadera.
+es	Tutorial	TUTORIAL_047	Coge la otra arma de tu cuerpo.
+es	Tutorial	TUTORIAL_056	Cuando el indicador cambie a verde, abre la mano para colocar la mina.
+es-419	name	Down	ABAJO
+es-419	name	Left	A LA IZQUIERDA
+es-419	name	LeftGrip	AGARRE IZQUIERDO
+es-419	name	LeftStick	JOYSTICK IZQUIERDO
+es-419	name	LeftTrigger	GATILLO IZQUIERDO
+es-419	name	Menu	MENÚ
+es-419	name	Right	A LA DERECHA
+es-419	name	RightGrip	AGARRE DERECHO
+es-419	name	RightStick	JOYSTICK DERECHO
+es-419	name	RightTrigger	GATILLO DERECHO
+es-419	name	Up	ARRIBA
+es-419	Hints	HINTS_050	Presiona {ReloadWeapon} para soltar el cargador, toma uno nuevo de la cadera con la otra mano y colócalo. Si el arma estaba vacía, jala la palanca de carga.
+es-419	Hints	HINTS_061	Para cambiar de arma, suelta la que tienes y toma la otra de tu cuerpo: el fusil del pecho, la pistola de la cadera.
+es-419	Hints	HINTS_112	Puedes cancelar el lanzamiento de una granada volviendo a poner la granada en tu pecho.
+es-419	Hints	HINTS_131	Presiona {ReloadWeapon} para soltar el cargador, toma uno nuevo de la cadera con la otra mano y colócalo. Si el arma estaba vacía, jala la palanca de carga.
+es-419	Hints	HINTS_147	Para cambiar de arma, suelta la que tienes y toma la otra de tu cuerpo: el fusil del pecho, la pistola de la cadera.
+es-419	Tutorial	TUTORIAL_009	Ponte a cubierto, toma el detonador del pecho con la mano libre y aprieta el gatillo. Luego pasa por la puerta.
+es-419	Tutorial	TUTORIAL_012	Toma tu equipo del pecho con la mano libre y ve al área iluminada
+es-419	Tutorial	TUTORIAL_025	Toma una granada del pecho con la mano libre.
+es-419	Tutorial	TUTORIAL_026	Toma tu equipo del pecho con la mano libre.
+es-419	Tutorial	TUTORIAL_031	Presiona {ReloadWeapon} para soltar el cargador, toma uno nuevo de la cadera con la otra mano y colócalo. Si el arma estaba vacía, jala la palanca de carga.
+es-419	Tutorial	TUTORIAL_032	Presiona {ReloadWeapon} para soltar el cargador, toma uno nuevo de la cadera con la otra mano y colócalo. Si el arma estaba vacía, jala la palanca de carga.
+es-419	Tutorial	TUTORIAL_037	Mueve el brazo y abre la mano para lanzar la granada por cada una de las aberturas.
+es-419	Tutorial	TUTORIAL_038	Mueve el brazo y abre la mano para lanzar la granada por cada una de las ventanas.
+es-419	Tutorial	TUTORIAL_039	Abre la mano para colocar el equipo en la ubicación.
+es-419	Tutorial	TUTORIAL_043	Suelta tu arma y toma la otra de tu cuerpo para continuar: el fusil está en tu pecho, la pistola en tu cadera.
+es-419	Tutorial	TUTORIAL_044	Suelta tu arma y toma la otra de tu cuerpo para continuar: el fusil está en tu pecho, la pistola en tu cadera.
+es-419	Tutorial	TUTORIAL_047	Toma la otra arma de tu cuerpo.
+es-419	Tutorial	TUTORIAL_056	Cuando el marcador se vuelva verde, abre la mano para plantar la mina.
+fr	name	Down	VERS LE BAS
+fr	name	Left	VERS LA GAUCHE
+fr	name	LeftGrip	POIGNÉE GAUCHE
+fr	name	LeftStick	JOYSTICK GAUCHE
+fr	name	LeftTrigger	GÂCHETTE GAUCHE
+fr	name	Menu	MENU
+fr	name	Right	VERS LA DROITE
+fr	name	RightGrip	POIGNÉE DROITE
+fr	name	RightStick	JOYSTICK DROIT
+fr	name	RightTrigger	GÂCHETTE DROITE
+fr	name	Up	VERS LE HAUT
+fr	Hints	HINTS_050	Appuyez sur {ReloadWeapon} pour éjecter le chargeur, prenez-en un nouveau sur votre hanche avec l'autre main et insérez-le. Si l'arme était vide, tirez le levier d'armement.
+fr	Hints	HINTS_061	Pour changer d'arme, lâchez celle en main et prenez l'autre sur votre corps : le fusil sur la poitrine, le pistolet à la hanche.
+fr	Hints	HINTS_112	Vous pouvez annuler un lancer de grenade en remettant la grenade sur votre poitrine.
+fr	Hints	HINTS_131	Appuyez sur {ReloadWeapon} pour éjecter le chargeur, prenez-en un nouveau sur votre hanche avec l'autre main et insérez-le. Si l'arme était vide, tirez le levier d'armement.
+fr	Hints	HINTS_147	Pour changer d'arme, lâchez celle en main et prenez l'autre sur votre corps : le fusil sur la poitrine, le pistolet à la hanche.
+fr	Tutorial	TUTORIAL_009	Mettez-vous à couvert, prenez le détonateur sur votre poitrine avec votre main libre et appuyez sur la gâchette, puis entrez par la porte.
+fr	Tutorial	TUTORIAL_012	Prenez votre équipement sur votre poitrine avec votre main libre et placez-vous sur la zone en surbrillance.
+fr	Tutorial	TUTORIAL_025	Prenez une grenade sur votre poitrine avec votre main libre.
+fr	Tutorial	TUTORIAL_026	Prenez votre équipement sur votre poitrine avec votre main libre.
+fr	Tutorial	TUTORIAL_031	Appuyez sur {ReloadWeapon} pour éjecter le chargeur, prenez-en un nouveau sur votre hanche avec l'autre main et insérez-le. Si l'arme était vide, tirez le levier d'armement.
+fr	Tutorial	TUTORIAL_032	Appuyez sur {ReloadWeapon} pour éjecter le chargeur, prenez-en un nouveau sur votre hanche avec l'autre main et insérez-le. Si l'arme était vide, tirez le levier d'armement.
+fr	Tutorial	TUTORIAL_037	Faites le geste de lancer et ouvrez la main pour envoyer la grenade dans chacune des ouvertures.
+fr	Tutorial	TUTORIAL_038	Faites le geste de lancer et ouvrez la main pour envoyer la grenade par chacune des fenêtres.
+fr	Tutorial	TUTORIAL_039	Ouvrez la main pour placer l'équipement à l'endroit indiqué.
+fr	Tutorial	TUTORIAL_043	Lâchez votre arme et prenez l'autre sur votre corps pour continuer : le fusil est sur votre poitrine, le pistolet à votre hanche.
+fr	Tutorial	TUTORIAL_044	Lâchez votre arme et prenez l'autre sur votre corps pour continuer : le fusil est sur votre poitrine, le pistolet à votre hanche.
+fr	Tutorial	TUTORIAL_047	Prenez l'autre arme sur votre corps.
+fr	Tutorial	TUTORIAL_056	Quand le marqueur passe au vert, ouvrez la main pour poser la mine.
+it	name	Down	GIÙ
+it	name	Left	A SINISTRA
+it	name	LeftGrip	PRESA SINISTRA
+it	name	LeftStick	LEVETTA SINISTRA
+it	name	LeftTrigger	GRILLETTO SINISTRO
+it	name	Menu	MENU
+it	name	Right	A DESTRA
+it	name	RightGrip	PRESA DESTRA
+it	name	RightStick	LEVETTA DESTRA
+it	name	RightTrigger	GRILLETTO DESTRO
+it	name	Up	SU
+it	Hints	HINTS_050	Premi {ReloadWeapon} per sganciare il caricatore, prendine uno nuovo dal fianco con l'altra mano e inseriscilo. Se l'arma era vuota, tira la leva di armamento.
+it	Hints	HINTS_061	Per cambiare arma, lascia andare quella in mano e prendi l'altra dal tuo corpo: il fucile dal petto, la pistola dal fianco.
+it	Hints	HINTS_112	Puoi annullare un lancio di granata rimettendo la granata sul petto.
+it	Hints	HINTS_131	Premi {ReloadWeapon} per sganciare il caricatore, prendine uno nuovo dal fianco con l'altra mano e inseriscilo. Se l'arma era vuota, tira la leva di armamento.
+it	Hints	HINTS_147	Per cambiare arma, lascia andare quella in mano e prendi l'altra dal tuo corpo: il fucile dal petto, la pistola dal fianco.
+it	Tutorial	TUTORIAL_009	Mettiti in copertura, prendi il detonatore dal petto con la mano libera e premi il grilletto, poi attraversa la porta.
+it	Tutorial	TUTORIAL_012	Prendi l'equipaggiamento dal petto con la mano libera e vai all'area evidenziata.
+it	Tutorial	TUTORIAL_025	Prendi una granata dal petto con la mano libera.
+it	Tutorial	TUTORIAL_026	Prendi l'equipaggiamento dal petto con la mano libera.
+it	Tutorial	TUTORIAL_031	Premi {ReloadWeapon} per sganciare il caricatore, prendine uno nuovo dal fianco con l'altra mano e inseriscilo. Se l'arma era vuota, tira la leva di armamento.
+it	Tutorial	TUTORIAL_032	Premi {ReloadWeapon} per sganciare il caricatore, prendine uno nuovo dal fianco con l'altra mano e inseriscilo. Se l'arma era vuota, tira la leva di armamento.
+it	Tutorial	TUTORIAL_037	Muovi il braccio e apri la mano per lanciare la granata in ognuna delle aperture.
+it	Tutorial	TUTORIAL_038	Muovi il braccio e apri la mano per lanciare la granata in ognuna delle finestre.
+it	Tutorial	TUTORIAL_039	Apri la mano per piazzare l'equipaggiamento nella posizione.
+it	Tutorial	TUTORIAL_043	Lascia andare la tua arma e prendi l'altra dal tuo corpo per continuare: il fucile è sul petto, la pistola al fianco.
+it	Tutorial	TUTORIAL_044	Lascia andare la tua arma e prendi l'altra dal tuo corpo per continuare: il fucile è sul petto, la pistola al fianco.
+it	Tutorial	TUTORIAL_047	Prendi l'altra arma dal tuo corpo.
+it	Tutorial	TUTORIAL_056	Quando il marcatore diventa verde, apri la mano per piazzare la mina.
+ja	name	Down	下
+ja	name	Left	左
+ja	name	LeftGrip	左グリップ
+ja	name	LeftStick	左スティック
+ja	name	LeftTrigger	左トリガー
+ja	name	Menu	メニュー
+ja	name	Right	右
+ja	name	RightGrip	右グリップ
+ja	name	RightStick	右スティック
+ja	name	RightTrigger	右トリガー
+ja	name	Up	上
+ja	Hints	HINTS_050	{ReloadWeapon}でマガジンを外し、もう一方の手で腰から\n新しいマガジンを取って入れろ。\n弾切れだったら、チャージングハンドルを引け。
+ja	Hints	HINTS_061	手にある武器を離して体からもう一方を取れば、武器を持ち替えられる。ライフルは胸から、拳銃は腰から。
+ja	Hints	HINTS_112	グレネードを胸に戻せば、投げるのをキャンセルできる。
+ja	Hints	HINTS_131	{ReloadWeapon}でマガジンを外し、もう一方の手で腰から\n新しいマガジンを取って入れろ。\n弾切れだったら、チャージングハンドルを引け。
+ja	Hints	HINTS_147	手にある武器を離して体からもう一方を取れば、武器を持ち替えられる。ライフルは胸から、拳銃は腰から。
+ja	Tutorial	TUTORIAL_009	物陰に隠れ、空いている手で胸の起爆装置を取り、\nトリガーを引け。C4を起動させてドアの先に進め。
+ja	Tutorial	TUTORIAL_012	空いている手で胸のアイテムを取り、\nハイライトされた場所へ向かえ。
+ja	Tutorial	TUTORIAL_025	空いている手で胸のグレネードを取れ。
+ja	Tutorial	TUTORIAL_026	空いている手で胸のアイテムを取れ。
+ja	Tutorial	TUTORIAL_031	{ReloadWeapon}でマガジンを外し、もう一方の手で腰から\n新しいマガジンを取って入れろ。\n弾切れだったら、チャージングハンドルを引け。
+ja	Tutorial	TUTORIAL_032	{ReloadWeapon}でマガジンを外し、もう一方の手で腰から\n新しいマガジンを取って入れろ。\n弾切れだったら、チャージングハンドルを引け。
+ja	Tutorial	TUTORIAL_037	腕を振って手を開けばグレネードを投げる。枠の中に入れてみろ。
+ja	Tutorial	TUTORIAL_038	腕を振って手を開けばグレネードを投げる。枠の中に入れてみろ。
+ja	Tutorial	TUTORIAL_039	手を開けばアイテムを設置できる。
+ja	Tutorial	TUTORIAL_043	武器を手放し、体からもう一方を取れ。ライフルは胸に、拳銃は腰にある。
+ja	Tutorial	TUTORIAL_044	武器を手放し、体からもう一方を取れ。ライフルは胸に、拳銃は腰にある。
+ja	Tutorial	TUTORIAL_047	体からもう一方の武器を取れ。
+ja	Tutorial	TUTORIAL_056	マーカーの色がグリーンに変わったら、手を開けば地雷を設置できる。
+ko	name	Down	아래로
+ko	name	Left	왼쪽으로
+ko	name	LeftGrip	왼쪽 그립
+ko	name	LeftStick	왼쪽 스틱
+ko	name	LeftTrigger	왼쪽 트리거
+ko	name	Menu	메뉴
+ko	name	Right	오른쪽으로
+ko	name	RightGrip	오른쪽 그립
+ko	name	RightStick	오른쪽 스틱
+ko	name	RightTrigger	오른쪽 트리거
+ko	name	Up	위로
+ko	Hints	HINTS_050	{ReloadWeapon}으로 탄창을 분리하고, 다른 손으로 허리에서 새 탄창을 꺼내 끼우세요. 총이 비어 있었다면 장전 손잡이를 당기세요.
+ko	Hints	HINTS_061	무기를 바꾸려면, 손에 든 무기를 놓고 몸에서 다른 무기를 잡으세요. 소총은 가슴에서, 권총은 허리에서 꺼냅니다.
+ko	Hints	HINTS_112	수류탄을 가슴에 다시 넣으면 투척을 취소할 수 있습니다.
+ko	Hints	HINTS_131	{ReloadWeapon}으로 탄창을 분리하고, 다른 손으로 허리에서 새 탄창을 꺼내 끼우세요. 총이 비어 있었다면 장전 손잡이를 당기세요.
+ko	Hints	HINTS_147	무기를 바꾸려면, 손에 든 무기를 놓고 몸에서 다른 무기를 잡으세요. 소총은 가슴에서, 권총은 허리에서 꺼냅니다.
+ko	Tutorial	TUTORIAL_009	엄폐물 뒤에 숨어 빈손으로 가슴에 있는 기폭 장치를 잡고 방아쇠를 당긴 다음, 문을 통과하세요.
+ko	Tutorial	TUTORIAL_012	빈손으로 가슴에 있는 장비를 잡고, 강조 표시된 지역으로 움직이세요.
+ko	Tutorial	TUTORIAL_025	빈손으로 가슴에 있는 수류탄을 잡으세요.
+ko	Tutorial	TUTORIAL_026	빈손으로 가슴에 있는 장비를 잡으세요.
+ko	Tutorial	TUTORIAL_031	{ReloadWeapon}으로 탄창을 분리하고, 다른 손으로 허리에서 새 탄창을 꺼내 끼우세요. 총이 비어 있었다면 장전 손잡이를 당기세요.
+ko	Tutorial	TUTORIAL_032	{ReloadWeapon}으로 탄창을 분리하고, 다른 손으로 허리에서 새 탄창을 꺼내 끼우세요. 총이 비어 있었다면 장전 손잡이를 당기세요.
+ko	Tutorial	TUTORIAL_037	팔을 휘두르며 손을 펴서 각각의 구멍에 수류탄을 던져 넣으세요.
+ko	Tutorial	TUTORIAL_038	팔을 휘두르며 손을 펴서 각각의 창문에 수류탄을 던져 넣으세요.
+ko	Tutorial	TUTORIAL_039	손을 펴서 장비를 위치에 설치하세요.
+ko	Tutorial	TUTORIAL_043	무기를 놓고 몸에서 다른 무기를 잡아 계속하세요. 소총은 가슴에, 권총은 허리에 있습니다.
+ko	Tutorial	TUTORIAL_044	무기를 놓고 몸에서 다른 무기를 잡아 계속하세요. 소총은 가슴에, 권총은 허리에 있습니다.
+ko	Tutorial	TUTORIAL_047	몸에서 다른 무기를 잡으세요.
+ko	Tutorial	TUTORIAL_056	마커가 녹색으로 변하면, 손을 펴서 지뢰를 설치하세요.
+pl	name	Down	W DÓŁ
+pl	name	Left	W LEWO
+pl	name	LeftGrip	LEWY UCHWYT
+pl	name	LeftStick	LEWY DRĄŻEK
+pl	name	LeftTrigger	LEWY SPUST
+pl	name	Menu	MENU
+pl	name	Right	W PRAWO
+pl	name	RightGrip	PRAWY UCHWYT
+pl	name	RightStick	PRAWY DRĄŻEK
+pl	name	RightTrigger	PRAWY SPUST
+pl	name	Up	W GÓRĘ
+pl	Hints	HINTS_050	Naciśnij {ReloadWeapon}, aby wyrzucić magazynek, drugą ręką weź nowy z biodra i włóż go. Jeśli broń była pusta, pociągnij dźwignię przeładowania.
+pl	Hints	HINTS_061	Aby zmienić broń, puść tę w ręce i weź drugą ze swojego ciała: karabin z klatki piersiowej, pistolet z biodra.
+pl	Hints	HINTS_112	Możesz anulować rzut granatem, odkładając granat z powrotem na klatkę piersiową.
+pl	Hints	HINTS_131	Naciśnij {ReloadWeapon}, aby wyrzucić magazynek, drugą ręką weź nowy z biodra i włóż go. Jeśli broń była pusta, pociągnij dźwignię przeładowania.
+pl	Hints	HINTS_147	Aby zmienić broń, puść tę w ręce i weź drugą ze swojego ciała: karabin z klatki piersiowej, pistolet z biodra.
+pl	Tutorial	TUTORIAL_009	Schowaj się za osłoną, wolną ręką weź detonator z klatki piersiowej i naciśnij spust. Następnie przejdź przez drzwi.
+pl	Tutorial	TUTORIAL_012	Wolną ręką weź sprzęt z klatki piersiowej i przejdź do podświetlonego obszaru.
+pl	Tutorial	TUTORIAL_025	Wolną ręką weź granat z klatki piersiowej.
+pl	Tutorial	TUTORIAL_026	Wolną ręką weź sprzęt z klatki piersiowej.
+pl	Tutorial	TUTORIAL_031	Naciśnij {ReloadWeapon}, aby wyrzucić magazynek, drugą ręką weź nowy z biodra i włóż go. Jeśli broń była pusta, pociągnij dźwignię przeładowania.
+pl	Tutorial	TUTORIAL_032	Naciśnij {ReloadWeapon}, aby wyrzucić magazynek, drugą ręką weź nowy z biodra i włóż go. Jeśli broń była pusta, pociągnij dźwignię przeładowania.
+pl	Tutorial	TUTORIAL_037	Zamachnij się i otwórz dłoń, aby wrzucić granat przez każdy z otworów.
+pl	Tutorial	TUTORIAL_038	Zamachnij się i otwórz dłoń, aby wrzucić granat przez każde z okien.
+pl	Tutorial	TUTORIAL_039	Otwórz dłoń, aby umieścić sprzęt w wyznaczonym miejscu.
+pl	Tutorial	TUTORIAL_043	Puść broń i weź drugą ze swojego ciała, aby kontynuować: karabin jest na klatce piersiowej, pistolet na biodrze.
+pl	Tutorial	TUTORIAL_044	Puść broń i weź drugą ze swojego ciała, aby kontynuować: karabin jest na klatce piersiowej, pistolet na biodrze.
+pl	Tutorial	TUTORIAL_047	Weź drugą broń ze swojego ciała.
+pl	Tutorial	TUTORIAL_056	Kiedy znacznik zmieni kolor na zielony, otwórz dłoń, aby umieścić minę.
+pt	name	Down	PARA BAIXO
+pt	name	Left	PARA A ESQUERDA
+pt	name	LeftGrip	PUNHO ESQUERDO
+pt	name	LeftStick	MANÍPULO ESQUERDO
+pt	name	LeftTrigger	GATILHO ESQUERDO
+pt	name	Menu	MENU
+pt	name	Right	PARA A DIREITA
+pt	name	RightGrip	PUNHO DIREITO
+pt	name	RightStick	MANÍPULO DIREITO
+pt	name	RightTrigger	GATILHO DIREITO
+pt	name	Up	PARA CIMA
+pt	Hints	HINTS_050	Prime {ReloadWeapon} para soltar o carregador, tira um novo da anca com a outra mão e coloca-o. Se a arma estava vazia, puxa a alavanca de armar.
+pt	Hints	HINTS_061	Para trocar de arma, larga a que tens na mão e tira a outra do teu corpo: a espingarda do peito, a pistola da anca.
+pt	Hints	HINTS_112	Podes cancelar o lançamento de uma granada pondo a granada de volta no peito.
+pt	Hints	HINTS_131	Prime {ReloadWeapon} para soltar o carregador, tira um novo da anca com a outra mão e coloca-o. Se a arma estava vazia, puxa a alavanca de armar.
+pt	Hints	HINTS_147	Para trocar de arma, larga a que tens na mão e tira a outra do teu corpo: a espingarda do peito, a pistola da anca.
+pt	Tutorial	TUTORIAL_009	Protege-te, tira o detonador do peito com a mão livre e prime o gatilho. Depois, passa pela porta.
+pt	Tutorial	TUTORIAL_012	Tira o equipamento do peito com a mão livre e avança para a área assinalada.
+pt	Tutorial	TUTORIAL_025	Tira uma granada do peito com a mão livre.
+pt	Tutorial	TUTORIAL_026	Tira o equipamento do peito com a mão livre.
+pt	Tutorial	TUTORIAL_031	Prime {ReloadWeapon} para soltar o carregador, tira um novo da anca com a outra mão e coloca-o. Se a arma estava vazia, puxa a alavanca de armar.
+pt	Tutorial	TUTORIAL_032	Prime {ReloadWeapon} para soltar o carregador, tira um novo da anca com a outra mão e coloca-o. Se a arma estava vazia, puxa a alavanca de armar.
+pt	Tutorial	TUTORIAL_037	Balança o braço e abre a mão para lançar a granada através de cada uma das aberturas.
+pt	Tutorial	TUTORIAL_038	Balança o braço e abre a mão para lançar a granada através de cada uma das janelas.
+pt	Tutorial	TUTORIAL_039	Abre a mão para colocar o equipamento no local.
+pt	Tutorial	TUTORIAL_043	Larga a tua arma e tira a outra do teu corpo para continuar: a espingarda está no peito, a pistola na anca.
+pt	Tutorial	TUTORIAL_044	Larga a tua arma e tira a outra do teu corpo para continuar: a espingarda está no peito, a pistola na anca.
+pt	Tutorial	TUTORIAL_047	Tira a outra arma do teu corpo.
+pt	Tutorial	TUTORIAL_056	Quando o Marcador ficar Verde, abre a mão para colocar a mina.
+pt-BR	name	Down	PARA BAIXO
+pt-BR	name	Left	PARA A ESQUERDA
+pt-BR	name	LeftGrip	PEGADA ESQUERDA
+pt-BR	name	LeftStick	DIRECIONAL ESQUERDO
+pt-BR	name	LeftTrigger	GATILHO ESQUERDO
+pt-BR	name	Menu	MENU
+pt-BR	name	Right	PARA A DIREITA
+pt-BR	name	RightGrip	PEGADA DIREITA
+pt-BR	name	RightStick	DIRECIONAL DIREITO
+pt-BR	name	RightTrigger	GATILHO DIREITO
+pt-BR	name	Up	PARA CIMA
+pt-BR	Hints	HINTS_050	Aperte {ReloadWeapon} para soltar o carregador, pegue um novo no quadril com a outra mão e encaixe-o. Se a arma estava vazia, puxe a alavanca.
+pt-BR	Hints	HINTS_061	Para trocar de arma, solte a que está na mão e pegue a outra do seu corpo: o fuzil do peito, a pistola do quadril.
+pt-BR	Hints	HINTS_112	Você pode cancelar um lançamento de granada colocando a granada de volta no peito.
+pt-BR	Hints	HINTS_131	Aperte {ReloadWeapon} para soltar o carregador, pegue um novo no quadril com a outra mão e encaixe-o. Se a arma estava vazia, puxe a alavanca.
+pt-BR	Hints	HINTS_147	Para trocar de arma, solte a que está na mão e pegue a outra do seu corpo: o fuzil do peito, a pistola do quadril.
+pt-BR	Tutorial	TUTORIAL_009	Proteja-se, pegue o detonador do peito com a mão livre e aperte o gatilho. Depois, passe pela porta.
+pt-BR	Tutorial	TUTORIAL_012	Pegue o equipamento do peito com a mão livre e vá até a área destacada.
+pt-BR	Tutorial	TUTORIAL_025	Pegue uma granada do peito com a mão livre.
+pt-BR	Tutorial	TUTORIAL_026	Pegue o equipamento do peito com a mão livre.
+pt-BR	Tutorial	TUTORIAL_031	Aperte {ReloadWeapon} para soltar o carregador, pegue um novo no quadril com a outra mão e encaixe-o. Se a arma estava vazia, puxe a alavanca.
+pt-BR	Tutorial	TUTORIAL_032	Aperte {ReloadWeapon} para soltar o carregador, pegue um novo no quadril com a outra mão e encaixe-o. Se a arma estava vazia, puxe a alavanca.
+pt-BR	Tutorial	TUTORIAL_037	Balance o braço e abra a mão para lançar a granada por cada abertura.
+pt-BR	Tutorial	TUTORIAL_038	Balance o braço e abra a mão para lançar a granada por cada janela.
+pt-BR	Tutorial	TUTORIAL_039	Abra a mão para plantar o equipamento no local.
+pt-BR	Tutorial	TUTORIAL_043	Solte sua arma e pegue a outra do seu corpo para continuar: o fuzil está no peito, a pistola no quadril.
+pt-BR	Tutorial	TUTORIAL_044	Solte sua arma e pegue a outra do seu corpo para continuar: o fuzil está no peito, a pistola no quadril.
+pt-BR	Tutorial	TUTORIAL_047	Pegue a outra arma do seu corpo.
+pt-BR	Tutorial	TUTORIAL_056	Quando o Marcador ficar verde, abra a mão para plantar a mina.
+ru	name	Down	ВНИЗ
+ru	name	Left	ВЛЕВО
+ru	name	LeftGrip	ЛЕВЫЙ ЗАХВАТ
+ru	name	LeftStick	ЛЕВЫЙ ДЖОЙСТИК
+ru	name	LeftTrigger	ЛЕВЫЙ КУРОК
+ru	name	Menu	МЕНЮ
+ru	name	Right	ВПРАВО
+ru	name	RightGrip	ПРАВЫЙ ЗАХВАТ
+ru	name	RightStick	ПРАВЫЙ ДЖОЙСТИК
+ru	name	RightTrigger	ПРАВЫЙ КУРОК
+ru	name	Up	ВВЕРХ
+ru	Hints	HINTS_050	Нажмите {ReloadWeapon}, чтобы сбросить магазин, другой рукой возьмите новый с бедра и вставьте его. Если оружие было пустым, передерните затвор.
+ru	Hints	HINTS_061	Чтобы сменить оружие, отпустите то, что в руке, и возьмите другое со своего тела: винтовку с груди, пистолет с бедра.
+ru	Hints	HINTS_112	Бросок гранаты можно отменить, положив гранату обратно на грудь.
+ru	Hints	HINTS_131	Нажмите {ReloadWeapon}, чтобы сбросить магазин, другой рукой возьмите новый с бедра и вставьте его. Если оружие было пустым, передерните затвор.
+ru	Hints	HINTS_147	Чтобы сменить оружие, отпустите то, что в руке, и возьмите другое со своего тела: винтовку с груди, пистолет с бедра.
+ru	Tutorial	TUTORIAL_009	Спрячьтесь в укрытие, свободной рукой возьмите детонатор с груди и нажмите на спуск, затем пройдите через дверь.
+ru	Tutorial	TUTORIAL_012	Свободной рукой возьмите снаряжение с груди и перейдите к подсвеченной зоне.
+ru	Tutorial	TUTORIAL_025	Свободной рукой возьмите гранату с груди.
+ru	Tutorial	TUTORIAL_026	Свободной рукой возьмите снаряжение с груди.
+ru	Tutorial	TUTORIAL_031	Нажмите {ReloadWeapon}, чтобы сбросить магазин, другой рукой возьмите новый с бедра и вставьте его. Если оружие было пустым, передерните затвор.
+ru	Tutorial	TUTORIAL_032	Нажмите {ReloadWeapon}, чтобы сбросить магазин, другой рукой возьмите новый с бедра и вставьте его. Если оружие было пустым, передерните затвор.
+ru	Tutorial	TUTORIAL_037	Замахнитесь и разожмите руку, чтобы бросить гранату в отверстие. Попадите в каждое.
+ru	Tutorial	TUTORIAL_038	Замахнитесь и разожмите руку, чтобы бросить гранату в окно. Попадите в каждое.
+ru	Tutorial	TUTORIAL_039	Разожмите руку, чтобы разместить выбранный предмет.
+ru	Tutorial	TUTORIAL_043	Отпустите оружие и возьмите другое со своего тела, чтобы продолжить: винтовка на груди, пистолет на бедре.
+ru	Tutorial	TUTORIAL_044	Отпустите оружие и возьмите другое со своего тела, чтобы продолжить: винтовка на груди, пистолет на бедре.
+ru	Tutorial	TUTORIAL_047	Возьмите другое оружие со своего тела.
+ru	Tutorial	TUTORIAL_056	Когда указатель станет зеленым, разожмите руку, чтобы установить мину.
+zh-Hant	name	Down	向下
+zh-Hant	name	Left	向左
+zh-Hant	name	LeftGrip	左握把
+zh-Hant	name	LeftStick	左操作桿
+zh-Hant	name	LeftTrigger	左扳機
+zh-Hant	name	Menu	選單
+zh-Hant	name	Right	向右
+zh-Hant	name	RightGrip	右握把
+zh-Hant	name	RightStick	右操作桿
+zh-Hant	name	RightTrigger	右扳機
+zh-Hant	name	Up	向上
+zh-Hant	Hints	HINTS_050	按下 {ReloadWeapon} 卸下彈匣，用另一隻手從腰側取出新彈匣並裝上。如果槍已打空，再拉動槍機拉柄。
+zh-Hant	Hints	HINTS_061	要更換武器，放開手中的武器，再從身上取出另一把：步槍從胸前，手槍從腰側。
+zh-Hant	Hints	HINTS_112	將手榴彈放回胸前，即可取消投擲。
+zh-Hant	Hints	HINTS_131	按下 {ReloadWeapon} 卸下彈匣，用另一隻手從腰側取出新彈匣並裝上。如果槍已打空，再拉動槍機拉柄。
+zh-Hant	Hints	HINTS_147	要更換武器，放開手中的武器，再從身上取出另一把：步槍從胸前，手槍從腰側。
+zh-Hant	Tutorial	TUTORIAL_009	躲到掩體後方，用空著的手從胸前取下引爆器並扣下扳機，然後穿過門。
+zh-Hant	Tutorial	TUTORIAL_012	用空著的手從胸前取下裝備，並移動到標示區域
+zh-Hant	Tutorial	TUTORIAL_025	用空著的手從胸前取下手榴彈。
+zh-Hant	Tutorial	TUTORIAL_026	用空著的手從胸前取下裝備。
+zh-Hant	Tutorial	TUTORIAL_031	按下 {ReloadWeapon} 卸下彈匣，用另一隻手從腰側取出新彈匣並裝上。如果槍已打空，再拉動槍機拉柄。
+zh-Hant	Tutorial	TUTORIAL_032	按下 {ReloadWeapon} 卸下彈匣，用另一隻手從腰側取出新彈匣並裝上。如果槍已打空，再拉動槍機拉柄。
+zh-Hant	Tutorial	TUTORIAL_037	揮動手臂並張開手，將手榴彈扔進每個空隙。
+zh-Hant	Tutorial	TUTORIAL_038	揮動手臂並張開手，將手榴彈扔進每扇窗戶。
+zh-Hant	Tutorial	TUTORIAL_039	張開手即可將裝備裝設在指定位置。
+zh-Hant	Tutorial	TUTORIAL_043	放開武器，從身上取出另一把武器以繼續：步槍在胸前，手槍在腰側。
+zh-Hant	Tutorial	TUTORIAL_044	放開武器，從身上取出另一把武器以繼續：步槍在胸前，手槍在腰側。
+zh-Hant	Tutorial	TUTORIAL_047	從身上取出另一把武器。
+zh-Hant	Tutorial	TUTORIAL_056	當標記變成綠色時，張開手即可裝設地雷。

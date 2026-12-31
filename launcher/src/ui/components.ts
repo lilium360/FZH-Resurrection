@@ -35,12 +35,10 @@ export function lab(v: string, k?: SettingKey): string {
   if (k === "gameLanguage") return t(`gameLang.${v}`);
   if ((k === "shadowQuality" || k === "ambientOcclusion" || k === "reflections") && v === "0") return t("option.off");
   if (k === "effects" && v === "default") return t("option.effectsNormal");
-  if (k === "dpadShift") return t(`dpadShift.${v}`);
   if (k === "fovSource") return t(`fovSource.${v}`);
   if (k === "walkDirection") return t(`walkDirection.${v}`);
   if (k === "gunHand") return t(`gunHand.${v}`);
   if (k === "walkStick") return t(`walkStick.${v}`);
-  if (k?.startsWith("bind") && v !== "none") return t(`input.${v}`);
   return has(`option.${v}`) ? t(`option.${v}`) : v;
 }
 

@@ -140,24 +140,12 @@
     },
     "mods": {
       "title": "Mod",
-      "subtitle": "Modifiche facoltative al gioco. Tutte spente all'inizio.",
-      "comfort": "Comfort",
-      "interface": "Interfaccia",
-      "vrControls": "Controlli VR",
-      "needsFullVr": "Questa opzione richiede i controlli VR completi."
+      "subtitle": "Modifiche facoltative al gioco."
     },
     "gamepad": {
         "title": "Controller",
-        "subtitle": "Configura qui i tuoi controller: la posizione del fucile nella mano e la funzione di ogni tasto.",
-        "calibration": "Calibrazione dell'impugnatura",
+        "subtitle": "Scegli come giochi, guarda che cosa fa ogni comando e regola il fucile nella mano.",
         "reset": "Reimposta",
-        "movement": "Movimento",
-        "bindings": "Mappa dei tasti",
-        "bindingsNote": "Quale tasto dei tuoi controller preme ciascun pulsante PlayStation del gioco. Vale dal prossimo avvio.",
-        "bindingsReset": "Ripristina predefiniti",
-        "duplicate": "Due pulsanti del gioco usano lo stesso tasto: premendolo partono entrambi.",
-        "unbound": "Un pulsante del gioco impostato su Nessuno non si può premere in partita.",
-        "calibrationLive": "A gioco avviato, Salva sposta il fucile subito. Oppure tieni premute entrambe le levette nel visore per regolarlo lì.",
         "map": {
           "yourControllers": "I tuoi controller",
           "hover": "Passa sopra un comando per trovarlo sul controller.",
@@ -165,6 +153,7 @@
           "freeHand": "Mano libera",
           "gunHandSide": "Mano dell'arma: {side}",
           "freeHandSide": "Mano libera: {side}",
+          "gear": "Ricarica ed esplosivi",
           "bothHands": "Tutti e due i controller",
           "watching": "Da morto e in Eagle Eye",
           "side": {
@@ -179,19 +168,14 @@
             "trigger": "Grilletto",
             "grip": "Grip",
             "gripChest": "Grip sul petto",
+            "gripHip": "Grip al fianco",
+            "gripTrigger": "Grip, poi grilletto",
             "stick": "Levetta",
             "stickClick": "Levetta, clic",
             "menu": "Menu",
             "bothClick": "Due levette, clic",
             "bothHold": "Due levette, 1 secondo",
             "hold": "{open}, mezzo secondo"
-          },
-          "playstation": {
-            "square": "Quadrato",
-            "cross": "Croce",
-            "circle": "Cerchio",
-            "triangle": "Triangolo",
-            "arrows": "Frecce"
           },
           "does": {
             "hold": {
@@ -237,6 +221,18 @@
               "label": "Arma sottocanna, detonatore",
               "note": "Con la mano sull'impugnatura anteriore o sul detonatore"
             },
+            "shells": {
+              "label": "Ricarica un fucile a pompa",
+              "note": "Prendi una cartuccia dal fianco della mano libera e avvicinala sotto il fucile: ne basta una per riempirlo. Se era vuoto, tira la pompa"
+            },
+            "rack": {
+              "label": "Tira la leva, il carrello o la pompa",
+              "note": "In qualsiasi momento, tranne sui revolver. Se c'è un colpo in canna, esce e torna nella scorta"
+            },
+            "phone": {
+              "label": "Fai esplodere il C4",
+              "note": "Dopo averlo piazzato, prendi il telefono nello stesso punto del petto e premi il grilletto di quella mano"
+            },
             "nextWeapon": {
               "label": "Arma successiva"
             },
@@ -255,10 +251,6 @@
             "resetView": {
               "label": "Azzera la vista",
               "note": "Premi e rilascia subito: riporta davanti a te la vista e l'equipaggiamento"
-            },
-            "resetViewPlain": {
-              "label": "Azzera la vista",
-              "note": "Premi e rilascia subito: riporta la vista davanti a te"
             },
             "calibrate": {
               "label": "Calibrazione del fucile",
@@ -442,18 +434,6 @@
     "gripPitch": { "label": "Inclinazione: su", "note": "Inclina la canna verso l'alto. Con valori negativi verso il basso." },
     "gripYaw": { "label": "Inclinazione: destra", "note": "Gira la canna verso destra. Con valori negativi verso sinistra." },
     "gripRoll": { "label": "Inclinazione: rollio", "note": "Ruota il fucile in senso orario. Con valori negativi in senso antiorario." },
-    "bindCross": { "label": "✕ Croce", "note": "Interagisci. Conferma nei menu." },
-    "bindCircle": { "label": "○ Cerchio", "note": "Accovacciati. Annulla nei menu, esci dalla telecamera da spettatore." },
-    "bindSquare": { "label": "□ Quadrato", "note": "Ricarica." },
-    "bindTriangle": { "label": "△ Triangolo", "note": "Cambia arma." },
-    "bindL1": { "label": "L1", "note": "Equipaggiamento primario." },
-    "bindR1": { "label": "R1", "note": "Scorri il tablet da polso." },
-    "bindL2": { "label": "L2", "note": "Equipaggiamento secondario." },
-    "bindR2": { "label": "R2", "note": "Spara." },
-    "bindL3": { "label": "L3", "note": "Scatto." },
-    "bindR3": { "label": "R3", "note": "Corpo a corpo." },
-    "bindOptions": { "label": "OPTIONS", "note": "Menu di pausa." },
-    "dpadShift": { "label": "Frecce direzionali", "note": "Tieni premuto questo tasto e spingi la levetta destra per gli accessori dell'arma; da abbattuto, per le telecamere. Una pressione breve da sola fa ancora ciò a cui quel tasto è assegnato." },
     "gunHand": { "label": "Mano dell'arma", "note": "La mano che tiene l'arma. Sinistra rispecchia i tasti e il gioco diventa per mancini. Vale dal prossimo avvio." },
     "walkStick": { "label": "Levetta per camminare", "note": "La levetta con cui cammini e corri, qualunque mano tenga l'arma; l'altra ruota la visuale. Vale dal prossimo avvio del gioco." },
     "walkDirection": { "label": "Direzione di camminata", "note": "Con Arma cammini dove punta l'arma, come nel gioco originale; con Testa cammini dove guardi. Vale dal prossimo avvio del gioco." },
@@ -476,9 +456,6 @@
     "anisotropicFiltering": { "label": "Filtro anisotropico", "note": "Mantiene nitide le superfici inclinate." },
     "antialiasing": { "label": "Antialiasing", "note": "TAA smussa di più ma ammorbidisce l'immagine: alza la Nitidezza per compensare. MSAA resta nitido, con un effetto leggero." },
     "fpsCounter": { "label": "Contatore FPS", "note": "Fotogrammi al secondo, mostrato nella finestra di gioco." },
-    "modFreeTurn": { "label": "Disattiva l'avviso FACE CAMERA", "note": "Toglie la scritta FACE CAMERA con le frecce, che copre la visuale quando ti giri di spalle. Vale dal prossimo avvio del gioco." },
-    "modControllerIcons": { "label": "Icone dei tasti del controller", "note": "Il gioco mostra i tasti dei tuoi controller, come impostati nella mappa dei tasti (o secondo lo schema fisso dei controlli VR completi), al posto di quelli PlayStation. Il tutorial mantiene le immagini PlayStation. Vale dal prossimo avvio del gioco." },
-    "modManualReload": { "label": "Controlli VR completi", "note": "Le mani fanno tutto: ricarichi, prendi armi ed equipaggiamento dal corpo. I tasti seguono uno schema fisso mostrato nella schermata Controller. Vale dal prossimo avvio." },
     "modHandsOnly": { "label": "Solo mani ed equipaggiamento", "note": "Il tuo corpo scompare dalla tua vista; mani, armi ed equipaggiamento restano. Gli altri giocatori ti vedono per intero. Vale dal prossimo avvio." },
     "checkUpdates": { "label": "Cerca aggiornamenti", "note": "Attivo: il launcher cerca una nuova versione all'avvio. Spento: non la cerca mai." },
     "frameStats": { "label": "Diagnostica fotogrammi", "note": "Registra i tempi dei fotogrammi per la diagnosi." },
@@ -568,8 +545,6 @@
 
   "server": { "official": "server della community", "private": "server privato {address}" },
 
-  "input": { "a": "A destro", "b": "B destro", "x": "X sinistro", "y": "Y sinistro", "lgrip": "Grip sinistro", "rgrip": "Grip destro", "ltrigger": "Grilletto sinistro", "rtrigger": "Grilletto destro", "lstick": "Levetta sinistra premuta", "rstick": "Levetta destra premuta", "menu": "Menu sinistro" },
-  "dpadShift": { "rgrip": "Grip destro + levetta destra", "lgrip": "Grip sinistro + levetta destra", "menu": "Menu sinistro + levetta destra", "rstick": "Levetta destra premuta + direzione" },
   "walkDirection": { "weapon": "Arma", "head": "Testa" },
   "gunHand": { "right": "Destra", "left": "Sinistra" },
   "walkStick": { "left": "Sinistra", "right": "Destra" },
@@ -679,6 +654,7 @@
       "linkedSeparate": "Gioco base e aggiornamento collegati. Nessun file copiato.",
       "linkedMerged": "Cartella di gioco collegata. Nessun file copiato.",
       "modPakWritten": "Mod pak scritto ({size})",
+      "textsLeft": "Mod pak: testi rimasti come nel gioco: {list}",
       "patchesInstalled": "Patch dell'emulatore installate ({names})",
       "gameReady": "Gioco pronto",
       "prepareFailed": "Preparazione non riuscita: {reason}",
@@ -925,7 +901,6 @@
     "shadersFailed": "Preparazione degli shader non riuscita: {reason}",
     "shadersSkipped": "Preparazione degli shader non riuscita due volte: GIOCA avvia il gioco senza. {reason}",
     "calibrationReset": "Calibrazione reimpostata — salva per confermare",
-    "bindingsReset": "Mappa dei tasti ripristinata — salva per confermare",
     "hostingStarted": "Hosting avviato su questo PC",
     "hostingStopped": "Hosting fermato",
     "savePrivateFirst": "Prima salva l'indirizzo del server",

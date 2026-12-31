@@ -1,4 +1,4 @@
-import { esc, row, btnRow } from "./components";
+import { esc, row } from "./components";
 import { has, t, th } from "../i18n";
 import { I } from "./icons";
 import { GRIP, GRIP_KEYS } from "./meta";
@@ -7,20 +7,19 @@ import { S } from "./state";
 /** The gun hand's controller (`g`) and the free hand's (`f`). */
 type Hand = "g" | "f";
 type Part = "trigger" | "grip" | "upper" | "lower" | "stick" | "menu";
-/** The part it is on, the key as shown, what it does (`map.does`), the PlayStation button the game gets, as text. */
-type Line = [part: Part, key: string, does: string, ps?: string];
+/** The part it is on, the key as shown, what it does (`map.does`). */
+type Line = [part: Part, key: string, does: string];
 
 const control = (k: string, more = "", params = {}): string => t(`screen.gamepad.map.control.${k}`, params) + (more ? ` ${more}` : "");
-const ps = (k: string): string => t(`screen.gamepad.map.playstation.${k}`);
 
 let calibrating = false;
 export const toggleCalibration = (): boolean => (calibrating = !calibrating);
 
 function lines(name: (p: Part) => string, all: Line[], params = {}): string {
   return all
-    .map(([part, key, does, button]) => {
+    .map(([part, key, does]) => {
       const note = `screen.gamepad.map.does.${does}.note`;
-      return `<div class="b-ctl-l" data-part="${name(part)}"><kbd>${esc(key)}</kbd><div><b>${th(`screen.gamepad.map.does.${does}.label`)}</b>${has(note) ? `<small>${th(note, params)}</small>` : ""}</div>${button ? `<span class="chip">${esc(button)}</span>` : ""}</div>`;
+      return `<div class="b-ctl-l" data-part="${name(part)}"><kbd>${esc(key)}</kbd><div><b>${th(`screen.gamepad.map.does.${does}.label`)}</b>${has(note) ? `<small>${th(note, params)}</small>` : ""}</div></div>`;
     })
     .join("");
 }
@@ -59,30 +58,30 @@ function picture(leftGun: boolean): string {
 function map(leftGun: boolean, leftWalks: boolean): string {
   const [gunUp, gunLow, freeUp, freeLow] = leftGun ? ["Y", "X", "B", "A"] : ["B", "A", "Y", "X"];
   const [gunSide, freeSide] = leftGun ? ["left", "right"] : ["right", "left"];
-  const menu: Line = ["menu", control("menu"), "menu", "Options"];
+  const menu: Line = ["menu", control("menu"), "menu"];
   const gun: Line[] = [
     ["grip", control("grip"), "hold"],
-    ["trigger", control("trigger"), "fire", "R2"],
-    ["upper", gunUp, "magazine", ps("square")],
+    ["trigger", control("trigger"), "fire"],
+    ["upper", gunUp, "magazine"],
     ["lower", control("hold", "", { open: gunLow }), "invitation"],
   ];
   const free: Line[] = [
-    ["grip", control("grip"), "interact", ps("cross")],
+    ["grip", control("grip"), "interact"],
     ["grip", control("grip"), "grab"],
     ["grip", control("gripChest"), "equipment"],
-    ["trigger", control("trigger"), "underbarrel", "L1"],
-    ["upper", freeUp, "nextWeapon", ps("triangle")],
-    ["lower", freeLow, "tablet", "R1"],
+    ["trigger", control("trigger"), "underbarrel"],
+    ["upper", freeUp, "nextWeapon"],
+    ["lower", freeLow, "tablet"],
   ];
   const turning: Line[] = [
     ["stick", control("stick", "←→"), "turn"],
-    ["stick", control("stick", "↓"), "crouch", ps("circle")],
-    ["stick", control("stick", "↑"), "attachment", ps("arrows")],
-    ["stick", control("stickClick"), "melee", "R3"],
+    ["stick", control("stick", "↓"), "crouch"],
+    ["stick", control("stick", "↑"), "attachment"],
+    ["stick", control("stickClick"), "melee"],
   ];
   const walking: Line[] = [
     ["stick", control("stick"), "walk"],
-    ["stick", control("stickClick"), "sprint", "L3"],
+    ["stick", control("stickClick"), "sprint"],
   ];
   // The sticks go by the player's own choice, not by the gun hand.
   const gunWalks = leftGun === leftWalks;
@@ -91,6 +90,11 @@ function map(leftGun: boolean, leftWalks: boolean): string {
   const both: Line[] = [
     ["stick", control("bothClick"), "resetView"],
     ["stick", control("bothHold"), "calibrate"],
+  ];
+  const gear: Line[] = [
+    ["grip", control("gripHip"), "shells"],
+    ["grip", control("grip"), "rack"],
+    ["grip", control("gripTrigger"), "phone"],
   ];
   const watching: Line[] = [
     ["stick", control("stick", "←→↑"), "camera"],
@@ -105,6 +109,7 @@ function map(leftGun: boolean, leftWalks: boolean): string {
   return (
     group("g", th("screen.gamepad.map.gunHandSide", side(gunSide)), lines((p) => `g-${p}`, gun, { open: gunLow, no: gunUp })) +
     group("f", th("screen.gamepad.map.freeHandSide", side(freeSide)), lines((p) => `f-${p}`, free, chest)) +
+    group("", th("screen.gamepad.map.gear"), lines((p) => `f-${p}`, gear)) +
     group("", th("screen.gamepad.map.bothHands"), lines(() => "sticks", both)) +
     group("", th("screen.gamepad.map.watching"), lines((p) => `${p === "stick" && gunWalks ? "f" : "g"}-${p}`, watching))
   );
@@ -119,24 +124,13 @@ function calibration(): string {
   }</div>`;
 }
 
-/** The Controllers screen with the full VR controls on: their buttons are fixed. */
+/** The Controllers screen: the choices the player has, what each control does and the rifle's calibration. */
 export function fixedControls(): string {
   const leftGun = S.gunHand === "left";
   return `<div class="b-ctl"><div class="b-rows b-ctl-two">${row("gunHand")}${row("walkStick")}${row("walkDirection")}</div>
    <div class="b-rows b-ctl-map"><div class="b-ctl-side"><h6>${th("screen.gamepad.map.yourControllers")}</h6>${picture(leftGun)}<p class="b-note">${th("screen.gamepad.map.hover")}</p></div><div class="b-ctl-list">${map(leftGun, S.walkStick === "left")}</div></div>
    ${calibration()}</div>`;
 }
-
-/** What both sticks do together, for the button map of the game's own controls. */
-export const bothSticks = (): string =>
-  (
-    [
-      ["bothClick", "resetViewPlain"],
-      ["bothHold", "calibrate"],
-    ] as const
-  )
-    .map(([key, does]) => btnRow(esc(control(key)), th(`screen.gamepad.map.does.${does}.note`), `<b>${th(`screen.gamepad.map.does.${does}.label`)}</b>`))
-    .join("");
 
 /** Lights the part of the controllers under the pointer and its lines in the map, or a line's part. */
 export function lightControls(root: HTMLElement, under: Element): void {

@@ -55,6 +55,23 @@ const FLOAT_PATCHES: &[FloatPatch] = &[
     ),
 ];
 
+/// The tutorial's waits beside its phrases, which are not said in the full VR mode (the emulator
+/// leaves them out): some with the controls held still, for as long as the phrase lasted. Each is the
+/// duration of a `Delay` in the level's script.
+const TUTORIAL_WAITS: FloatPatch = (
+    "Firewall/Content/Main/Levels/Tutorial_Main/Script/L_Tutorial_Int.uexp",
+    222828,
+    &[
+        (19887, 6.0, 1.0),
+        (11674, 3.0, 0.5),
+        (13113, 3.0, 0.5),
+        (6737, 3.0, 0.5),
+        (15105, 2.0, 0.5),
+        (21244, 2.0, 0.1),
+        (17789, 3.0, 0.1),
+    ],
+);
+
 /// A `.uexp`, its size, an offset, the game's bytes there and the ones that replace them.
 type BytePatch = (&'static str, usize, usize, &'static [u8], &'static [u8]);
 
@@ -237,6 +254,17 @@ fn patch_bytes(data: &[u8], size: usize, at: usize, old: &[u8], new: &[u8]) -> O
     }
     slot.copy_from_slice(new);
     Some(out)
+}
+
+/// The tutorial's level with the waits of a tutorial that says nothing; nothing when it is not the
+/// one known.
+pub fn silent_tutorial(game_pak: &Path) -> Result<Option<(String, Vec<u8>)>, String> {
+    let (name, size, values) = TUTORIAL_WAITS;
+    let mut f = File::open(game_pak).map_err(|e| format!("{}: {e}", game_pak.display()))?;
+    let entries = pak::read_index(&mut f)?;
+    let Some(entry) = entries.iter().find(|e| e.name == name) else { return Ok(None) };
+    let data = pak::entry_data(&mut f, entry)?;
+    Ok(patch_floats(&data, size, values).map(|patched| (name.to_string(), patched)))
 }
 
 /// The files the mod pak gets: each fixed blueprint's `.uasset` and each patched `.uexp`. A file
@@ -443,5 +471,20 @@ mod tests {
             assert!(!table.iter().any(|(t, _)| t.contains("T_Equipment_MineProximity")));
             assert_eq!(i32_at(data, l.offsets[0].0).unwrap() as usize, data.len());
         }
+    }
+
+    /// On a real dump: set FZH_MOD_GAME_PAK, then `cargo test --lib live_silent_tutorial -- --ignored`
+    #[test]
+    #[ignore]
+    fn live_silent_tutorial() {
+        let game_pak = std::path::PathBuf::from(std::env::var("FZH_MOD_GAME_PAK").expect("set FZH_MOD_GAME_PAK"));
+        let (name, patched) = silent_tutorial(&game_pak).unwrap().expect("the level is the one known");
+        let mut f = File::open(&game_pak).unwrap();
+        let index = pak::read_index(&mut f).unwrap();
+        let original = pak::entry_data(&mut f, index.iter().find(|e| e.name == name).unwrap()).unwrap();
+        let changed: Vec<usize> = (0..original.len()).filter(|&i| original[i] != patched[i]).collect();
+        assert!(changed.iter().all(|i| TUTORIAL_WAITS.2.iter().any(|(at, ..)| (*at..at + 4).contains(i))));
+        // Each is a float constant of the script (EX_FloatConst).
+        assert!(TUTORIAL_WAITS.2.iter().all(|(at, ..)| original[at - 1] == 0x1e));
     }
 }

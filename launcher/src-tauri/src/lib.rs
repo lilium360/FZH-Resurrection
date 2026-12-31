@@ -29,6 +29,7 @@ mod sfo;
 pub mod shadnet;
 mod single;
 mod store;
+mod texts;
 mod update;
 pub mod users;
 pub mod vault;
