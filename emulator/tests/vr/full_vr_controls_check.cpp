@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "core/vr/full_vr_controls.h"
@@ -922,6 +923,81 @@ void FrontGripBeforeInteract() {
     CHECK(Has(m.Update(1.4, in, game, hands), L1));
 }
 
+// With the gun's shape known, what the palm touches says what a squeeze takes, not the distances.
+void ThePieceUnderThePalm() {
+    const auto squeeze = [](const Hands& hands, Game game = Alive()) {
+        Mapper m;
+        Controls in;
+        in.other_grip = 1.0f;
+        game.interact_told = true;
+        const Output out = m.Update(0.0, in, game, hands);
+        return std::pair{out, m.OtherWhy()};
+    };
+    Hands hands;
+    hands.other_front_distance = 0.2f;
+    hands.other_magazine_distance = 0.05f;
+    hands.other_on_gun = true;
+    hands.other_piece = Piece::Front;
+    CHECK(squeeze(hands).first.front_grip);
+    hands.other_front_distance = 0.02f;
+    hands.other_piece = Piece::Magazine;
+    CHECK(!squeeze(hands).first.front_grip && squeeze(hands).second == Why::Magazine);
+    // On the gun with nothing to do there: nothing at all.
+    hands.other_piece = Piece::None;
+    CHECK(squeeze(hands).first.buttons == 0 && squeeze(hands).second == Why::OnTheGun);
+    hands.other_on_gun = false;
+    CHECK(Has(squeeze(hands).first, Cross));
+    // Ammunition is wanted: a hand on the handguard still holds the gun, one near it does not.
+    hands.other_busy = true;
+    hands.other_on_gun = true;
+    hands.other_piece = Piece::Front;
+    CHECK(squeeze(hands).second == Why::Reload);
+    hands.other_front_sure = true;
+    CHECK(squeeze(hands).first.front_grip);
+    hands.other_committed = true;
+    CHECK(squeeze(hands).second == Why::Reload);
+}
+
+void ThePlaceUnderEitherHand() {
+    Body body;
+    body.neck = {0.0f, 1.5f, 0.0f};
+    const Vec3 place = body.At(BodyPlaces::Slots[1]);
+    const auto off = [&](float away) { return Plus(place, Vec3{0.0f, away, 0.0f}); };
+    const auto slot = [&](float drawn, float real, bool ammunition = false, int was = -1) {
+        return BodyPlaces::FreeHandSlot(off(drawn), off(real), body, was, std::nullopt, ammunition);
+    };
+    // Not looking, the hand itself is at the place and the drawn one behind it; looking, the other
+    // way round.
+    CHECK(slot(0.25f, 0.05f) == 1 && slot(0.05f, 0.25f) == 1);
+    CHECK(slot(0.20f, 0.20f) == -1 && slot(0.20f, 0.20f, false, 1) == 1);
+    // With the magazine out, a hand on its way to a fresh one takes no grenade.
+    CHECK(slot(0.15f, 0.15f, true) == -1 && slot(0.05f, 0.15f, true) == 1);
+}
+
+void WhatIsLetGoWhereItWasTakenGoesBack() {
+    Body body;
+    body.neck = {0.2f, 1.5f, -0.1f};
+    body.forward = {0.6f, 0.0f, -0.8f};
+    body.side = {0.8f, 0.0f, 0.6f};
+    const Vec3 local{0.1f, -0.2f, 0.3f};
+    CHECK(Distance(body.Local(body.At(local)), local) < 1e-5f);
+    const Vec3 slot = BodyPlaces::Slots[0];
+    // Taken 17 cm from the place: let go there it goes back, though the place is further than that.
+    const Vec3 taken{slot.x, slot.y - 0.17f, slot.z};
+    const auto back = [&](const Vec3& at, bool known) {
+        return BodyPlaces::PutsBack(body.At(at), body, 0,
+                                    known ? std::optional<Vec3>{taken} : std::nullopt);
+    };
+    CHECK(back(taken, true) && !back(taken, false) && back(slot, true));
+    CHECK(!back({slot.x, slot.y, slot.z + 0.35f}, true));
+    // The player has turned meanwhile: it is still by the body.
+    const Vec3 before = body.At(taken);
+    body.forward = {0.0f, 0.0f, -1.0f};
+    body.side = {1.0f, 0.0f, 0.0f};
+    CHECK(BodyPlaces::PutsBack(body.At(taken), body, 0, taken));
+    CHECK(!BodyPlaces::PutsBack(before, body, 0, taken) || Distance(before, body.At(taken)) <= 0.12f);
+}
+
 void GunHandTakesEquipmentWhileSlung() {
     Mapper m;
     Controls in;
@@ -1228,6 +1304,9 @@ int FullVrControlsChecks() {
     SlotsHoldTheHandALittleFurther();
     FreeHandTakesEquipmentWithTheRifleHeld();
     FrontGripBeforeInteract();
+    ThePieceUnderThePalm();
+    ThePlaceUnderEitherHand();
+    WhatIsLetGoWhereItWasTakenGoesBack();
     GunHandTakesEquipmentWhileSlung();
     WhyANothingSqueeze();
     FrontGripStretch();

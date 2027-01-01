@@ -15,8 +15,8 @@ python tools/modpak.py mod --ini-dir launcher/src-tauri/tests/fixtures/pak-src -
 
 The controller icons of the mod pak are checked against a real dump by hand: with
 `FZH_MOD_GAME_PAK` set to the dump's `firewall-ps4.pak` and `FZH_MOD_OUT` to a file,
-`cargo test --lib live_icons -- --ignored` writes the mod pak with the icons of the default button
-map (`FZH_MOD_ICONS` for another). `python tools/controller-icons.py --sheet <png>` redraws the icons
+`cargo test --lib live_icons -- --ignored` writes the mod pak with the icons of the full VR
+mode's layout (`FZH_MOD_ICONS` for another). `python tools/controller-icons.py --sheet <png>` redraws the icons
 and shows them all in one picture; commit the `controller-icons.bin` it writes.
 
 The tests of the emulator's network core (sockets, the P2P transport and its relays, the wire

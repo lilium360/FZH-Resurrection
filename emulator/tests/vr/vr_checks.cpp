@@ -11,6 +11,10 @@ int ManualReloadChecks();
 int TwoHandAimChecks();
 int PadGripChecks();
 int GripPanelChecks();
+int GunTouchChecks();
+int PumpGestureChecks();
+int FrontPullChecks();
+int HintCardsChecks();
 
 int main() {
     const int title_fov = TitleFovChecks();
@@ -20,6 +24,10 @@ int main() {
     const int two_hand_aim = TwoHandAimChecks();
     const int pad_grip = PadGripChecks();
     const int grip_panel = GripPanelChecks();
+    const int gun_touch = GunTouchChecks();
+    const int pump_gesture = PumpGestureChecks();
+    const int front_pull = FrontPullChecks();
+    const int hint_cards = HintCardsChecks();
     return title_fov | move_direction | full_vr | manual_reload | two_hand_aim | pad_grip |
-           grip_panel;
+           grip_panel | gun_touch | pump_gesture | front_pull | hint_cards;
 }

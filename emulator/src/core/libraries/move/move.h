@@ -3,11 +3,14 @@
 
 #pragma once
 
+#include <array>
 #include <cstdio>
+#include <optional>
 #include "common/types.h"
 #include "core/libraries/system/userservice.h"
 #include "core/vr/full_vr_controls.h"
 #include "core/vr/gun_sounds.h"
+#include "core/vr/gun_touch.h"
 
 namespace Core::Loader {
 class SymbolsResolver;
@@ -78,7 +81,8 @@ void SetEquipmentHeld(bool held, int slot = -1, bool gun_hand = false);
 void SetDetonatorHeld(int slot, bool gun_hand);
 /// The full VR mode's controls have the free hand on the gun's front grip (FullVr::Mapper): the
 /// free arm draws it there.
-void SetFrontGripTaken(bool taken);
+/// `only`: nothing else may put it there (the controls know what the hand touches).
+void SetFrontGripTaken(bool taken, bool only = false);
 /// How far each controller's grip is squeezed (0 to 1), the free hand's and the gun hand's: the
 /// drawn hands close as they do and open when let go.
 void SetHandSqueeze(float free_hand, float gun_hand);
@@ -128,18 +132,68 @@ enum class MagazineEvent : int {
     Insert = 4, // pushed into the gun
     Return = 5, // the one pulled out pushed back in (keeps its rounds)
     Rack = 6,   // the charging handle / slide pulled: a round in the chamber
+    Eject = 7,  // the same with one already there: that round comes out, back to the reserve
 };
 void SendMagazineEvent(MagazineEvent event);
 
 /// A magazine went into a gun with an empty chamber: it fires once racked (Rack event).
 bool NeedsRack();
 
-/// While a rack is wanted: where the gun's own charging handle / slide is, and the way it is
+/// How far back the hand has the gun's handle, slide or pump, metres (0: it is home): the part is
+/// drawn there, for this player only.
+void SetHandlePull(float metres);
+/// The held revolver's cylinder is drawn swung out.
+void SetCylinderOpen(bool open);
+
+/// The gun in the hand can be racked though it waits for nothing: it has its magazine, or its shells,
+/// and a part that moves (no revolver).
+bool CanRack();
+
+/// Where the gun's own charging handle / slide is, and the way it is
 /// pulled (unit, towards the gun's back), from the gun controller in its own axes (metres).
 /// False when not known.
 bool RackPartSpot(float out[3], float axis[3]);
 /// Where the held gun's magazine is, from the gun controller in its own axes (metres), if known.
 bool MagazineSpot(float out[3]);
+/// The free hand and the gun in the hand as the game last drew them, for the piece the palm touches
+/// (Core::Vr::FullVr::FindTouch).
+struct HandOnGun {
+    const Core::Vr::FullVr::GunShape* gun{};
+    /// The middle of the palm, in the gun's own axes (cm, see GunShape).
+    Core::Vr::Vec3 palm;
+    /// Where the palm is with the hand where the game holds the gun.
+    std::optional<Core::Vr::Vec3> support;
+    /// The gun as the player sees it, from the head and not from the controller (the game draws it
+    /// 16-18 cm off that), in the axes of the headset's space: its grip from the eyes (metres), and
+    /// where a centimetre along its X, Y and Z goes.
+    Core::Vr::Vec3 grip;
+    std::array<Core::Vr::Vec3, 3> axes;
+    /// The rounds it would fire, and all it has left.
+    s32 rounds{};
+    s32 reserve{};
+};
+/// Nothing when not known lately, or the gun is none whose shape is known.
+std::optional<HandOnGun> FreeHandOnGun();
+/// From the wrist of the drawn free hand to the middle of its palm, in the headset's space
+/// (metres), if known lately.
+std::optional<Core::Vr::Vec3> FreePalmFromWrist();
+/// The tutorial's lesson, by the phrase it would have said: 1 for WE_VO_FATHER_TUTORIAL_001_Spawn
+/// (or MOTHER's), 0 when none has begun in this map. `count` goes up with every phrase.
+struct TutorialPhrase {
+    s32 number{};
+    u32 count{};
+};
+TutorialPhrase LastTutorialPhrase();
+/// The map is the tutorial's.
+bool InTutorial();
+/// In the tutorial: the charge held out is on the door it is wanted on.
+bool ChargeOnTutorialDoor();
+/// A reload by hand is done: the tutorial's lesson on it, which looks for the game's own, is told so.
+void TellReloadByHand();
+
+/// Some of the character's two pieces of equipment is still on the chest.
+bool EquipmentOnChest();
+
 /// How far the free hand is from the gun's magazine (metres, -1 unknown): nearer it than the
 /// front grip, the hand does not take the grip.
 void SetHandToMagazine(float metres);

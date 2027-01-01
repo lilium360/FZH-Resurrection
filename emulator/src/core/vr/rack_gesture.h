@@ -91,7 +91,10 @@ public:
 
     /// `wanted`: a rack is needed; `hand`: the free hand in the gun hand's frame, if seen;
     /// `grip`: how far its grip is squeezed, 0 to 1 (0 when the squeeze is something else's).
-    Result Update(double now, bool wanted, const std::optional<Vec3>& hand, float grip) {
+    /// `at_handle`: whether the hand is where it takes hold, by what its palm touches; by how far
+    /// it is from the travel if not told.
+    Result Update(double now, bool wanted, const std::optional<Vec3>& hand, float grip,
+                  std::optional<bool> at_handle = std::nullopt) {
         Result out;
         const bool squeezed = squeeze_was ? grip >= settings.open : grip >= settings.squeeze;
         if (squeezed && !squeeze_was) {
@@ -102,7 +105,7 @@ public:
 
         if (!holding) {
             if (wanted && squeezed && !press_used && hand && now - pressed_at <= settings.early &&
-                InReach(*hand)) {
+                at_handle.value_or(InReach(*hand))) {
                 holding = true;
                 press_used = true;
                 done = false;

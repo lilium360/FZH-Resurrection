@@ -352,6 +352,14 @@ fn progress(app: &AppHandle, stage: &'static str, percent: u32) {
 }
 
 /// Links the folders, writes the mod pak and installs the emulator patches; the caller holds `files`.
+/// The game's sentences that keep the name of a PlayStation button.
+fn log_texts_left(app: &AppHandle, left: &[String]) {
+    if !left.is_empty() {
+        let list = left.join(", ");
+        log(app, Msg::new("log.event.textsLeft", format!("Mod pak: texts left as the game has them: {list}")).with("list", list));
+    }
+}
+
 fn prepare_files(app: &AppHandle, file: &mut LauncherFile) -> Res<()> {
     let state = app.state::<AppState>();
     let layout = &state.layout;
@@ -382,12 +390,13 @@ fn prepare_files(app: &AppHandle, file: &mut LauncherFile) -> Res<()> {
 
     progress(app, "mod", 40);
     let inputs = store::load_settings(&layout.settings_json()).pak_inputs();
-    let size = files::build_mod_pak(layout, &base, &update, &inputs)?;
+    let (size, left) = files::build_mod_pak(layout, &base, &update, &inputs)?;
+    log_texts_left(app, &left);
     file.mod_pak_inputs = Some(inputs);
     log(app, Msg::new("log.event.modPakWritten", format!("Preparing: mod pak written ({size} bytes)")).with("size", bytes(size as u64)));
 
     progress(app, "patches", 75);
-    let names = instance::install_patches(&layout.patches, &layout.user_dir(), &store::load_settings(&layout.settings_json()))?;
+    let names = instance::install_patches(&layout.patches, &layout.user_dir())?;
     log(
         app,
         Msg::new("log.event.patchesInstalled", format!("Preparing: emulator patches installed ({})", names.join(", "))).with("names", names.join(", ")),
@@ -730,7 +739,7 @@ pub(crate) fn prepare_launch(app: &AppHandle, mode: LaunchMode) -> Res<LaunchPla
     let warm = mode == LaunchMode::Warmup;
     let inputs = if warm { settings.warmup_pak_inputs() } else { settings.pak_inputs() };
     if file.mod_pak_inputs.as_ref() != Some(&inputs) || !layout.mod_pak().is_file() {
-        files::build_mod_pak(layout, &base, &update, &inputs)?;
+        log_texts_left(app, &files::build_mod_pak(layout, &base, &update, &inputs)?.1);
         file.mod_pak_inputs = Some(inputs);
         store::save_launcher(&path, &file)?;
         log(
@@ -745,7 +754,7 @@ pub(crate) fn prepare_launch(app: &AppHandle, mode: LaunchMode) -> Res<LaunchPla
     let run_settings = if warm { settings.for_warmup() } else { settings.clone() };
     let user = layout.user_dir();
     instance::apply(&user, &run_settings)?;
-    instance::install_patches(&layout.patches, &user, &run_settings)?;
+    instance::install_patches(&layout.patches, &user)?;
     // The emulator does not sign in when it only prepares the shaders.
     if mode != LaunchMode::Prepare {
         let users_json = layout.users_json();
@@ -791,7 +800,7 @@ pub(crate) fn restore_pak(app: &AppHandle) -> Res<()> {
     if file.mod_pak_inputs.as_ref() == Some(&inputs) && layout.mod_pak().is_file() {
         return Ok(());
     }
-    files::build_mod_pak(layout, &base, &update, &inputs)?;
+    log_texts_left(app, &files::build_mod_pak(layout, &base, &update, &inputs)?.1);
     file.mod_pak_inputs = Some(inputs);
     store::save_launcher(&path, &file)
 }

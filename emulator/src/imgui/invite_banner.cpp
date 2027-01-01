@@ -66,7 +66,7 @@ struct Strings {
     const char* xr_left_decline_keys = "Hold X, then Y";
     const char* xr_left_accept_keys_focused = "X";
     const char* xr_left_decline_keys_focused = "Y";
-    // Where only Menu opens it.
+    // In a title whose buttons are not known.
     const char* xr_menu_accept_keys = "Menu, then A";
     const char* xr_menu_decline_keys = "Menu, then B";
     const char* joining_before = "Joining ";

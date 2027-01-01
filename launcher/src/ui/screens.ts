@@ -28,18 +28,12 @@ import {
   updBanner,
 } from "./components";
 import logo from "../../src-tauri/icons/128x128.png";
-import { bothSticks, fixedControls } from "./controls";
+import { fixedControls } from "./controls";
 import { I } from "./icons";
-import { BIND_KEYS, GRIP_KEYS, licences, type ScreenId } from "./meta";
+import { licences, type ScreenId } from "./meta";
 import { APP, DP, F, PR, S, SAVED, UPD, app, srvName } from "./state";
 
 /** The recovery email is hidden until shadNet can use it; the code path stays. */
-/** The full VR mode's switch, and under it the one that only counts with it: dimmed, with the reason, while it is off. */
-const vrBox = (): string => {
-  const off = !S.modManualReload;
-  return `<div class="b-rows"><h6>${th("screen.mods.vrControls")}</h6>${row("modManualReload")}<div class="b-under">${off ? `<p class="b-note">${th("screen.mods.needsFullVr")}</p>` : ""}${row("modHandsOnly", off)}</div></div>`;
-};
-
 export const SHOW_EMAIL = false;
 
 const btn = (attrs: string, key: string, cls = "btn") => `<button class="${cls}" ${attrs}>${th(key)}</button>`;
@@ -100,25 +94,11 @@ export const SCREENS: Record<ScreenId, () => string> = {
   },
 
   gamepad() {
-    if (SAVED.modManualReload) return head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) + fixedControls();
-    const bound = BIND_KEYS.map((k) => S[k]);
-    const used = bound.filter((v) => v !== "none");
-    const warning = (on: boolean, key: string) => (on ? `<p class="b-note warn">${I("alert", 13)}${th(key)}</p>` : "");
-    return (
-      head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) +
-      `<div class="b-two" style="margin-top:22px"><div class="b-col"><div class="b-rows"><div class="b-calh"><h6>${th("screen.gamepad.calibration")}</h6>${btn("data-grip", "screen.gamepad.reset", "btn sm")}</div>
-   <p class="b-note b-sub">${th("screen.gamepad.calibrationLive")}</p>${GRIP_KEYS.map((k) => row(k)).join("")}</div>${box(th("screen.gamepad.movement"), ["walkDirection"])}</div>
-   <div class="b-col"><div class="b-rows"><div class="b-calh"><h6>${th("screen.gamepad.bindings")}</h6>${btn("data-binds", "screen.gamepad.bindingsReset", "btn sm")}</div>
-   <p class="b-note b-sub">${th("screen.gamepad.bindingsNote")}</p>${BIND_KEYS.map((k) => row(k)).join("")}${row("dpadShift")}${bothSticks()}
-   ${warning(new Set(used).size !== used.length, "screen.gamepad.duplicate")}${warning(used.length !== bound.length, "screen.gamepad.unbound")}</div></div></div>`
-    );
+    return head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) + fixedControls();
   },
 
   mods() {
-    return (
-      head(th("screen.mods.title"), th("screen.mods.subtitle")) +
-      `<div class="b-two even" style="margin-top:22px"><div class="b-col">${box(th("screen.mods.comfort"), ["modFreeTurn"])}${box(th("screen.mods.interface"), ["modControllerIcons"])}</div><div class="b-col">${vrBox()}</div></div>`
-    );
+    return head(th("screen.mods.title"), th("screen.mods.subtitle")) + `<div class="b-rows" style="margin-top:22px">${row("modHandsOnly")}</div>`;
   },
 
   advanced() {

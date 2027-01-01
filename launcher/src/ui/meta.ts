@@ -1,8 +1,6 @@
 import {
   ANISOTROPIC_FILTERS,
   ANTIALIASING_MODES,
-  CONTROLLER_INPUTS,
-  DPAD_SHIFTS,
   FOV_SOURCES,
   FRAME_RATES,
   GAME_LANGUAGES,
@@ -33,7 +31,7 @@ export interface SettingMeta {
   u?: string;
   /** A slider with a field to type the value in: [field units per setting unit, unit shown, decimals]. */
   n?: readonly [number, string, number];
-  x?: "notVerified" | "experimental";
+  x?: "notVerified";
   st?: boolean;
 }
 
@@ -48,18 +46,6 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
   gripPitch: { t: "sld", a: [-90, 90, 0.1], n: [1, "°", 1] },
   gripYaw: { t: "sld", a: [-90, 90, 0.1], n: [1, "°", 1] },
   gripRoll: { t: "sld", a: [-90, 90, 0.1], n: [1, "°", 1] },
-  bindCross: { t: "sel", o: CONTROLLER_INPUTS },
-  bindCircle: { t: "sel", o: CONTROLLER_INPUTS },
-  bindSquare: { t: "sel", o: CONTROLLER_INPUTS },
-  bindTriangle: { t: "sel", o: CONTROLLER_INPUTS },
-  bindL1: { t: "sel", o: CONTROLLER_INPUTS },
-  bindR1: { t: "sel", o: CONTROLLER_INPUTS },
-  bindL2: { t: "sel", o: CONTROLLER_INPUTS },
-  bindR2: { t: "sel", o: CONTROLLER_INPUTS },
-  bindL3: { t: "sel", o: CONTROLLER_INPUTS },
-  bindR3: { t: "sel", o: CONTROLLER_INPUTS },
-  bindOptions: { t: "sel", o: CONTROLLER_INPUTS },
-  dpadShift: { t: "sel", o: DPAD_SHIFTS },
   walkDirection: { t: "seg", o: WALK_DIRECTIONS },
   gunHand: { t: "seg", o: GUN_HANDS },
   walkStick: { t: "seg", o: WALK_STICKS },
@@ -83,10 +69,7 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
   antialiasing: { t: "seg", o: ANTIALIASING_MODES, st: true },
   fpsCounter: { t: "tog" },
   frameStats: { t: "tog" },
-  modFreeTurn: { t: "tog" },
-  modControllerIcons: { t: "tog" },
-  modManualReload: { t: "tog", x: "experimental" },
-  modHandsOnly: { t: "tog", x: "experimental" },
+  modHandsOnly: { t: "tog" },
   dust: { t: "tog" },
   cleanPicture: { t: "tog" },
   checkUpdates: { t: "tog" },
@@ -97,24 +80,6 @@ export const M: Partial<Record<SettingKey, SettingMeta>> = {
 export const GRIP_KEYS = ["gripRight", "gripUp", "gripForward", "gripPitch", "gripYaw", "gripRoll"] as const;
 
 export const GRIP: Pick<Settings, (typeof GRIP_KEYS)[number]> = { gripRight: 0, gripUp: 0.07, gripForward: 0.3, gripPitch: 0, gripYaw: 0, gripRoll: 0 };
-
-/** The gamepad's buttons in the order of the button map. */
-export const BIND_KEYS = ["bindCross", "bindCircle", "bindSquare", "bindTriangle", "bindL1", "bindR1", "bindL2", "bindR2", "bindL3", "bindR3", "bindOptions"] as const;
-
-export const BINDS: Pick<Settings, (typeof BIND_KEYS)[number] | "dpadShift"> = {
-  bindCross: "a",
-  bindCircle: "x",
-  bindSquare: "b",
-  bindTriangle: "y",
-  bindL1: "lgrip",
-  bindR1: "rgrip",
-  bindL2: "ltrigger",
-  bindR2: "rtrigger",
-  bindL3: "lstick",
-  bindR3: "rstick",
-  bindOptions: "menu",
-  dpadShift: "rgrip",
-};
 
 /** Keys and the `key.*` text of what they do. */
 export const KEYS: [string[], string][] = [

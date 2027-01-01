@@ -652,6 +652,7 @@ function(_cmrc_generate_intermediate_cpp lib_ns symbol outfile infile)
         src/resources/big_picture/trophy.png
         src/resources/bronze.png
         src/resources/gold.png
+        src/resources/hint-cards.bin
         src/resources/platinum.png
         src/resources/shadps4.png
         src/resources/silver.png

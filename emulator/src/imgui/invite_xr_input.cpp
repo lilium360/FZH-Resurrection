@@ -43,7 +43,7 @@ Gesture::Out Update(Gesture::In in) {
     std::scoped_lock lock{g_mutex};
     const auto now = Clock::now();
     g_last_update = now;
-    g_opener = in.unknown ? Menu : in.left_gun ? X : A;
+    g_opener = in.menu_opens ? Menu : in.left_gun ? X : A;
     const bool was = g_gesture.Focused();
     in.answerable = g_answerable;
     in.recallable = g_recallable;

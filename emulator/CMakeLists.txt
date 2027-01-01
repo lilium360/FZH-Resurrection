@@ -917,6 +917,13 @@ set(VR_LIBS  src/core/libraries/hmd/hmd.cpp
              src/core/vr/grip_panel.h
              src/core/vr/grip_tuner.cpp
              src/core/vr/grip_tuner.h
+             src/core/vr/front_pull.h
+             src/core/vr/gun_shapes.h
+             src/core/vr/gun_touch.h
+             src/core/vr/hint_cards.h
+             src/core/vr/hint_quad.cpp
+             src/core/vr/hint_quad.h
+             src/core/vr/pump_gesture.h
              src/core/vr/reload_driver.cpp
              src/core/vr/reload_driver.h
              src/core/vr/vr_cues.cpp
@@ -1544,7 +1551,9 @@ add_executable(shadps4
 add_executable(vr_checks tests/vr/vr_checks.cpp tests/vr/title_fov_check.cpp
                tests/vr/move_direction_check.cpp tests/vr/full_vr_controls_check.cpp
                tests/vr/manual_reload_check.cpp tests/vr/two_hand_aim_check.cpp
-               tests/vr/pad_grip_check.cpp tests/vr/grip_panel_check.cpp)
+               tests/vr/pad_grip_check.cpp tests/vr/grip_panel_check.cpp
+               tests/vr/gun_touch_check.cpp tests/vr/pump_gesture_check.cpp
+               tests/vr/front_pull_check.cpp tests/vr/hint_cards_check.cpp)
 target_include_directories(vr_checks PRIVATE src)
 
 add_executable(input_checks tests/input/headset_bindings_check.cpp)
@@ -1785,6 +1794,7 @@ cmrc_add_resource_library(embedded-resources
         src/resources/big_picture/trophy.png
         src/resources/bronze.png
         src/resources/gold.png
+        src/resources/hint-cards.bin
         src/resources/platinum.png
         src/resources/shadps4.png
         src/resources/silver.png

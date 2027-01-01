@@ -132,11 +132,14 @@ pub fn build_from_ini(ini: &[Vec<u8>], inputs: &[String]) -> Result<Vec<u8>, Str
     Ok(pak::write(&ini_files(ini, inputs)?))
 }
 
-pub fn build(game_pak: &Path, inputs: &[String]) -> Result<Vec<u8>, String> {
+/// `left`: the sentences of the game that `texts` could not change.
+pub fn build(game_pak: &Path, inputs: &[String], left: &mut Vec<String>) -> Result<Vec<u8>, String> {
     let ini = pak::read_files(game_pak, &INI_FILES)?;
     let mut files = ini_files(&ini, inputs)?;
     if let Some(spec) = inputs.iter().filter_map(|a| a.strip_prefix(ICONS)).last() {
         files.extend(icons::files(game_pak, spec)?);
+        files.extend(crate::texts::files(game_pak, spec, left)?);
+        files.extend(assetfix::silent_tutorial(game_pak)?);
     }
     if inputs.iter().any(|a| a.starts_with(FIXES)) {
         files.extend(assetfix::files(game_pak)?);
@@ -243,8 +246,8 @@ mod tests {
     fn live_icons() {
         let game_pak = std::path::PathBuf::from(std::env::var("FZH_MOD_GAME_PAK").expect("set FZH_MOD_GAME_PAK"));
         let spec = std::env::var("FZH_MOD_ICONS").unwrap_or_else(|_| crate::settings::Settings::default().icons_spec());
-        let plain = build(&game_pak, &[]).unwrap();
-        let with_icons = build(&game_pak, &[format!("{ICONS}{spec}")]).unwrap();
+        let plain = build(&game_pak, &[], &mut Vec::new()).unwrap();
+        let with_icons = build(&game_pak, &[format!("{ICONS}{spec}")], &mut Vec::new()).unwrap();
         println!("mod pak: {} bytes without the icons, {} with them", plain.len(), with_icons.len());
         assert!(with_icons.len() > plain.len() + 3_000_000);
         if let Ok(out) = std::env::var("FZH_MOD_OUT") {

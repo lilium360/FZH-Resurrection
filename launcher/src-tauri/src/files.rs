@@ -102,9 +102,11 @@ pub fn make_links(layout: &Layout, base: &DumpInfo, update: &DumpInfo) -> Res<()
     }
 }
 
-pub fn build_mod_pak(layout: &Layout, base: &DumpInfo, update: &DumpInfo, inputs: &[String]) -> Res<usize> {
+/// Its size, and the sentences of the game that could not be changed (see `texts`).
+pub fn build_mod_pak(layout: &Layout, base: &DumpInfo, update: &DumpInfo, inputs: &[String]) -> Res<(usize, Vec<String>)> {
     let source = source_pak(base, update);
-    let bytes = modpak::build(&source, inputs)
+    let mut left = Vec::new();
+    let bytes = modpak::build(&source, inputs, &mut left)
         .map_err(|e| {
             BackendError::from_msg(
                 "io",
@@ -115,7 +117,7 @@ pub fn build_mod_pak(layout: &Layout, base: &DumpInfo, update: &DumpInfo, inputs
         })?;
     write_atomic(&layout.mod_pak(), &bytes)?;
     remove_legacy_mod_pak(layout)?;
-    Ok(bytes.len())
+    Ok((bytes.len(), left))
 }
 
 fn remove_legacy_mod_pak(layout: &Layout) -> Res<()> {

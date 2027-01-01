@@ -26,10 +26,11 @@
 #include <intrin.h>
 #include <windows.h>
 #endif
+#include <string_view>
+#include "core/vr/gun_shapes.h"
 #include "core/vr/hands_only.h"
 #include "core/vr/vr_cues.h"
 #include "core/vr/vr_runtime.h"
-#include <string_view>
 
 namespace Libraries::Move {
 
@@ -261,6 +262,7 @@ static std::atomic<bool> g_left_grip_held{false};
 // The mode's controls took the front grip: the hand is put on it from further away than a hand
 // that only came near it (the controls measured it along the gun the player sees).
 static std::atomic<bool> g_grip_forced{false};
+static std::atomic<bool> g_grip_only_forced{false};
 // How far the game's right arm follows the gun hand itself while the gun hangs (0 on the gun, 1 on
 // the hand; see FreeRightArm). The arm leaves the gun only once the copy of the gun is shown where
 // it hangs (see SlungGunCopy: `g_arm_wanted` asks for it, `g_arm_ready` says it is there).
@@ -268,6 +270,7 @@ static std::atomic<float> g_arm_free{0.0f};
 static std::atomic<bool> g_arm_wanted{false};
 static std::atomic<bool> g_arm_ready{false};
 static u32 g_held_gun = 0;              // index in the pawn's Weapons of the gun in the hands
+static u64 g_held_gun_ptr = 0;
 static bool g_mag_known = false;
 static Core::Vr::Vec3 g_mag_local{};
 static Core::Vr::Quat g_mag_rot_local{};
@@ -385,6 +388,32 @@ static int ArmTurnStyle() {
     return style;
 }
 
+// The tutorial's voices (AkGameplayStatics' SpawnAkComponentAtLocation, which the level's script
+// calls for each: rdi the world, rsi the sound event). They say the PlayStation's buttons, in every
+// language; in the full VR mode none of them is said, and the script goes on as it does with none:
+// it waits for no phrase to end.
+static constexpr s32 VoiceMagic = 0x7FC0DE0A;
+static constexpr u64 VoiceFunction = 0x803b251e0ULL;
+static constexpr u64 VoiceCave = 0x804b7ca00ULL;
+// Tutorial: its lesson on reloading asks the weapon every frame whether it is reloading,
+// which it never is by hand. Only scripts come through here (execIsReloadingWeapon, 0x3a2c130);
+// the answer is yes while g_reload_told is set, which only that lesson does.
+static constexpr u64 ReloadingSite = 0x803a2c14fULL;
+static constexpr u64 ReloadingCave = 0x804b7cb00ULL;
+static std::atomic<bool> g_reload_told{false};
+static_assert(sizeof(g_reload_told) == 1);
+// Tutorial: its last door opens only by a charge on it, and there is one charge. Let go of anywhere
+// else it stays in the hand: where the title asks a deployable whether it can be placed
+// (0x381ef7c), the answer is no while g_charge_astray is set.
+static constexpr u64 DeploySite = 0x80381ef7cULL;
+static constexpr u64 DeployCave = 0x804b7cb40ULL;
+static std::atomic<bool> g_charge_astray{false};
+static_assert(sizeof(g_charge_astray) == 1);
+static std::atomic<bool> g_charge_on_door{false};
+bool ChargeOnTutorialDoor() {
+    return g_charge_on_door.load();
+}
+
 static bool WriteCode(u64 address, const u8* bytes, size_t size) {
     u8* at = reinterpret_cast<u8*>(address);
     DWORD old{};
@@ -477,7 +506,7 @@ static void InstallBodyHooks() {
         LOG_INFO(Lib_Move, "Body forward: {}",
                  done ? "hooked" : "the title's code is not as expected, not hooked");
     }
-    if (HandsOnlyWanted()) {
+    if (HandsOnlyWanted() || FullModeWanted()) {
         static constexpr u8 Expected[7]{0x48, 0x83, 0xC4, 0x58, 0x5B, 0x41, 0x5C};
         u8 cave[]{0x48, 0x89, 0xDE,                         // mov rsi, rbx (the matrices)
                   0x49, 0x8D, 0x96, 0x08, 0xF9, 0xFF, 0xFF, // lea rdx, [r14-0x6f8] (component)
@@ -500,8 +529,124 @@ static void InstallBodyHooks() {
                           spare(BonesCave, sizeof(cave));
         const bool done = fits && WriteCode(BonesCave, cave, sizeof(cave)) &&
                           WriteCode(BonesSite, jump, sizeof(jump));
-        LOG_INFO(Lib_Move, "Hands only: {}",
+        LOG_INFO(Lib_Move, "Drawn bones: {}",
                  done ? "hooked" : "the title's code is not as expected, not hooked");
+    }
+    if (FullModeWanted()) {
+        static constexpr u8 Expected[8]{0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56};
+        u8 cave[]{0x57, 0x56, 0x52, 0x51, 0x41, 0x50, 0x41, 0x51, // push rdi rsi rdx rcx r8 r9
+                  0x48, 0x83, 0xEC, 0x48,                         // sub rsp, 0x48
+                  0x0F, 0x11, 0x04, 0x24,                         // movups [rsp], xmm0
+                  0x0F, 0x11, 0x4C, 0x24, 0x10,                   // [rsp+0x10], xmm1
+                  0x0F, 0x11, 0x54, 0x24, 0x20,                   // [rsp+0x20], xmm2
+                  0x0F, 0x11, 0x5C, 0x24, 0x30,                   // [rsp+0x30], xmm3
+                  0xBF, 0,    0,    0,    0,                      // mov edi, VoiceMagic
+                  0xE8, 0,    0,    0,    0,                      // call sceMoveGetDeviceInfo
+                  0x85, 0xC0,                                     // test eax, eax
+                  0x0F, 0x10, 0x04, 0x24,                         // movups xmm0, [rsp]
+                  0x0F, 0x10, 0x4C, 0x24, 0x10,                   // xmm1
+                  0x0F, 0x10, 0x54, 0x24, 0x20,                   // xmm2
+                  0x0F, 0x10, 0x5C, 0x24, 0x30,                   // xmm3
+                  0x48, 0x8D, 0x64, 0x24, 0x48,                   // lea rsp, [rsp+0x48]
+                  0x41, 0x59, 0x41, 0x58, 0x59, 0x5A, 0x5E, 0x5F, // pop r9 r8 rcx rdx rsi rdi
+                  0x74, 0x03,                                     // je to the game's own
+                  0x31, 0xC0, 0xC3,                               // xor eax, eax; ret
+                  0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56, // its first eight bytes
+                  0xE9, 0,    0,    0,    0};                     // jmp back after them
+        static constexpr size_t MagicAt = 32, CallAt = 37;
+        const s32 to_us = distance(VoiceCave + CallAt + 4, DeviceInfoStub);
+        const s32 back = distance(VoiceCave + sizeof(cave), VoiceFunction + sizeof(Expected));
+        std::memcpy(&cave[MagicAt], &VoiceMagic, 4);
+        std::memcpy(&cave[CallAt], &to_us, 4);
+        std::memcpy(&cave[sizeof(cave) - 4], &back, 4);
+        u8 jump[8]{0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
+        const s32 to_cave = distance(VoiceFunction + 5, VoiceCave);
+        std::memcpy(&jump[1], &to_cave, 4);
+        const bool fits = cave[MagicAt - 1] == 0xBF && cave[CallAt - 1] == 0xE8 &&
+                          std::memcmp(reinterpret_cast<const u8*>(VoiceFunction), Expected,
+                                      sizeof(Expected)) == 0 &&
+                          spare(VoiceCave, sizeof(cave));
+        const bool done = fits && WriteCode(VoiceCave, cave, sizeof(cave)) &&
+                          WriteCode(VoiceFunction, jump, sizeof(jump));
+        LOG_INFO(Lib_Move, "Tutorial voices: {}",
+                 done ? "hooked" : "the title's code is not as expected, not hooked");
+    }
+    if (FullModeWanted()) {
+        static constexpr u8 Expected[8]{0xFF, 0x90, 0xE8, 0x0A, 0x00, 0x00, 0x88, 0x03};
+        u8 cave[]{0xFF, 0x90, 0xE8, 0x0A, 0x00, 0x00,     // call [rax+0xae8]
+                  0x88, 0x03,                             // mov [rbx], al
+                  0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,     // mov rax, &g_reload_told
+                  0x80, 0x38, 0x00,                       // cmp byte [rax], 0
+                  0x74, 0x03,                             // je
+                  0xC6, 0x03, 0x01,                       // mov byte [rbx], 1
+                  0xE9, 0,    0,    0,    0};             // jmp back
+        const u64 told = reinterpret_cast<u64>(&g_reload_told);
+        const s32 back = distance(ReloadingCave + sizeof(cave), ReloadingSite + sizeof(Expected));
+        std::memcpy(&cave[10], &told, 8);
+        std::memcpy(&cave[sizeof(cave) - 4], &back, 4);
+        u8 jump[8]{0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
+        const s32 to_cave = distance(ReloadingSite + 5, ReloadingCave);
+        std::memcpy(&jump[1], &to_cave, 4);
+        const bool done = std::memcmp(reinterpret_cast<const u8*>(ReloadingSite), Expected,
+                                      sizeof(Expected)) == 0 &&
+                          spare(ReloadingCave, sizeof(cave)) &&
+                          WriteCode(ReloadingCave, cave, sizeof(cave)) &&
+                          WriteCode(ReloadingSite, jump, sizeof(jump));
+        LOG_INFO(Lib_Move, "Tutorial reload: {}",
+                 done ? "hooked" : "the title's code is not as expected, not hooked");
+    }
+    if (FullModeWanted()) {
+        static constexpr u8 Expected[8]{0xFF, 0x90, 0x48, 0x06, 0x00, 0x00, 0x84, 0xC0};
+        u8 cave[]{0xFF, 0x90, 0x48, 0x06, 0x00, 0x00, // call [rax+0x648]
+                  0x48, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0, // mov rcx, &g_charge_astray
+                  0x80, 0x39, 0x00,                   // cmp byte [rcx], 0
+                  0x74, 0x02,                         // je
+                  0x31, 0xC0,                         // xor eax, eax
+                  0x84, 0xC0,                         // test al, al
+                  0xE9, 0,    0,    0,    0};         // jmp back
+        const u64 astray = reinterpret_cast<u64>(&g_charge_astray);
+        const s32 back = distance(DeployCave + sizeof(cave), DeploySite + sizeof(Expected));
+        std::memcpy(&cave[8], &astray, 8);
+        std::memcpy(&cave[sizeof(cave) - 4], &back, 4);
+        u8 jump[8]{0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
+        const s32 to_cave = distance(DeploySite + 5, DeployCave);
+        std::memcpy(&jump[1], &to_cave, 4);
+        const bool done = std::memcmp(reinterpret_cast<const u8*>(DeploySite), Expected,
+                                      sizeof(Expected)) == 0 &&
+                          spare(DeployCave, sizeof(cave)) &&
+                          WriteCode(DeployCave, cave, sizeof(cave)) &&
+                          WriteCode(DeploySite, jump, sizeof(jump));
+        LOG_INFO(Lib_Move, "Tutorial charge: {}",
+                 done ? "hooked" : "the title's code is not as expected, not hooked");
+    }
+    if (FullModeWanted()) {
+        // The title's options to swap the sticks and the face buttons would break the mode's fixed
+        // scheme: whoever asks for them (the character at 0x3818eeb, the scripts at 0x39fc4ef) is
+        // told no, and what sets them on a controller sets no. What the player saved stays as it is.
+        struct Edit {
+            u64 at;
+            std::array<u8, 6> was;
+            std::array<u8, 6> now;
+            size_t size;
+        };
+        static constexpr std::array<u8, 6> No{0x31, 0xC0, 0x90, 0x90, 0x90, 0x90}; // xor eax, eax
+        static constexpr std::array<Edit, 6> Edits{{
+            {0x803818eebULL, {0xFF, 0x90, 0xB8, 0x02, 0x00, 0x00}, No, 6},
+            {0x803818efdULL, {0xFF, 0x90, 0xC8, 0x02, 0x00, 0x00}, No, 6},
+            {0x8039fc51fULL, {0xFF, 0x90, 0xB8, 0x02, 0x00, 0x00}, No, 6},
+            {0x8039fc4efULL, {0xFF, 0x90, 0xC8, 0x02, 0x00, 0x00}, No, 6},
+            // movzx ecx, sil -> xor ecx, ecx; xor esi, esi
+            {0x8035c8aabULL, {0x40, 0x0F, 0xB6, 0xCE}, {0x31, 0xC9, 0x31, 0xF6}, 4},
+            {0x8035c8adbULL, {0x40, 0x0F, 0xB6, 0xCE}, {0x31, 0xC9, 0x31, 0xF6}, 4},
+        }};
+        bool done = std::ranges::all_of(Edits, [](const Edit& e) {
+            return std::memcmp(reinterpret_cast<const u8*>(e.at), e.was.data(), e.size) == 0;
+        });
+        for (const Edit& e : Edits) {
+            done = done && WriteCode(e.at, e.now.data(), e.size);
+        }
+        LOG_INFO(Lib_Move, "Swapped sticks and buttons: {}",
+                 done ? "left out" : "the title's code is not as expected, left as they are");
     }
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
 }
@@ -778,6 +923,22 @@ static bool HoldBlend() {
 }
 
 static bool SupportHandSpot(Core::Vr::Vec3& at, Core::Vr::Quat& rot);
+static const Core::Vr::FullVr::GunShape* ShapeOf(u64 gun);
+static Core::Vr::Vec3 BodyLocal(const Core::Vr::Vec3& world);
+static std::atomic<float> g_handle_pull{0.0f};
+// Where the hand that holds the gun closed on it: along the gun and up, cm from the game's own hold.
+struct HandSlide {
+    float along{};
+    float up{};
+};
+static std::atomic<HandSlide> g_hand_slide{};
+static std::atomic<bool> g_foregrip_fitted{false};
+static std::atomic<s32> g_phrase{0};
+static std::atomic<u32> g_phrases{0};
+static std::atomic<bool> g_tutorial{false};
+bool InTutorial() {
+    return g_tutorial.load();
+}
 
 // The free arm held on the free hand, with the game's own target, switch and stretch of that arm
 // at hand. For a right gun hand it runs where the game stores the left arm's stretch (BlendSite);
@@ -908,6 +1069,26 @@ static void HoldFreeArm(u8* anim) {
                         // the grip from there.
                         grip = at;
                         grip_rot = turn;
+                        // It stays where it closed, and on a pump goes back with it.
+                        const auto* shape = ShapeOf(g_held_gun_ptr);
+                        const HandSlide slide = g_hand_slide.load();
+                        const float back =
+                            (shape != nullptr && shape->pump
+                                 ? Core::Vr::FullVr::ShownPull(*shape, g_handle_pull.load())
+                                 : 0.0f) -
+                            slide.along;
+                        if (shape != nullptr && (back != 0.0f || slide.up != 0.0f)) {
+                            const u64 mesh = *reinterpret_cast<const u64*>(g_held_gun_ptr + 0x3c8);
+                            const WorldPlace m = ReadWorld(mesh);
+                            const Core::Vr::Vec3 way =
+                                Core::Vr::Rotate(
+                                    m.rot, {0.0f, -back * m.size.y, slide.up * m.size.z});
+                            const Core::Vr::Vec3 from = BodyLocal(m.pos);
+                            const Core::Vr::Vec3 to =
+                                BodyLocal({m.pos.x + way.x, m.pos.y + way.y, m.pos.z + way.z});
+                            grip = {grip.x + to.x - from.x, grip.y + to.y - from.y,
+                                    grip.z + to.z - from.z};
+                        }
                     }
                 }
                 const float dx = g_free[0] - grip.x, dy = g_free[1] - grip.y,
@@ -926,7 +1107,8 @@ static void HoldFreeArm(u8* anim) {
                 // front grip while the grip button is held (taken within 14 cm, kept to 45 cm so
                 // twisting the gun hand does not lose it), and lets go when it is let go.
                 const bool forced = g_grip_forced.load();
-                snap = g_hand_mag == 0 && held && (forced || !(for_mag && !g_snapped)) &&
+                snap = g_hand_mag == 0 && held &&
+                       (forced || (!g_grip_only_forced.load() && !(for_mag && !g_snapped))) &&
                        away < (g_snapped || forced ? 45.0f : 14.0f);
                 // (17 Dec, G: crouched "it takes a while to grab" and "it's soft": taken at 14
                 // cm, was 10; kept to 20 cm, was 14.)
@@ -1125,7 +1307,8 @@ void SetDetonatorHeld(int slot, bool gun_hand) {
 bool GunArmFree() {
     return g_arm_free.load() >= 1.0f;
 }
-void SetFrontGripTaken(bool taken) {
+void SetFrontGripTaken(bool taken, bool only) {
+    g_grip_only_forced.store(only);
     g_left_grip_held.store(taken);
     g_grip_forced.store(taken);
 }
@@ -1255,6 +1438,20 @@ bool NeedsRack() {
     return g_needs_rack.load() && RackNowMs() - g_rack_stamp_ms.load() < 500;
 }
 
+void SetHandlePull(float metres) {
+    g_handle_pull.store(std::isfinite(metres) ? metres : 0.0f);
+}
+
+static std::atomic<bool> g_cylinder_open{false};
+void SetCylinderOpen(bool open) {
+    g_cylinder_open.store(open);
+}
+
+static std::atomic<bool> g_can_rack{false};
+bool CanRack() {
+    return g_can_rack.load() && RackNowMs() - g_rack_stamp_ms.load() < 500;
+}
+
 bool TakePouchEmpty() {
     return g_pouch_empty.exchange(false);
 }
@@ -1271,6 +1468,17 @@ bool ShellsWanted() {
 //   AActor::K2_DestroyActor (vtable +0x2c8).
 static u64 g_mag_home_parent = 0;
 static u64 g_mag_home_socket = 0;
+// How the magazine in the hand is fixed there: the body's mesh, its bone, and the place and turn in
+// it. In somebody else's match the host's word puts a new magazine back on the gun, and it was no
+// more seen in the hand (nor its distance from the gun known: it went in from anywhere).
+struct HeldThere {
+    u64 mesh{};
+    u64 bone{};
+    std::array<float, 3> shift{};
+    std::array<float, 3> turn{}; // pitch, yaw, roll
+};
+static HeldThere g_held_there{};
+static void KeepInHand(u64 mag);
 // A magazine from the pouch (SpawnMagazine) is in the hand: it goes in with no reload press.
 static std::atomic<bool> g_fresh_in_hand{false};
 
@@ -1284,6 +1492,72 @@ float MagazineToWellCm() {
 
 u32 HeldGunIndex() {
     return std::atomic_ref<u32>(g_held_gun).load(std::memory_order_relaxed);
+}
+
+// The round that comes out, as the game throws the shell of a shot (its slide's update, 0x3620d11):
+// the gun's ammo type (vt+0x728) makes it (vt+0x268) at the gun's ejection port (+0x4b0, a socket of
+// its mesh +0x3c8), if the gun throws shells at all (+0x485). Only this player sees it.
+static void ThrowShell(u64 gun) {
+    using GetFn = u64(PS4_SYSV_ABI*)(u64);
+    using SocketFn = void(PS4_SYSV_ABI*)(float*, u64, u64, u32);
+    using ShellFn = void(PS4_SYSV_ABI*)(u64, u64, const float*);
+    const u64 mesh = *reinterpret_cast<const u64*>(gun + 0x3c8);
+    if (*reinterpret_cast<const u8*>(gun + 0x485) == 0 || mesh < 0x1000000000ULL ||
+        !InTitleData(*reinterpret_cast<const u64*>(mesh))) {
+        return;
+    }
+    const u64 get = *reinterpret_cast<const u64*>(*reinterpret_cast<const u64*>(gun) + 0x728);
+    const u64 socket = *reinterpret_cast<const u64*>(*reinterpret_cast<const u64*>(mesh) + 0x3f8);
+    if (!InTitleCode(get) || !InTitleCode(socket)) {
+        return;
+    }
+    const u64 ammo = reinterpret_cast<GetFn>(get)(gun);
+    if (ammo < 0x1000000000ULL || !InTitleData(*reinterpret_cast<const u64*>(ammo))) {
+        return;
+    }
+    const u64 shell = *reinterpret_cast<const u64*>(*reinterpret_cast<const u64*>(ammo) + 0x268);
+    if (!InTitleCode(shell)) {
+        return;
+    }
+    alignas(16) float port[12]{};
+    reinterpret_cast<SocketFn>(socket)(port, mesh, *reinterpret_cast<const u64*>(gun + 0x4b0), 0);
+    if (std::isfinite(port[0] + port[3] + port[4] + port[5] + port[6])) {
+        reinterpret_cast<ShellFn>(shell)(ammo, gun, port);
+    }
+}
+
+static void KeepInHand(u64 mag) {
+    using Attach = bool(PS4_SYSV_ABI*)(u64, u64, u64, u32, u32, u32, u32);
+    struct Rotator {
+        float pitch, yaw, roll;
+    };
+    using SetRotation = void(PS4_SYSV_ABI*)(u64, Rotator, bool, void*, u32);
+    const u64 root = Readable(mag, 0x160) ? *reinterpret_cast<const u64*>(mag + 0x158) : 0;
+    if (root < 0x1000000000ULL || !Readable(root, 0x1b0) || g_held_there.mesh == 0 ||
+        *reinterpret_cast<const u64*>(root + 0x100) != g_mag_home_parent ||
+        g_mag_home_parent == 0) {
+        return; // in the hand, or somewhere of the game's own
+    }
+    static s64 last = 0;
+    static u32 times = 0;
+    const s64 now = RackNowMs();
+    if (now - last < 50 ||
+        !reinterpret_cast<Attach>(0x801a10560ULL)(mag, g_held_there.mesh, g_held_there.bone, 2, 2,
+                                                  1, 0)) {
+        return;
+    }
+    last = now;
+    float* rel = reinterpret_cast<float*>(root + 0x15c); // as in to_hand
+    std::ranges::copy(g_held_there.shift, rel);
+    const Rotator turn{g_held_there.turn[0], g_held_there.turn[1], g_held_there.turn[2]};
+    Rotator nudge = turn;
+    nudge.roll += 0.5f;
+    reinterpret_cast<SetRotation>(0x801d2eb40ULL)(root, nudge, false, nullptr, 0);
+    reinterpret_cast<SetRotation>(0x801d2eb40ULL)(root, turn, false, nullptr, 0);
+    if (times++ < 20 || times % 100 == 0) {
+        LOG_INFO(Lib_Move, "Free arm: the magazine was back on the gun: into the hand again ({})",
+                 times);
+    }
 }
 
 static void HandleMagazineEvents(u64 anim, u64 gun) {
@@ -1405,6 +1679,10 @@ static void HandleMagazineEvents(u64 anim, u64 gun) {
             }
             if (root != 0 && (moved || turn.pitch != 0.0f || turn.yaw != 0.0f ||
                               turn.roll != 0.0f)) {
+                // (Kept only where the place read as expected.)
+                g_held_there = moved ? HeldThere{mesh, bone, {shift[0], shift[1], shift[2]},
+                                                 {turn.pitch, turn.yaw, turn.roll}}
+                                     : HeldThere{};
                 using SetRotation = void(PS4_SYSV_ABI*)(u64, Rotator, bool, void*, u32);
                 // (A nudge first, so the turn is never "unchanged" and the new place is taken
                 // up with it.)
@@ -1440,7 +1718,10 @@ static void HandleMagazineEvents(u64 anim, u64 gun) {
     };
     // A magazine goes in: the gun has it, unless the chamber is empty (then after the rack).
     const auto load = [&](u64 mag) {
-        if (g_chambered) {
+        // (A revolver has nothing to rack.)
+        const auto* shape = ShapeOf(gun);
+        if (g_chambered || (shape != nullptr && Core::Vr::FullVr::KindOf(*shape) ==
+                                                    Core::Vr::HintCards::Kind::Revolver)) {
             magazine = mag;
         } else {
             magazine = 0;
@@ -1496,6 +1777,29 @@ static void HandleMagazineEvents(u64 anim, u64 gun) {
                          GunRounds(gun));
             }
             break;
+        case MagazineEvent::Eject: {
+            // The gun's own RefillMagazine (0x39734b0) with one round less: it takes it from the
+            // magazine here and, on a guest, asks the host for the same (vt+0xc90; the host always
+            // accepts). The reserve (+0x748) counts every round but the ones fired, so the round is
+            // back in it.
+            static constexpr u64 Refill = 0x8039734b0ULL;
+            static constexpr std::array<u8, 13> RefillCode{0x55, 0x48, 0x89, 0xe5, 0x41, 0x56, 0x53,
+                                                           0x48, 0x89, 0xfb, 0x41, 0x89, 0xf6};
+            const s32 before = magazine != 0 ? MagRounds(magazine) : 0;
+            const bool known = std::memcmp(reinterpret_cast<const void*>(Refill), RefillCode.data(),
+                                           RefillCode.size()) == 0;
+            if (before > 0 && known) {
+                using RefillFn = void(PS4_SYSV_ABI*)(u64, s32);
+                reinterpret_cast<RefillFn>(Refill)(gun, -1);
+                ThrowShell(gun);
+            }
+            LOG_INFO(Lib_Move,
+                     "Free arm: racked with {} rounds in the magazine: {} now, {} in reserve{}",
+                     before, magazine != 0 ? MagRounds(magazine) : 0,
+                     *reinterpret_cast<const s32*>(gun + 0x748),
+                     known ? "" : " (the game's code is not the one known: none taken out)");
+            break;
+        }
         case MagazineEvent::Return:
             if (g_hand_mag != 0 && (magazine == g_hand_mag || (magazine == 0 && gun == g_parked_gun))) {
                 load(g_hand_mag); // the gun has it again
@@ -1837,7 +2141,9 @@ static const RackPart* FindRackPart(u64 gun_mesh) {
                                 break;
                             }
                             a = {a.x / len, a.y / len, a.z / len};
-                            part.axis = a;
+                            // It moves along the barrel, whichever way the muzzle is from it (a
+                            // KSG's is 20 degrees above its pump): the models look along +Y.
+                            part.axis = {0.0f, 1.0f, 0.0f};
                             if (w != 0 && w != 3) {
                                 break;
                             }
@@ -1900,14 +2206,19 @@ static const RackPart* FindRackPart(u64 gun_mesh) {
     return nullptr;
 }
 
-// Each frame while a rack is wanted: where the moving part is and which way it is pulled (towards
+// Each frame: where the moving part is and which way it is pulled (towards
 // the gun's back), from the gun controller in its own axes; used this near it (bench 22 Dec: a
 // SPAS's pump is 51 cm ahead, and was guessed above the grip with 35 cm).
 static constexpr float RackPartReach = 0.60f;
 static void PlaceRackPart() {
     std::optional<HandSpot> spot;
-    if (g_unracked_mag != 0 && g_unracked_gun != 0) {
-        const u64 gun_mesh = g_mag_home_parent != 0
+    const bool waits = g_unracked_mag != 0 && g_unracked_gun != 0;
+    const u64 held_mesh = g_held_gun_ptr >= 0x1000000000ULL && Readable(g_held_gun_ptr, 0x3d0)
+                              ? *reinterpret_cast<const u64*>(g_held_gun_ptr + 0x3c8)
+                              : 0;
+    if (waits || held_mesh >= 0x1000000000ULL) {
+        const u64 gun_mesh = !waits ? held_mesh
+                             : g_mag_home_parent != 0
                                  ? g_mag_home_parent
                                  : *reinterpret_cast<const u64*>(g_unracked_gun + 0x158);
         static u64 last_mesh = 0;
@@ -1963,7 +2274,6 @@ struct ChestMags {
 };
 static std::array<ChestMags, 4> g_chest_mags{};
 static u64 g_chest_world = 0;
-static u64 g_held_gun_ptr = 0;
 static s32 g_mag_capacity = 30;
 
 // The tracker space back to the game's (ToTracker turned round).
@@ -3054,15 +3364,34 @@ static Core::Vr::FullVr::Dir UtilityDir(u64 weapon) {
     return dir;
 }
 
+namespace Pieces {
+static u64 Name(const char16_t* text);
+static u64 ClassName(u64 object);
+} // namespace Pieces
+
 static std::mutex g_mode_game_mutex;
 static Core::Vr::FullVr::Game g_mode_game{};
 static s64 g_mode_game_ms = 0;
 static std::atomic<u32> g_mode_life{0};
 
-// Which of the character's weapons is the pistol. The loadout's secondary weapon is the second
-// entry of Weapons (pawn +0x1928); the guns' own models confirm it where they can: a pistol's
-// moving part is its slide (FindRackPart's name 3), a rifle's a charging handle or bolt. When
-// exactly one gun has a slide, that one is the pistol. Looked at again when the list changes.
+// The shape of a gun of the players (Core::Vr::FullVr::GunShapes), by its class; null for any
+// other.
+static const Core::Vr::FullVr::GunShape* ShapeOf(u64 gun) {
+    using Core::Vr::FullVr::GunShapes;
+    static const auto names = [] {
+        std::array<u64, GunShapes.size()> out{};
+        for (size_t i = 0; i < out.size(); ++i) {
+            out[i] = Pieces::Name(GunShapes[i].name);
+        }
+        return out;
+    }();
+    const u64 cls = Pieces::ClassName(gun);
+    const auto at = std::ranges::find(names, cls);
+    return cls != 0 && at != names.end() ? &GunShapes[at - names.begin()] : nullptr;
+}
+
+// Which of the character's weapons (pawn +0x1928) is the pistol (Core::Vr::FullVr::PistolOf).
+// Looked at again when the list changes.
 static s32 PistolIndex(const u64* weapons, s32 count) {
     static std::array<u64, 16> seen{};
     static s32 seen_count = -1;
@@ -3072,32 +3401,17 @@ static s32 PistolIndex(const u64* weapons, s32 count) {
     }
     seen_count = count;
     std::copy(weapons, weapons + count, seen.begin());
-    pistol = count >= 2 ? 1 : -1;
-    s32 slides = 0, slide = -1;
+    std::array<const Core::Vr::FullVr::GunShape*, 16> shapes{};
     std::string kinds;
     for (s32 k = 0; k < count; ++k) {
-        const u64 w = weapons[k];
-        s32 kind = -1;
-        if (w >= 0x1000000000ULL && Readable(w + 0x3c8, 8) &&
-            InTitleData(*reinterpret_cast<const u64*>(w))) {
-            const u64 mesh = *reinterpret_cast<const u64*>(w + 0x3c8);
-            if (mesh >= 0x1000000000ULL) {
-                if (const RackPart* part = FindRackPart(mesh); part != nullptr && part->found) {
-                    kind = part->kind;
-                }
-            }
-        }
-        if (kind == 3) {
-            ++slides;
-            slide = k;
-        }
-        kinds += fmt::format(" {}:{}", k, kind == 3 ? "slide" : kind >= 0 ? "handle" : "?");
+        shapes[k] = ShapeOf(weapons[k]);
+        kinds += fmt::format(" {}:{}", k,
+                             shapes[k] == nullptr  ? "?"
+                             : shapes[k]->long_gun ? "long"
+                                                   : "pistol");
     }
-    if (slides == 1) {
-        pistol = slide;
-    }
-    LOG_INFO(Lib_Move, "VR mode: {} weapons, moving parts{}; the pistol is weapon {}", count,
-             kinds, pistol);
+    pistol = Core::Vr::FullVr::PistolOf({shapes.data(), static_cast<size_t>(count)});
+    LOG_INFO(Lib_Move, "VR mode: {} weapons,{}; the pistol is weapon {}", count, kinds, pistol);
     return pistol;
 }
 
@@ -3145,6 +3459,34 @@ namespace GunSounds {
 static std::string ObjectName(u64 object);
 }
 static bool PauseMenuOpen(u64 controller);
+// Where the tutorial's charge would be placed: the deployable in use (pawn vt+0x1630) stands there
+// itself while it is held out (+0x19b0).
+static void TendTutorialCharge(u64 pawn) {
+    using GetFn = u64(PS4_SYSV_ABI*)(u64);
+    const bool out = g_tutorial.load() && *reinterpret_cast<const u8*>(pawn + 0x19b0) != 0;
+    bool on_door = false;
+    if (out) {
+        const u64 get = *reinterpret_cast<const u64*>(*reinterpret_cast<const u64*>(pawn) + 0x1630);
+        const u64 charge = InTitleCode(get) ? reinterpret_cast<GetFn>(get)(pawn) : 0;
+        const u64 root = charge >= 0x1000000000ULL && Readable(charge, 0x160)
+                             ? *reinterpret_cast<const u64*>(charge + 0x158)
+                             : 0;
+        if (root >= 0x1000000000ULL && Readable(root, 0x1b0)) {
+            const Core::Vr::Vec3 at = ReadWorld(root).pos;
+            on_door = Core::Vr::HintCards::OnTutorialDoor(at);
+            static int was = -1;
+            if (static_cast<int>(on_door) != was) {
+                was = on_door;
+                LOG_INFO(Lib_Move, "VR mode: the tutorial's charge is held out at ({:.0f} {:.0f} "
+                                   "{:.0f}): {}",
+                         at.x, at.y, at.z, on_door ? "on the door" : "not on the door");
+            }
+        }
+    }
+    g_charge_on_door.store(on_door);
+    g_charge_astray.store(out && !on_door);
+}
+
 static void LogWalking(u64 pawn);
 static void ShellInHand(u64 world, u64 pawn, u64 body);
 
@@ -3183,6 +3525,7 @@ static void TendModeState() {
                 game.previewing =
                     reinterpret_cast<CallBool>(0x80381ebb0ULL)(pawn) != 0; // IsPreviewing
             }
+            TendTutorialCharge(pawn);
             if (slot(0x1728, 0x80381fb60ULL)) {
                 for (s32 s = 0; s < 2 && game.detonator_slot < 0; ++s) {
                     // HasActiveDeployable: only a placed C4 is kept there.
@@ -3422,6 +3765,7 @@ static bool SupportHandSpot(Core::Vr::Vec3& at, Core::Vr::Quat& rot) {
                  GunArm().name, socket_text, a.x, a.y, a.z, bone_text, c.x, c.y, c.z,
                  g_grip_local.x, g_grip_local.y, g_grip_local.z);
     }
+    g_foregrip_fitted.store(foregrip.at != 0);
     static u64 told_for = 0;
     if (foregrip.at != 0 && told_for != gun && StillThere(foregrip)) {
         told_for = gun;
@@ -4287,6 +4631,126 @@ static const char16_t* HandBone(bool gun_hand) {
     return GunHandRight() == gun_hand ? u"r_hand_ue" : u"l_hand_ue";
 }
 
+static std::mutex g_hand_on_gun_mutex;
+static std::optional<HandOnGun> g_hand_on_gun;
+static std::optional<Core::Vr::Vec3> g_palm_from_wrist;
+static s64 g_hand_on_gun_ms = 0;
+
+std::optional<HandOnGun> FreeHandOnGun() {
+    std::lock_guard lock{g_hand_on_gun_mutex};
+    return RackNowMs() - g_hand_on_gun_ms < 200 ? g_hand_on_gun : std::nullopt;
+}
+std::optional<Core::Vr::Vec3> FreePalmFromWrist() {
+    std::lock_guard lock{g_hand_on_gun_mutex};
+    return RackNowMs() - g_hand_on_gun_ms < 200 ? g_palm_from_wrist : std::nullopt;
+}
+
+// Each frame: where the palm of the free hand is on the gun in the hand, as last drawn. The wrist
+// is taken where the arm is told to bring it: a contractor's arm is shorter than many a player's,
+// and stretched out along the gun the drawn hand stays behind (bench 31 Dec: 20 cm). The guns'
+// meshes look along their +Y with -X to the right; the hands' bones have the fingers along +Z and
+// the palm facing -X (the left one) or +X (the right one).
+static void TendHandOnGun(u64 body) {
+    using namespace Core::Vr::FullVr;
+    const u64 gun = g_held_gun_ptr;
+    std::optional<HandOnGun> on_gun;
+    std::optional<Core::Vr::Vec3> from_wrist;
+    const float out_of_palm = GunHandRight() ? -1.0f : 1.0f;
+    const auto palm_of = [out_of_palm](const Core::Vr::Vec3& wrist, const Core::Vr::Quat& turn) {
+        return Palm(wrist, Core::Vr::Rotate(turn, {0.0f, 0.0f, 1.0f}),
+                    Core::Vr::Rotate(turn, {out_of_palm, 0.0f, 0.0f}));
+    };
+    if (const auto hand = BoneInTheWorld(body, HandBone(false)); hand && g_map.ok) {
+        Core::Vr::Vec3 wrist = hand->pos;
+        {
+            std::lock_guard lock{g_free_mutex};
+            if (g_free_valid) {
+                const Core::Vr::Vec3 there = Core::Vr::Rotate(
+                    g_map.body.rot, {g_free[0] * g_map.body.size.x, g_free[1] * g_map.body.size.y,
+                                     g_free[2] * g_map.body.size.z});
+                wrist = Plus(g_map.body.pos, there);
+            }
+        }
+        const Core::Vr::Vec3 palm = palm_of(wrist, hand->rot);
+        const auto wrist_at = ToTracker(wrist), palm_at = ToTracker(palm);
+        if (wrist_at && palm_at) {
+            from_wrist = Minus(*palm_at, *wrist_at);
+        }
+        const u64 mesh = gun >= 0x1000000000ULL && Readable(gun, 0x3d0)
+                             ? *reinterpret_cast<const u64*>(gun + 0x3c8)
+                             : 0;
+        const GunShape* shape =
+            mesh >= 0x1000000000ULL && Readable(mesh, 0x1b0) ? ShapeOf(gun) : nullptr;
+        if (shape != nullptr) {
+            const WorldPlace m = ReadWorld(mesh);
+            const auto local = [&m](const Core::Vr::Vec3& world) {
+                const auto safe = [](float v) { return std::abs(v) > 1e-4f ? v : 1.0f; };
+                const Core::Vr::Vec3 v =
+                    Core::Vr::Rotate(Core::Vr::Conjugate(m.rot), Minus(world, m.pos));
+                return Core::Vr::Vec3{v.y / safe(m.size.y), -v.x / safe(m.size.x),
+                                      v.z / safe(m.size.z)};
+            };
+            const Core::Vr::Vec3 at = local(palm);
+            if (std::isfinite(at.x + at.y + at.z)) {
+                on_gun = HandOnGun{.gun = shape, .palm = at};
+                on_gun->rounds = GunRounds(gun);
+                on_gun->reserve = *reinterpret_cast<const s32*>(gun + 0x748);
+                const auto seen = [&m](const Core::Vr::Vec3& way) {
+                    const Core::Vr::Vec3 w = Core::Vr::Rotate(m.rot, way);
+                    return ToTracker({m.pos.x + w.x, m.pos.y + w.y, m.pos.z + w.z})
+                        .value_or(Core::Vr::Vec3{});
+                };
+                const Core::Vr::Vec3 grip = seen({});
+                on_gun->grip = Minus(grip, g_map.head);
+                on_gun->axes = {Minus(seen({0.0f, 1.0f, 0.0f}), grip),
+                                Minus(seen({-1.0f, 0.0f, 0.0f}), grip),
+                                Minus(seen({0.0f, 0.0f, 1.0f}), grip)};
+                const auto place = BoneInTheWorld(mesh, GunHandRight() ? u"SupportHandLeftSocket"
+                                                                       : u"SupportHandRightSocket");
+                if (place) {
+                    const Core::Vr::Vec3 s = local(palm_of(place->pos, place->rot));
+                    // (A socket the model has not reads as the model's own place.)
+                    if (s.x > -10.0f && s.x < 60.0f && std::abs(s.y) < 10.0f && s.z > -20.0f &&
+                        s.z < 12.0f && Distance(local(place->pos), {}) > 1.0f) {
+                        on_gun->support = s;
+                    }
+                }
+            }
+        }
+    }
+    static const GunShape* logged = nullptr;
+    if (on_gun && on_gun->gun != logged) {
+        logged = on_gun->gun;
+        const Core::Vr::Vec3 s = on_gun->support.value_or(Core::Vr::Vec3{});
+        LOG_INFO(Lib_Move,
+                 "VR mode: the gun's shape is number {}; the support hand's palm {} ({:.1f} {:.1f} "
+                 "{:.1f}) cm on it",
+                 on_gun->gun - Core::Vr::FullVr::GunShapes.data(),
+                 on_gun->support ? "at" : "not known:", s.x, s.y, s.z);
+    }
+    // Once, as the hand closes on the front.
+    static bool forced_was = false;
+    const bool forced = g_grip_forced.load();
+    if (forced != std::exchange(forced_was, forced)) {
+        HandSlide slide{};
+        if (forced && on_gun && on_gun->support && !g_foregrip_fitted.load()) {
+            slide.along = SlideOf(*on_gun->gun, on_gun->palm, *on_gun->support);
+            slide.up = slide.along != 0.0f ? on_gun->gun->rise : 0.0f;
+            LOG_INFO(Lib_Move,
+                     "VR mode: the hand closed at {:.1f} cm along the gun and stays at {:.1f} (the "
+                     "game's own hold: {:.1f})",
+                     on_gun->palm.x, on_gun->support->x + slide.along, on_gun->support->x);
+        }
+        g_hand_slide.store(slide);
+    }
+    g_can_rack.store(on_gun && on_gun->gun->has_handle && !g_needs_rack.load() &&
+                     *reinterpret_cast<const u64*>(gun + 0x478) != 0);
+    std::lock_guard lock{g_hand_on_gun_mutex};
+    g_hand_on_gun = on_gun;
+    g_palm_from_wrist = from_wrist;
+    g_hand_on_gun_ms = RackNowMs();
+}
+
 // How a small prop is held: turned (pitch, yaw, roll, degrees) and moved (cm) in the left hand's
 // bone l_hand_ue (+Z from the wrist to the fingers, -X out of the palm, -Y to the thumb), at a size; the middle of
 // its mesh's bounds (cm, its own axes) goes there. In the right hand's r_hand_ue, that bone's mirror
@@ -4363,6 +4827,10 @@ struct SlotPiece {
     bool detonator_failed{};
     bool detonator_model{};
 };
+static std::atomic<s64> g_chest_taken_ms{-10'000};
+bool EquipmentOnChest() {
+    return RackNowMs() - g_chest_taken_ms.load() < 500;
+}
 static void EquipmentOnBody(u64 world, u64 pawn, u64 body) {
     static u64 done_world = 0;
     static u32 done_gen = 0;
@@ -4377,7 +4845,11 @@ static void EquipmentOnBody(u64 world, u64 pawn, u64 body) {
         done_world = world;
         done_gen = g_world_gen;
         slots = {}; // another world's pieces went with it
-        LOG_INFO(Lib_Move, "VR mode: the map is {}", GunSounds::ObjectName(world));
+        const std::string map = GunSounds::ObjectName(world);
+        g_tutorial.store(map.starts_with("L_Tutorial"));
+        g_phrase.store(0);
+        g_reload_told.store(false);
+        LOG_INFO(Lib_Move, "VR mode: the map is {}", map);
     }
     if (pawn < 0x1000000000ULL || !Readable(pawn, 0x1ea0) || body < 0x1000000000ULL ||
         !g_map.ok) {
@@ -4439,6 +4911,9 @@ static void EquipmentOnBody(u64 world, u64 pawn, u64 body) {
                          : s.detonator_model ? "(a phone) is shown at the place"
                                              : "(a white block: the phone did not load) is shown");
             }
+            if (waits && g_detonator_slot.load() != slot) {
+                g_chest_taken_ms.store(RackNowMs());
+            }
             if (waits && s.detonator.at != 0) {
                 // In a hand it lies in the palm and turns with the hand; else it stands against
                 // the chest at the slot's place, its keypad outward.
@@ -4495,6 +4970,9 @@ static void EquipmentOnBody(u64 world, u64 pawn, u64 body) {
         const bool in_hand = held || RackNowMs() - s.let_go_at < 1000 ||
                              (game.previewing && in_use == slot) || game.detonator_slot == slot;
         const bool want = game.in_match && uses > 0 && !(slot == 0 && game.underbarrel) && !in_hand;
+        if (want) {
+            g_chest_taken_ms.store(RackNowMs());
+        }
         if (want && s.piece.at == 0 && !s.failed) {
             const u64 name = Pieces::ClassName(item);
             const EquipmentModel* model = nullptr;
@@ -5323,6 +5801,9 @@ static void TendWeapon(u64 anim) {
         // Every frame with a magazine in the hand: how far it is, in the game, from where it
         // goes on the gun (17 Dec: guessing that from the controllers kept missing).
         float to_well = -1.0f;
+        if (g_hand_mag != 0) {
+            KeepInHand(g_hand_mag);
+        }
         if (g_hand_mag != 0 && g_home_known && g_mag_home_parent != 0) {
             const u64 mag_root = *reinterpret_cast<const u64*>(g_hand_mag + 0x158);
             if (mag_root != 0) {
@@ -5371,6 +5852,7 @@ static void TendWeapon(u64 anim) {
             TendHandMagazine();
         }
         if (FullModeWanted() && anim >= 0x1000000000ULL && Readable(anim + 0x20, 8)) {
+            TendHandOnGun(*reinterpret_cast<const u64*>(anim + 0x20));
             PlaceChestMags(*reinterpret_cast<const u64*>(anim + 0x20));
         }
     }
@@ -5978,8 +6460,153 @@ static void TendHandsOnly(u64 anim) {
     g_own_body.store(body);
 }
 
+// The moving part of the gun in the hand, drawn as far back as the hand has it: its bones, by the
+// model's own list, moved along the gun in the matrices the picture is drawn with. Where the bones
+// are for the game does not change.
+struct PulledPart {
+    u64 component{};
+    u64 model{};
+    u64 bone{};
+    std::vector<bool> moves;
+    float back{}; // cm
+    /// A revolver's crane instead: how far it is turned (radians, from the top to the mesh's +X),
+    /// about a line along the gun through here (the mesh's X and Z).
+    float turned{};
+    float hinge_x{};
+    float hinge_z{};
+};
+static std::mutex g_pulled_mutex;
+static std::shared_ptr<const PulledPart> g_pulled;
+static std::atomic<u64> g_pulled_component{0};
+static std::atomic<s64> g_pulled_ms{0};
+
+// `bone` of the gun's model and all that hangs from it, drawn moved as `how` says.
+static void MoveBones(u64 mesh, u64 bone, PulledPart how) {
+    static constexpr u32 Model = 0x688;    // as in TendHandsOnly
+    static constexpr u32 BoneList = 0x138; // the same
+    const u64 model = *reinterpret_cast<const u64*>(mesh + Model);
+    if (model < 0x1000000000ULL || !Readable(model + BoneList, 12)) {
+        g_pulled_component.store(0);
+        return;
+    }
+    if (g_pulled && g_pulled->component == mesh && g_pulled->model == model &&
+        g_pulled->bone == bone) {
+        how.moves = g_pulled->moves;
+    } else {
+        const u64 list = *reinterpret_cast<const u64*>(model + BoneList);
+        const s32 count = *reinterpret_cast<const s32*>(model + BoneList + 8);
+        s32 moved = 0;
+        if (count > 0 && count < 256 && Readable(list, static_cast<u64>(count) * 16)) {
+            how.moves.resize(count);
+            for (s32 i = 0; i < count; ++i) {
+                const s32 parent = *reinterpret_cast<const s32*>(list + i * 16 + 8);
+                how.moves[i] = *reinterpret_cast<const u64*>(list + i * 16) == bone ||
+                               (parent >= 0 && parent < i && how.moves[parent]);
+                moved += how.moves[i];
+            }
+        }
+        LOG_INFO(Lib_Move, "VR mode: {} of the gun's {} bones are moved", moved, count);
+    }
+    how.component = mesh;
+    how.model = model;
+    how.bone = bone;
+    auto next = std::make_shared<const PulledPart>(std::move(how));
+    {
+        std::lock_guard lock{g_pulled_mutex};
+        g_pulled = std::move(next);
+    }
+    g_pulled_ms.store(RackNowMs());
+    g_pulled_component.store(mesh);
+}
+
+static void TendPulledPart() {
+    static constexpr u32 Model = 0x688;    // as in TendHandsOnly
+    const float pull = g_handle_pull.load();
+    const u64 gun = g_held_gun_ptr;
+    // It swings as in the gun's own reload, a quarter turn in 0.14 s.
+    static float cylinder = 0.0f;
+    static u64 of_gun = 0;
+    static s64 last_ms = 0;
+    const s64 now_ms = RackNowMs();
+    const float step = static_cast<float>(std::clamp<s64>(now_ms - last_ms, 0, 50)) / 140.0f;
+    last_ms = now_ms;
+    if (std::exchange(of_gun, gun) != gun) {
+        cylinder = 0.0f;
+    }
+    cylinder = std::clamp(cylinder + (g_cylinder_open.load() ? step : -step), 0.0f, 1.0f);
+    const u64 mesh = (pull > 0.0f || cylinder > 0.0f) && gun >= 0x1000000000ULL &&
+                             Readable(gun, 0x3d0)
+                         ? *reinterpret_cast<const u64*>(gun + 0x3c8)
+                         : 0;
+    const auto* shape =
+        mesh >= 0x1000000000ULL && Readable(mesh + Model, 8) ? ShapeOf(gun) : nullptr;
+    if (cylinder > 0.0f && shape != nullptr) {
+        static u64 crane = 0;
+        if (crane == 0) {
+            reinterpret_cast<Pieces::MakeName>(0x8005d7ea0ULL)(&crane, u"c_crane_ue", 1);
+        }
+        // (Its hinge, measured on both models: the left-handed one opens to the other side.)
+        const float side = GunHandRight() ? 1.0f : -1.0f;
+        MoveBones(mesh, crane, {.turned = side * cylinder * 1.5707963f,
+                                .hinge_x = side * 0.3f,
+                                .hinge_z = 1.56f});
+        return;
+    }
+    const float back = shape != nullptr ? Core::Vr::FullVr::ShownPull(*shape, pull) : 0.0f;
+    const RackPart* part = back > 0.0f ? FindRackPart(mesh) : nullptr;
+    if (part == nullptr || !part->found) {
+        g_pulled_component.store(0);
+        return;
+    }
+    MoveBones(mesh, part->bone, {.back = back});
+}
+
+static void PullPart(u64 matrices, u64 component) {
+    if (component == 0 || component != g_pulled_component.load() ||
+        RackNowMs() - g_pulled_ms.load() > 100) {
+        return;
+    }
+    std::shared_ptr<const PulledPart> part;
+    {
+        std::lock_guard lock{g_pulled_mutex};
+        part = g_pulled;
+    }
+    struct Array {
+        float* data;
+        s32 count;
+        s32 room;
+    };
+    const Array& drawn = *reinterpret_cast<const Array*>(matrices);
+    if (!part || part->component != component || drawn.data == nullptr ||
+        drawn.count != static_cast<s32>(part->moves.size()) ||
+        part->model != *reinterpret_cast<const u64*>(component + 0x688)) {
+        return;
+    }
+    // (The guns' models look along their +Y.)
+    const float c = std::cos(part->turned);
+    const float sine = std::sin(part->turned);
+    for (s32 i = 0; i < drawn.count; ++i) {
+        if (!part->moves[i]) {
+            continue;
+        }
+        float* const m = drawn.data + i * Core::Vr::HandsOnly::MatrixFloats;
+        m[13] -= part->back;
+        if (part->turned != 0.0f) {
+            for (s32 row = 0; row < 4; ++row) {
+                const float hx = row == 3 ? part->hinge_x : 0.0f;
+                const float hz = row == 3 ? part->hinge_z : 0.0f;
+                const float x = m[row * 4] - hx;
+                const float z = m[row * 4 + 2] - hz;
+                m[row * 4] = c * x + sine * z + hx;
+                m[row * 4 + 2] = c * z - sine * x + hz;
+            }
+        }
+    }
+}
+
 // Called for every mesh that is made ready to be drawn (see BonesMagic).
 static void FoldBody(u64 matrices, u64 component) {
+    PullPart(matrices, component);
     if (component == 0 || component != g_own_body.load() ||
         RackNowMs() - g_own_body_ms.load() > BodySeenMs) {
         return;
@@ -6008,6 +6635,36 @@ static void FoldBody(u64 matrices, u64 component) {
     using namespace Core::Vr::HandsOnly;
     Fold({drawn.data, static_cast<size_t>(drawn.count) * MatrixFloats},
          {bones.data, static_cast<size_t>(bones.count) * TransformFloats}, folded->folds);
+}
+
+void TellReloadByHand() {
+    static constexpr s32 ReloadLesson = 9;
+    if (g_tutorial.load() && g_phrase.load() == ReloadLesson && !g_reload_told.exchange(true)) {
+        LOG_INFO(Lib_Move, "VR mode: the tutorial is told of the reload by hand");
+    }
+}
+
+TutorialPhrase LastTutorialPhrase() {
+    return {g_phrase.load(), g_phrases.load()};
+}
+
+// A sound is about to be started at a place: whether it is one of the tutorial's phrases, which is
+// left out and kept as the lesson that is on.
+static bool LeaveOutVoice(u64 event) {
+    if (event < 0x1000000000ULL || !Readable(event, 0x20)) {
+        return false;
+    }
+    const std::string name = GunSounds::NameText(*reinterpret_cast<const u64*>(event + 0x18));
+    for (const std::string_view who : {"WE_VO_FATHER_TUTORIAL_", "WE_VO_MOTHER_TUTORIAL_"}) {
+        if (name.starts_with(who)) {
+            g_phrase.store(std::atoi(name.c_str() + who.size()));
+            g_reload_told.store(false);
+            ++g_phrases;
+            LOG_INFO(Lib_Move, "Tutorial voices: {} is left out", name);
+            return true;
+        }
+    }
+    return false;
 }
 
 static void PlaceFreeArm(u8* data, u64 anim) {
@@ -6138,6 +6795,7 @@ static void PlaceFreeArm(u8* data, u64 anim) {
             TendHandsOnly(anim);
         }
         TendWeapon(anim);
+        TendPulledPart();
         g_last_left_hand = {thrower.pose.position.x, thrower.pose.position.y,
                             thrower.pose.position.z};
         g_have_left_hand = true;
@@ -6254,6 +6912,9 @@ s32 PS4_SYSV_ABI sceMoveGetDeviceInfo(s32 handle, OrbisMoveDeviceInfo* info, u64
     if (handle == BodyTurnMagic) {
         BodyForward(reinterpret_cast<u64>(info));
         return ORBIS_OK;
+    }
+    if (handle == VoiceMagic) {
+        return LeaveOutVoice(reinterpret_cast<u64>(info)) ? 1 : ORBIS_OK;
     }
     if (handle == BonesMagic) {
         FoldBody(reinterpret_cast<u64>(info), extra);

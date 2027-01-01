@@ -69,8 +69,9 @@ body:
       label: Controller
       description: What you were using to play.
       options:
-        - Aim controller (VR controller)
-        - DualShock 4
+        - VR controllers
+        - Gamepad
+        - PlayStation VR Aim controller
         - Other
   - type: dropdown
     id: area

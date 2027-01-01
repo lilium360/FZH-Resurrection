@@ -138,10 +138,14 @@ void SomethingToUseGoesFirst() {
     q.Hold(A, 0.1);
     q.Hold(0, 0.05);
     CHECK(q.seen == 0 && q.events.empty());
-    // Not known what it does: it is the game's, and only Menu opens.
+    // Not known what it does: it is the game's, and Menu opens where it may.
     q.in.unknown = true;
     q.Hold(A, 2.0);
     CHECK(q.seen == A && !q.gesture.Focused());
+    q.Hold(Menu, 0.1);
+    CHECK(q.seen == Menu && !q.gesture.Focused());
+    q.Hold(0, 0.1);
+    q.in.menu_opens = true;
     q.Hold(Menu, 0.1);
     CHECK(q.gesture.Focused());
 }
@@ -160,8 +164,31 @@ void AnInvitationThatArrivesDuringAPressWaits() {
     CHECK(p.seen == A && !p.gesture.Focused());
 }
 
-void MenuDoesWhatItDid() {
+void MenuOnlyPauses() {
+    for (const bool answerable : {true, false}) {
+        Player p;
+        p.in.answerable = answerable;
+        p.in.recallable = !answerable;
+        for (int press = 0; press < 3; ++press) {
+            p.Hold(Menu, 0.1);
+            CHECK(p.seen == Menu);
+            p.Hold(0, 0.1);
+        }
+        p.Hold(Menu, 2.0);
+        CHECK(p.seen == Menu && !p.gesture.Focused() && p.events.empty());
+        // With the invitation open too it is the game's, and answers nothing.
+        p.Hold(0, 0.1);
+        p.Hold(A, 0.6);
+        p.Hold(0, 0.1);
+        CHECK(p.gesture.Focused());
+        p.Hold(Menu, 0.1);
+        CHECK(p.seen == Menu && p.gesture.Focused());
+    }
+}
+
+void MenuOpensInOtherTitles() {
     Player p;
+    p.in.menu_opens = true;
     p.in.answerable = true;
     p.Hold(Menu, 0.1);
     CHECK(p.gesture.Focused() && p.ever_seen == 0);
@@ -197,7 +224,8 @@ int main() {
     AWaitingOneComesBack();
     SomethingToUseGoesFirst();
     AnInvitationThatArrivesDuringAPressWaits();
-    MenuDoesWhatItDid();
+    MenuOnlyPauses();
+    MenuOpensInOtherTitles();
     TheGamesQuestionsKeepAAndB();
     if (failures == 0) {
         std::printf("invitation checks passed\n");
