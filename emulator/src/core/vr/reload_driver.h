@@ -6,7 +6,10 @@
 #include <array>
 #include <optional>
 
+#include "core/vr/front_pull.h"
+#include "core/vr/gun_touch.h"
 #include "core/vr/manual_reload.h"
+#include "core/vr/pump_gesture.h"
 #include "core/vr/rack_gesture.h"
 #include "core/vr/vr_runtime.h"
 
@@ -38,6 +41,19 @@ public:
         std::optional<Vec3> neck;
         /// The magazine release (B for a right gun hand, Y for a left one) is held.
         bool release{};
+        /// What the free hand's palm touches of the gun, if its shape is known.
+        std::optional<FullVr::Piece> piece;
+        /// The gun may be racked though it waits for nothing (never while it fires).
+        bool can_rack{};
+        /// It is a revolver; a round is missing from it and there are more.
+        bool revolver{};
+        bool wants_rounds{};
+        /// How far the free hand's palm is from its cylinder swung out, metres.
+        std::optional<float> to_cylinder;
+        /// The free hand holds the gun by its pump.
+        bool on_pump{};
+        /// It holds the gun by a handguard that has the handle within it (see FrontPull).
+        bool on_handle_front{};
         /// The free hand is right by the gun.
         bool near_gun{};
         /// The free arm holds the free hand on the gun's front grip.
@@ -71,6 +87,24 @@ public:
     /// The free hand has a magazine in it, or is at the handle while a rack is wanted: it takes
     /// nothing else. (With the magazine only out of the gun, equipment can still be taken.)
     bool FreeHandCommitted(const Frame& frame) const;
+    /// A revolver's cylinder is out: it does not fire.
+    bool CylinderOpen() const {
+        return cylinder_open;
+    }
+    /// The magazine is in the gun, to be pulled out.
+    bool MagazineIn() const {
+        return reload.GetStage() == ManualReload::Stage::Loaded && !reload.HoldingPulled();
+    }
+    /// The magazine is out and none is in the hand: a squeeze may be for a fresh one.
+    bool WantsMagazine() const {
+        return reload.GetStage() == ManualReload::Stage::Empty && !reload.HoldingPulled();
+    }
+    bool AtAmmunition(const Vec3& hand, const Vec3& head) const {
+        return reload.TakesFreshAt(hand, head);
+    }
+    void SetChestTaken(bool taken) {
+        reload.SetChestTaken(taken);
+    }
 
     Output Update(const Frame& frame);
 
@@ -80,11 +114,23 @@ private:
     /// frame: learnt from the game's model while a rack is wanted, else the guess.
     void PlaceHandle(const Frame& frame);
     std::optional<Vec3> InGunFrame(const Frame& frame, const Vec3& point) const;
+    /// A squeeze of the free hand takes the handle.
+    bool AtHandle(const Frame& frame) const;
+    /// The handle, slide or pump has come all the way back, or gone home.
+    void HandleBack(Output& out, bool wanted, float pull) const;
+    void HandleHome(Output& out) const;
     /// The gun in the hand takes shells and has room, and the free hand is at the pouch.
     bool ShellAtPouch(const Frame& frame) const;
 
+    bool cylinder_open{};
+    /// When the last fresh magazine went in, until the gun is ready.
+    std::optional<double> loaded_at;
     ManualReload reload;
     RackGesture rack;
+    PumpGesture pump;
+    /// The furthest back it went in this hold, for the log.
+    float pump_most{-1.0f};
+    FrontPull front_pull;
     unsigned life{};
     bool life_known{};
     bool release_was{};

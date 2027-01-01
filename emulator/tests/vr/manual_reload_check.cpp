@@ -350,6 +350,33 @@ void AMagazineGoesInGenerously() {
     }
 }
 
+void ACylinderSwingsOutAndIn() {
+    ManualReload reload;
+    using Stage = ManualReload::Stage;
+    CHECK(!reload.TurnCylinder(false)); // full: it stays in
+    CHECK(reload.TurnCylinder(true) && reload.RoundsInside());
+    CHECK(reload.GetStage() == Stage::Empty && !reload.HoldingPulled());
+    CHECK(reload.TurnCylinder(false) && reload.GetStage() == Stage::Loaded);
+    // Open, one round from the belt to the gun: in, and nothing is asked of the title before.
+    CHECK(reload.TurnCylinder(true));
+    const Vec3 head{0.0f, 1.7f, 0.0f};
+    const Vec3 gun{0.1f, 1.4f, -0.4f};
+    const Vec3 chest{-0.1f, 1.3f, -0.1f};
+    double t = 1.0;
+    reload.Update(t, gun, chest, head, 0.0f);
+    reload.Update(t += 0.05, gun, chest, head, 1.0f);
+    CHECK(reload.GetStage() == Stage::Carrying && !reload.RoundsInside());
+    CHECK(!reload.TurnCylinder(true)); // the button does nothing with a round in the hand
+    for (int i = 1; i <= 20; ++i) {
+        const float k = static_cast<float>(i) / 20.0f;
+        reload.Update(t += 0.02, gun,
+                      Vec3{chest.x + (gun.x - chest.x) * k, chest.y + (gun.y - chest.y) * k,
+                           chest.z + (gun.z - chest.z) * k},
+                      head, 1.0f);
+    }
+    CHECK(reload.GetStage() == Stage::Loaded);
+}
+
 void AShellIsTakenWithTheGunLoaded() {
     const Vec3 gun{0.2f, 1.2f, -0.4f};
     const Vec3 head{0.0f, 1.6f, 0.0f};
@@ -570,6 +597,7 @@ void EveryGunHasTheGamesOwnSounds() {
 } // namespace
 
 int ManualReloadChecks() {
+    ACylinderSwingsOutAndIn();
     TakenAnywhereRoundTheHandle();
     ASqueezeAMomentEarlyTakesIt();
     AGripThatDipsKeepsHold();

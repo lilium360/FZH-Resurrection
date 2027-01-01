@@ -43,11 +43,38 @@ void ReloadDriver::Buzz(Output& out, bool gun_hand, float amplitude, long long n
     }
 }
 
+void ReloadDriver::HandleBack(Output& out, bool wanted, float pull) const {
+    Libraries::Move::SendMagazineEvent(wanted ? Mag::Rack : Mag::Eject);
+    Buzz(out, false, 0.9f, 60'000'000);
+    Buzz(out, true, 0.6f, 40'000'000);
+    Libraries::Move::PlayGunSound(GunSound::HandleBack);
+    LOG_INFO(Core_Vr, "Manual reload: handle pulled back {:.3f} m: {}", pull,
+             wanted ? "racked" : "the round in the chamber comes out");
+}
+
+void ReloadDriver::HandleHome(Output& out) const {
+    Buzz(out, false, 0.5f, 30'000'000);
+    Libraries::Move::PlayGunSound(GunSound::HandleForward);
+    LOG_INFO(Core_Vr, "Manual reload: handle let go");
+}
+
 std::optional<Vec3> ReloadDriver::InGunFrame(const Frame& frame, const Vec3& point) const {
     if (!frame.gun_hand) {
         return std::nullopt;
     }
     return Rotate(Inverse(frame.gun_hand->orientation), Minus(point, frame.gun_hand->position));
+}
+
+bool ReloadDriver::AtHandle(const Frame& frame) const {
+    // (For a gun that waits for nothing only what the palm touches tells.)
+    if (!frame.other_hand || !(Libraries::Move::NeedsRack() || (frame.can_rack && frame.piece))) {
+        return false;
+    }
+    if (frame.piece) {
+        return *frame.piece == FullVr::Piece::Handle;
+    }
+    const auto hand = InGunFrame(frame, *frame.other_hand);
+    return hand && rack.InReach(*hand);
 }
 
 bool ReloadDriver::ShellAtPouch(const Frame& frame) const {
@@ -87,11 +114,7 @@ bool ReloadDriver::FreeHandBusy(const Frame& frame) const {
     if (rack.Holding() || ShellAtPouch(frame)) {
         return true;
     }
-    if (!Libraries::Move::NeedsRack() || !frame.other_hand) {
-        return false;
-    }
-    const auto hand = InGunFrame(frame, *frame.other_hand);
-    return hand && rack.InReach(*hand);
+    return AtHandle(frame);
 }
 
 bool ReloadDriver::FreeHandAsksFirst(const Frame& frame) const {
@@ -114,11 +137,7 @@ bool ReloadDriver::FreeHandCommitted(const Frame& frame) const {
     if (rack.Holding()) {
         return true;
     }
-    if (!Libraries::Move::NeedsRack() || !frame.other_hand) {
-        return false;
-    }
-    const auto hand = InGunFrame(frame, *frame.other_hand);
-    return hand && rack.InReach(*hand);
+    return AtHandle(frame);
 }
 
 void ReloadDriver::PlaceHandle(const Frame& frame) {
@@ -167,6 +186,8 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
         life = frame.life;
         reload.Reset();
         rack.Reset();
+        pump.Reset();
+        front_pull = {};
         learnt = {};
         rack_squeeze = false;
     }
@@ -174,6 +195,7 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
         // Reloading needs the gun in the hand: meanwhile the reload waits where it is, and the
         // magazine release does nothing.
         release_was = frame.release;
+        Libraries::Move::SetHandlePull(0.0f);
         return out;
     }
     const auto magazine_at = [&]() -> std::optional<Vec3> {
@@ -185,7 +207,19 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
                     Rotate(frame.gun_hand->orientation, Vec3{spot[0], spot[1], spot[2]}));
     };
 
-    if (frame.release && !release_was) {
+    if (!frame.revolver && reload.RoundsInside()) {
+        reload.TurnCylinder(false); // another gun was taken
+    }
+    if (frame.release && !release_was && frame.revolver) {
+        if (reload.TurnCylinder(frame.wants_rounds)) {
+            const bool open = reload.RoundsInside();
+            Buzz(out, true, 0.5f, 30'000'000);
+            if (!open) {
+                Libraries::Move::PlayGunSound(GunSound::MagazineIn);
+            }
+            LOG_INFO(Core_Vr, "Manual reload: the cylinder {}", open ? "swings out" : "goes back in");
+        }
+    } else if (frame.release && !release_was) {
         // With the other hand squeezed at the magazine (not locked on the front grip), it drops
         // into that hand (17 Dec, G: to see its rounds).
         std::optional<Vec3> catch_at;
@@ -225,7 +259,8 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
         if (const auto mag = magazine_at(); mag && frame.other_hand) {
             to_mag = Distance(*frame.other_hand, *mag);
             by_mag = !Libraries::Move::FreeHandOnFrontGrip() &&
-                     Libraries::Move::HandNearerMagazine() && to_mag <= 0.18f;
+                     (frame.piece ? *frame.piece == FullVr::Piece::Magazine
+                                  : Libraries::Move::HandNearerMagazine() && to_mag <= 0.18f);
         }
         Libraries::Move::SetHandToMagazine(to_mag);
         reload.SetPullByHand(by_mag);
@@ -242,7 +277,10 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
         reload.NoFreshMagazine();
         LOG_INFO(Core_Vr, "Manual reload: no spare magazines left in the pouch");
     }
-    reload.SetGameWell(game_cm >= 0.0f ? std::optional<float>{game_cm / 100.0f} : std::nullopt);
+    // (A revolver has no magazine well: the game's figure for it is 0 from the start.)
+    reload.SetGameWell(frame.revolver   ? frame.to_cylinder
+                       : game_cm >= 0.0f ? std::optional<float>{game_cm / 100.0f}
+                                         : std::nullopt);
     {
         // A pump shotgun's shells: taken at the pouch with the gun still loaded (a tick says the
         // hand is there).
@@ -275,7 +313,9 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
     }
     const std::optional<Vec3> hand =
         frame.other_hand ? InGunFrame(frame, *frame.other_hand) : std::nullopt;
-    const RackGesture::Result racked = rack.Update(seconds, wanted, hand, frame.other_grip);
+    const RackGesture::Result racked = rack.Update(
+        seconds, wanted || frame.can_rack, hand, frame.other_grip,
+        frame.piece ? std::optional<bool>{*frame.piece == FullVr::Piece::Handle} : std::nullopt);
     switch (racked.event) {
     case RackGesture::Event::Grabbed:
         rack_squeeze = true;
@@ -286,16 +326,10 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
                  handle_from_game ? "the gun's model" : "the guess");
         break;
     case RackGesture::Event::Pulled:
-        Libraries::Move::SendMagazineEvent(Mag::Rack);
-        Buzz(out, false, 0.9f, 60'000'000);
-        Buzz(out, true, 0.6f, 40'000'000);
-        Libraries::Move::PlayGunSound(GunSound::HandleBack);
-        LOG_INFO(Core_Vr, "Manual reload: handle pulled back {:.3f} m: racked", racked.pull);
+        HandleBack(out, wanted, racked.pull);
         break;
     case RackGesture::Event::Released:
-        Buzz(out, false, 0.5f, 30'000'000);
-        Libraries::Move::PlayGunSound(GunSound::HandleForward);
-        LOG_INFO(Core_Vr, "Manual reload: handle let go");
+        HandleHome(out);
         break;
     case RackGesture::Event::Dropped:
         LOG_INFO(Core_Vr, "Manual reload: handle let go before it was pulled back far enough");
@@ -307,6 +341,37 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
                      rack.Reach(*hand));
         }
         break;
+    }
+    // A pump is worked by the hand that holds the gun by it.
+    {
+        const bool on_pump = frame.on_pump && hand && (wanted || frame.can_rack || pump.Open());
+        const Vec3 back = rack.Axis();
+        const auto stroke = pump.Update(
+            seconds, on_pump ? std::optional<float>{FullVr::Dot(*hand, back)} : std::nullopt,
+            wanted);
+        const bool on_front =
+            frame.on_handle_front && !wanted && (frame.can_rack || front_pull.Open());
+        const auto pulled = front_pull.Update(seconds, frame.gun_hand,
+                                              on_front ? frame.other_hand : std::nullopt, back);
+        if (pulled.event == FrontPull::Event::Pulled) {
+            HandleBack(out, false, pulled.pull);
+        } else if (pulled.event == FrontPull::Event::Closed) {
+            HandleHome(out);
+        }
+        Libraries::Move::SetHandlePull(racked.holding ? racked.pull
+                                                      : std::max(stroke.pull, pulled.pull));
+        if (on_pump) {
+            pump_most = std::max(pump_most, stroke.pull);
+        } else if (pump_most >= 0.0f) {
+            LOG_INFO(Core_Vr, "Manual reload: the pump let go of; it went {:.3f} m back at most",
+                     pump_most);
+            pump_most = -1.0f;
+        }
+        if (stroke.event == PumpGesture::Event::Pulled) {
+            HandleBack(out, wanted, stroke.pull);
+        } else if (stroke.event == PumpGesture::Event::Closed) {
+            HandleHome(out);
+        }
     }
     // A squeeze that took the handle stays the handle's until let go: the magazine part does not
     // see it.
@@ -361,7 +426,14 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
     if (stage == ManualReload::Stage::Empty && last_stage == ManualReload::Stage::Carrying) {
         Libraries::Move::SendMagazineEvent(Mag::Drop); // let go on the way
     }
+    if (stage != ManualReload::Stage::Loaded) {
+        loaded_at.reset();
+    } else if (loaded_at && seconds - *loaded_at > 0.4 && !wanted) {
+        loaded_at.reset();
+        Libraries::Move::TellReloadByHand();
+    }
     if (stage == ManualReload::Stage::Loaded && last_stage == ManualReload::Stage::Carrying) {
+        loaded_at = seconds;
         Libraries::Move::SendMagazineEvent(Mag::Insert);
         if (fresh_press) {
             // Snapped into the well (the game's own reload, when pressed, plays its own sounds).
@@ -383,6 +455,8 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
         Libraries::Move::LearnMagazineHere();
     }
     last_stage = stage;
+    cylinder_open = frame.revolver && stage != ManualReload::Stage::Loaded;
+    Libraries::Move::SetCylinderOpen(cylinder_open);
 
     if (pressed) {
         // For tuning: how far the hands are apart, and from the head, at each squeeze.

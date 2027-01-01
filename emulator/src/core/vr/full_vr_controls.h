@@ -9,6 +9,7 @@
 #include <optional>
 #include <utility>
 
+#include "core/vr/gun_touch.h"
 #include "core/vr/vr_runtime.h"
 
 namespace Core::Vr {
@@ -167,6 +168,12 @@ struct Hands {
     int other_cancel_slot{-1};
     /// The same for the gun hand, while the gun hangs (it can take equipment then too).
     int gun_slot{-1};
+    std::optional<int> gun_cancel_slot;
+    /// What the free hand's palm touches of the gun, when the gun is one whose shape is known (see
+    /// FindTouch): this and not the distances below then says what a squeeze takes.
+    std::optional<Piece> other_piece;
+    /// Touching the front and as good as on it: it is taken before ammunition.
+    bool other_front_sure{};
     /// The free hand is on the gun (its front grip, or right by it).
     bool other_on_gun{};
     /// How far the free hand is from where the gun in the hand is held with the other hand (its
@@ -387,6 +394,7 @@ inline float HeadYaw(const Quat& head) {
 /// so a left gun hand mirrors them all.
 struct Body {
     Vec3 neck;
+    Vec3 eyes;
     Vec3 forward{0.0f, 0.0f, -1.0f};
     Vec3 side{1.0f, 0.0f, 0.0f};
 
@@ -396,6 +404,11 @@ struct Body {
     }
     Vec3 At(const Vec3& local) const {
         return Plus(neck, Way(local));
+    }
+    /// The other way round: where a point is on the body.
+    Vec3 Local(const Vec3& at) const {
+        const Vec3 d = Minus(at, neck);
+        return {Dot(d, side), d.y, Dot(d, forward)};
     }
 };
 
@@ -452,6 +465,7 @@ struct BodyPlaces {
     static Body From(const Vec3& eyes, const Quat& head, float facing_yaw, bool gun_right) {
         Body body;
         body.neck = Plus(eyes, Rotate(head, EyesToNeck));
+        body.eyes = eyes;
         body.forward = {-std::sin(facing_yaw), 0.0f, -std::cos(facing_yaw)};
         const Vec3 right{std::cos(facing_yaw), 0.0f, -std::sin(facing_yaw)};
         body.side = gun_right ? right : Times(right, -1.0f);
@@ -493,6 +507,34 @@ struct BodyPlaces {
                       float radius = SlotRadius) {
         const auto [slot, distance] = NearestSlot(hand, body);
         return distance <= radius + (slot == was ? SlotKeep : 0.0f) ? slot : -1;
+    }
+
+    /// The slot a squeeze of the free hand takes from, -1 for none: the place nearest the hand the
+    /// player sees (`drawn`, its palm) or the hand itself (`real`), if the chest wins over what the
+    /// palm touches of the gun. Reaching for ammunition only a hand right at the place gets it.
+    static int FreeHandSlot(const Vec3& drawn, const Vec3& real, const Body& body, int was,
+                            const std::optional<Touch>& touch, bool ammunition) {
+        constexpr float Right = 10.0f;
+        const auto [by_eye, eye] = NearestSlot(drawn, body);
+        const auto [by_feel, feel] = NearestSlot(real, body);
+        const int slot = eye <= feel ? by_eye : by_feel;
+        const float keep = slot == was ? SlotKeep : 0.0f;
+        const Vec3 place = body.At(Slots[slot]);
+        const float seen = std::max(Distance(drawn, place) - keep, 0.0f) * 100.0f;
+        const float felt = std::max(Distance(real, place) - keep, 0.0f) * 100.0f;
+        if (ammunition && std::min(seen, felt) > Right) {
+            return -1;
+        }
+        return ChestWins(seen, felt, touch.value_or(Touch{})) ? slot : -1;
+    }
+
+    /// Equipment let go here goes back to the chest: by its place, or by where on the body the hand
+    /// took it (`taken`, see Body::Local), which can be further from the place than this.
+    static bool PutsBack(const Vec3& hand, const Body& body, int slot,
+                         const std::optional<Vec3>& taken) {
+        constexpr float Near = 0.12f;
+        return (slot >= 0 && Distance(hand, body.At(Slots[slot])) <= Near) ||
+               (taken && Distance(hand, body.At(*taken)) <= Near);
     }
 
     /// The weapon whose place the gun hand is at (the nearer one where both reach), none if neither.
@@ -906,9 +948,17 @@ private:
         hand.last_place = usable_slot;
 
         const bool was_front = hand.hold == Hold::FrontGrip;
+        const bool at_front = hands.other_piece
+                                  ? *hands.other_piece == Piece::Front
+                                  : hands.other_front_distance <= FrontTake &&
+                                        hands.other_front_distance <= hands.other_magazine_distance;
+        const bool at_magazine = hands.other_piece
+                                     ? *hands.other_piece == Piece::Magazine
+                                     : hands.other_magazine_distance < hands.other_front_distance;
         const bool asks = hands.other_busy && !game.knocked && hands.other_asks_first &&
                           game.interact_told && !hands.other_on_gun &&
-                          hands.other_front_distance > FrontTake;
+                          (hands.other_piece ? *hands.other_piece == Piece::None
+                                             : hands.other_front_distance > FrontTake);
         if (pressed && hand.hold == Hold::None) {
             if (game.death_cam) {
                 hand.hold = Hold::Afterlife;
@@ -925,16 +975,15 @@ private:
                 } else {
                     TakeFromPlace(hand, hands.other_slot, game);
                 }
-            } else if (hands.other_busy && (!asks || KeptBy(gun) != Why::None)) {
+            } else if (hands.other_busy && (!asks || KeptBy(gun) != Why::None) &&
+                       !(at_front && hands.other_front_sure && hands.gun_held &&
+                         !hands.other_committed)) {
                 hand.why = Why::Reload;
-            } else if (hands.gun_held && hands.other_front_distance <= FrontTake &&
-                       hands.other_front_distance <= hands.other_magazine_distance) {
+            } else if (hands.gun_held && at_front) {
                 hand.hold = Hold::FrontGrip;
                 hand.why = Why::FrontGrip;
             } else if (hands.other_on_gun) {
-                hand.why = hands.other_magazine_distance < hands.other_front_distance
-                               ? Why::Magazine
-                               : Why::OnTheGun;
+                hand.why = at_magazine ? Why::Magazine : Why::OnTheGun;
             } else if (const Why kept = KeptBy(gun); kept != Why::None) {
                 hand.why = kept;
             } else {
@@ -1009,7 +1058,7 @@ private:
                 StartInteract(hand, now, game);
             }
         }
-        Tend(hand, now, let_go, trigger_pressed, place, game);
+        Tend(hand, now, let_go, trigger_pressed, hands.gun_cancel_slot.value_or(place), game);
     }
 
     void Buttons(double now, Output& out) {

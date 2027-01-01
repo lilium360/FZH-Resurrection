@@ -24,7 +24,6 @@ using ImGui::InviteBanner::QuadWidth;
 
 // The rows of the invitation banner itself (its panel is 640 x 98 in a 960 wide picture).
 constexpr u32 BannerRows = 147;
-constexpr vk::DeviceSize StagingSize = vk::DeviceSize{QuadWidth} * QuadHeight * 4;
 
 float Env(const char* name, float fallback, float lo, float hi) {
     const char* value = std::getenv(name);
@@ -106,7 +105,7 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
         if (!ImGui::InviteBanner::IsActive() || !Places().enabled) {
             return nullptr;
         }
-        if (!Create(session, graphics, queue_mutex)) {
+        if (!Create(session, graphics, queue_mutex, QuadWidth, QuadHeight, "Invitation banner")) {
             Destroy(graphics, queue_mutex);
             failed = true;
             LOG_ERROR(Core_Vr, "The invitation banner cannot be shown in the headset: it is "
@@ -163,13 +162,13 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
 
     const Place& p = Places().Of(kind);
     const float up = p.up_deg * 0.017453293f;
-    const float width = 2.0f * p.distance * std::tan(p.width_deg * 0.017453293f / 2.0f);
+    const float wide = 2.0f * p.distance * std::tan(p.width_deg * 0.017453293f / 2.0f);
     // Only the rows the panel fills. Unless centred, a taller panel keeps the banner's top edge and
     // grows downwards.
-    const float height = width * static_cast<float>(rows) / QuadWidth;
-    const float banner_height = width * static_cast<float>(BannerRows) / QuadWidth;
+    const float high = wide * static_cast<float>(rows) / QuadWidth;
+    const float banner_height = wide * static_cast<float>(BannerRows) / QuadWidth;
     const bool centred = kind == Kind::Picker || kind == Kind::Calibration;
-    const float raise = lift * height - (centred ? 0.0f : (height - banner_height) / 2.0f);
+    const float raise = lift * high - (centred ? 0.0f : (high - banner_height) / 2.0f);
     layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     layer.space = view_space;
     layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -182,12 +181,16 @@ const XrCompositionLayerBaseHeader* BannerQuad::Layer(XrSession session, XrSpace
     layer.pose.orientation = {std::sin(up / 2.0f), 0.0f, 0.0f, std::cos(up / 2.0f)};
     layer.pose.position = {0.0f, p.distance * std::sin(up) + raise * std::cos(up),
                            -p.distance * std::cos(up) + raise * std::sin(up)};
-    layer.size = {width, height};
+    layer.size = {wide, high};
     return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
 }
 
-bool BannerQuad::Create(XrSession session, const OpenXrHost::Graphics& graphics,
-                        std::mutex& queue_mutex) {
+bool QuadPicture::Create(XrSession session, const OpenXrHost::Graphics& graphics,
+                         std::mutex& queue_mutex, u32 width_, u32 height_, const char* what_) {
+    width = width_;
+    height = height_;
+    what = what_;
+    const vk::DeviceSize size = vk::DeviceSize{width} * height * 4;
     uint32_t count = 0;
     xrEnumerateSwapchainFormats(session, 0, &count, nullptr);
     std::vector<int64_t> formats(count);
@@ -201,7 +204,7 @@ bool BannerQuad::Create(XrSession session, const OpenXrHost::Graphics& graphics,
         }
     }
     if (format == 0) {
-        LOG_ERROR(Core_Vr, "Invitation banner: no sRGB picture format offered");
+        LOG_ERROR(Core_Vr, "{}: no sRGB picture format offered", what);
         return false;
     }
 
@@ -209,8 +212,8 @@ bool BannerQuad::Create(XrSession session, const OpenXrHost::Graphics& graphics,
     info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     info.format = format;
     info.sampleCount = 1;
-    info.width = QuadWidth;
-    info.height = QuadHeight;
+    info.width = width;
+    info.height = height;
     info.faceCount = 1;
     info.arraySize = 1;
     info.mipCount = 1;
@@ -229,8 +232,8 @@ bool BannerQuad::Create(XrSession session, const OpenXrHost::Graphics& graphics,
         }
     }
     if (XR_FAILED(result) || listed.empty()) {
-        LOG_ERROR(Core_Vr, "Invitation banner: no swapchain of {}x{} (XrResult {})", QuadWidth,
-                  QuadHeight, static_cast<int>(result));
+        LOG_ERROR(Core_Vr, "{}: no swapchain of {}x{} (XrResult {})", what, width, height,
+                  static_cast<int>(result));
         return false;
     }
     images.clear();
@@ -240,7 +243,7 @@ bool BannerQuad::Create(XrSession session, const OpenXrHost::Graphics& graphics,
 
     const vk::Device device = graphics.device;
     const auto [buffer_result, buffer] = device.createBuffer(vk::BufferCreateInfo{
-        .size = StagingSize,
+        .size = size,
         .usage = vk::BufferUsageFlagBits::eTransferSrc,
         .sharingMode = vk::SharingMode::eExclusive,
     });
@@ -274,7 +277,7 @@ bool BannerQuad::Create(XrSession session, const OpenXrHost::Graphics& graphics,
     if (device.bindBufferMemory(staging, memory, 0) != vk::Result::eSuccess) {
         return false;
     }
-    const auto [map_result, pointer] = device.mapMemory(memory, 0, StagingSize);
+    const auto [map_result, pointer] = device.mapMemory(memory, 0, size);
     if (map_result != vk::Result::eSuccess) {
         return false;
     }
@@ -304,12 +307,12 @@ bool BannerQuad::Create(XrSession session, const OpenXrHost::Graphics& graphics,
     fresh = true;
     uploaded = false;
     key = ~u64{0};
-    LOG_INFO(Core_Vr, "Invitation banner: a quad layer of {}x{} ({}), {} images", QuadWidth,
-             QuadHeight, bgra ? "BGRA" : "RGBA", images.size());
+    LOG_INFO(Core_Vr, "{}: a quad layer of {}x{} ({}), {} images", what, width, height,
+             bgra ? "BGRA" : "RGBA", images.size());
     return true;
 }
 
-bool BannerQuad::Upload(const OpenXrHost::Graphics& graphics, std::mutex& queue_mutex) {
+bool QuadPicture::Upload(const OpenXrHost::Graphics& graphics, std::mutex& queue_mutex) {
     uint32_t index = 0;
     XrResult result;
     {
@@ -356,7 +359,7 @@ bool BannerQuad::Upload(const OpenXrHost::Graphics& graphics, std::mutex& queue_
                                      .aspectMask = vk::ImageAspectFlagBits::eColor,
                                      .layerCount = 1,
                                  },
-                                 .imageExtent = {QuadWidth, QuadHeight, 1},
+                                 .imageExtent = {width, height, 1},
                              });
     // The runtime wants its images back as colour attachments.
     const vk::ImageMemoryBarrier2 to_show{
@@ -396,7 +399,7 @@ bool BannerQuad::Upload(const OpenXrHost::Graphics& graphics, std::mutex& queue_
     return ok && XR_SUCCEEDED(result);
 }
 
-void BannerQuad::Destroy(const OpenXrHost::Graphics& graphics, std::mutex& queue_mutex) {
+void QuadPicture::Destroy(const OpenXrHost::Graphics& graphics, std::mutex& queue_mutex) {
     const vk::Device device = graphics.device;
     if (submitted) {
         (void)device.waitForFences(fence, true, 1'000'000'000);

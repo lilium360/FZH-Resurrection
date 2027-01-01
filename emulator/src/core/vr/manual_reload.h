@@ -31,6 +31,8 @@ public:
         /// The chest: this far below the head at least, and at most...
         float chest_below_min{0.15f};
         float chest_below_max{0.70f};
+        /// The same with equipment on the chest.
+        float chest_below_taken{0.38f};
         /// ...and within this distance of it across.
         float chest_across{0.50f};
         /// The belt: below the chest down to this far below the head, within this across.
@@ -167,6 +169,7 @@ public:
                 // A gun loaded a shell at a time has no magazine to take out first: a shell from
                 // the pouch goes straight in.
                 stage = Stage::Carrying;
+                rounds_inside = false;
                 grabbed_at = *other;
                 left_chest = false;
                 grip_taken = true;
@@ -272,6 +275,7 @@ public:
             }
             if (fresh && head && (AtChest(*other, *head) || AtBelt(*other, *head))) {
                 stage = Stage::Carrying;
+                rounds_inside = false;
                 grabbed_at = *other;
                 left_chest = false;
                 grip_taken = true;
@@ -313,6 +317,12 @@ public:
     /// A squeeze there takes a fresh magazine, once the old one is out.
     bool TakesFreshAt(const Vec3& hand, const Vec3& head) const {
         return AtChest(hand, head) || AtBelt(hand, head);
+    }
+
+    /// There is equipment on the chest: the magazines there begin below its places, so that a hand
+    /// that goes for it takes none.
+    void SetChestTaken(bool taken) {
+        chest_taken = taken;
     }
 
     /// Which gun is in the hands: each has its own magazine well (17 Dec: the pistol used the
@@ -357,6 +367,29 @@ public:
             last_to_weapon = -1.0f;
         }
         return true;
+    }
+
+    /// A revolver's button swings its cylinder out, the rounds still in it, and in again. True when
+    /// it did. `may_open`: a round is missing and there are more.
+    bool TurnCylinder(bool may_open) {
+        if (stage == Stage::Empty && rounds_inside) {
+            stage = Stage::Loaded;
+            rounds_inside = false;
+            return true;
+        }
+        if (stage != Stage::Loaded || !may_open) {
+            return false;
+        }
+        stage = Stage::Empty;
+        rounds_inside = true;
+        grip_pull = false;
+        holding_pulled = false;
+        return true;
+    }
+
+    /// Open with nothing taken out of it yet.
+    bool RoundsInside() const {
+        return rounds_inside;
     }
 
     /// The magazine that was pulled out is still held.
@@ -404,6 +437,7 @@ public:
         was_squeezed = false;
         grip_taken = false;
         holding_pulled = false;
+        rounds_inside = false;
         grip_pull = false;
         need_release = false;
         press_until = 0.0;
@@ -414,7 +448,8 @@ private:
         const float below = head.y - hand.y;
         const float dx = hand.x - head.x;
         const float dz = hand.z - head.z;
-        return below >= settings.chest_below_min && below <= settings.chest_below_max &&
+        return below >= (chest_taken ? settings.chest_below_taken : settings.chest_below_min) &&
+               below <= settings.chest_below_max &&
                std::sqrt(dx * dx + dz * dz) <= settings.chest_across;
     }
     /// The belt pouches: lower down, at the hips (only used with the magazine out, so a squeeze
@@ -481,6 +516,7 @@ private:
     bool on_front_grip{};
     bool near_gun{};
     bool holding_pulled{};
+    bool rounds_inside{};
     double unlocked_until{};
     float last_to_weapon{-1.0f};
     float let_go_limit{0.20f};
@@ -488,6 +524,7 @@ private:
     std::optional<float> game_well;
     bool pull_by_hand{true};
     bool shell_from_pouch{};
+    bool chest_taken{};
     Vec3 well_local{};
     bool well_known{};
     static constexpr unsigned Wells = 16;

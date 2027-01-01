@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -25,6 +27,7 @@
 #include <SDL3/SDL_events.h>
 
 #include "common/logging/log.h"
+#include "common/path_util.h"
 #include "common/polyfill_thread.h"
 #include "common/singleton.h"
 #include "common/thread.h"
@@ -32,6 +35,9 @@
 #include "core/firewall_interact.h"
 #include "core/libraries/move/move.h"
 #include "core/vr/full_vr_controls.h"
+#include "core/vr/gun_shapes.h"
+#include "core/vr/hint_cards.h"
+#include "core/vr/hint_quad.h"
 #include "core/vr/late_frame_wait.h"
 #include "core/vr/move_direction.h"
 #include "core/vr/openxr_banner_quad.h"
@@ -406,6 +412,11 @@ struct OpenXrHost::Impl {
     vk::Format swapchain_format{vk::Format::eUndefined};
     bool swapchain_failed{};
     BannerQuad banner_quad;
+    HintQuad hint_quad;
+    /// The hint card to show (HintCard), and the reloads by hand the player has done.
+    std::optional<HintQuad::Shown> hint;
+    HintCards::Learnt learnt;
+    bool learnt_read{};
 
     vk::CommandPool command_pool;
     std::array<vk::CommandBuffer, NumCommandBuffers> command_buffers;
@@ -483,6 +494,20 @@ struct OpenXrHost::Impl {
     std::optional<Pose> grip_from_pad;
     // The equipment place each hand was in last update (they hold a hand a little further out).
     int other_place{-1};
+    /// What the free hand touches of the gun, whether that is worked by a pump, and whether it may
+    /// be racked now for the sake of it.
+    std::optional<FullVr::Piece> hand_piece;
+    bool gun_has_pump{};
+    bool handle_in_front{};
+    bool can_rack{};
+    bool trigger_pulled{};
+    bool revolver{};
+    bool wants_rounds{};
+    std::optional<float> to_cylinder;
+    std::string palm_told; ///< the same for the log
+    /// Where on the body each hand took the equipment it holds.
+    std::optional<Vec3> other_took_at;
+    std::optional<Vec3> gun_took_at;
     int gun_place{-1};
     // Both hands on a long gun aim it (FullVr::TwoHandAim): the turn on the told gun, about the
     // gun hand, this update.
@@ -1381,7 +1406,8 @@ struct OpenXrHost::Impl {
                                 .shared = plays,
                                 .takes = plays ? action.takes : 0,
                                 .unknown = !gamepad_layout || (!full_mode && !action.known) ||
-                                           (plays && !bindings.Gives(In::RightA, Out::Cross))});
+                                           (plays && !bindings.Gives(In::RightA, Out::Cross)),
+                                .menu_opens = !gamepad_layout});
             const auto given = [&](bool down, u32 button) {
                 return (down && (invite.withheld & button) == 0) || (invite.tapped & button) != 0;
             };
@@ -1473,11 +1499,16 @@ struct OpenXrHost::Impl {
             }
         }
         if (!mode_controls) {
+            hint.reset();
             gun = {};
             gun_slung.reset();
             gun_ready.reset();
             mode_body.reset();
             other_place = gun_place = -1;
+            hand_piece.reset();
+            gun_has_pump = can_rack = false;
+            other_took_at.reset();
+            gun_took_at.reset();
             two_hand.Reset();
             two_hand_on = false;
             if (full_mode) {
@@ -1561,13 +1592,88 @@ struct OpenXrHost::Impl {
             if (float shift[3]; other_at && Libraries::Move::SeenFreeHandShift(shift)) {
                 other_seen = FullVr::Plus(*other_at, Vec3{shift[0], shift[1], shift[2]});
             }
-            other_place = other_seen && body
-                              ? FullVr::BodyPlaces::SlotAt(*other_seen, *body, other_place,
-                                                           FullVr::BodyPlaces::FreeHandSlotRadius)
-                              : -1;
+            // What its palm touches of the gun in the other hand, both as the game draws them.
+            std::optional<FullVr::Touch> touch;
+            const bool rack_wanted = Libraries::Move::NeedsRack();
+            hand_piece.reset();
+            palm_told.clear();
+            gun_has_pump = handle_in_front = false;
+            // (Whether it is a revolver stays as last seen: with the free hand out of sight for a
+            // moment its cylinder does not close.)
+            to_cylinder.reset();
+            trigger_pulled = in.gun_trigger >= 0.1f;
+            can_rack = gun.held && Libraries::Move::CanRack() && !trigger_pulled;
+            if (const auto on_gun = Libraries::Move::FreeHandOnGun(); gun.held && on_gun) {
+                float spot[3];
+                const bool magazine_in = Libraries::Move::MagazineSpot(spot) && manual_reload &&
+                                         manual_reload->MagazineIn();
+                touch = FullVr::FindTouch(*on_gun->gun, !right_gun, on_gun->palm, on_gun->support,
+                                          magazine_in,
+                                          rack_wanted ? FullVr::Rack::Wanted
+                                          : can_rack  ? FullVr::Rack::Idle
+                                                      : FullVr::Rack::No);
+                if (other_at && gun_at) {
+                    FullVr::HoldPistolToo(
+                        *on_gun->gun, FullVr::Distance(*other_at, *gun_at) * 100.0f,
+                        manual_reload && manual_reload->MagazineIn(),
+                        rack_wanted ? FullVr::Rack::Wanted : FullVr::Rack::No, *touch);
+                }
+                hand_piece = touch->piece;
+                revolver = FullVr::KindOf(*on_gun->gun) == HintCards::Kind::Revolver;
+                wants_rounds = on_gun->rounds < 6 && on_gun->reserve > on_gun->rounds;
+                if (revolver) {
+                    to_cylinder = FullVr::ToCylinder(on_gun->palm, !right_gun) / 100.0f;
+                }
+                hands.other_piece = touch->piece;
+                hands.other_front_sure = touch->front <= FullVr::Touch::OnGun;
+                static constexpr std::array<const char*, 4> Pieces{"none", "front", "magazine",
+                                                                   "handle"};
+                const Vec3& p = on_gun->palm;
+                palm_told =
+                    fmt::format("; palm ({:.1f} {:.1f} {:.1f}) cm on gun {}: {} (front {:.1f}, "
+                                "magazine {:.1f}, "
+                                "handle {:.1f}, mark {:.1f})",
+                                p.x, p.y, p.z, on_gun->gun - FullVr::GunShapes.data(),
+                                Pieces[static_cast<size_t>(touch->piece)],
+                                std::min(touch->front, 999.0f), std::min(touch->magazine, 999.0f),
+                                std::min(touch->handle, 999.0f), std::min(touch->mark, 999.0f));
+                gun_has_pump = on_gun->gun->pump;
+                handle_in_front = on_gun->gun->handle_in_front;
+            }
+            // The places on the chest: by the palm the player sees or the hand itself.
+            const int place_was = std::exchange(other_place, -1);
+            if (other_seen && body) {
+                const Vec3 palm = FullVr::Plus(
+                    *other_seen, Libraries::Move::FreePalmFromWrist().value_or(Vec3{}));
+                bool ammunition = false;
+                if (manual_reload) {
+                    manual_reload->SetChestTaken(Libraries::Move::EquipmentOnChest());
+                    ammunition = gun.held && manual_reload->WantsMagazine() &&
+                                 manual_reload->AtAmmunition(*other_at, body->eyes);
+                }
+                other_place = FullVr::BodyPlaces::FreeHandSlot(palm, *other_at, *body, place_was,
+                                                               touch, ammunition);
+            }
             hands.other_slot = other_place;
-            hands.other_cancel_slot =
-                other_seen && body ? FullVr::BodyPlaces::SlotAt(*other_seen, *body) : -1;
+            // What a hand holds goes back by its place or by where it was taken.
+            const auto puts_back = [&](FullVr::Mapper::Hold hold, const std::optional<Vec3>& hand,
+                                       std::optional<Vec3>& taken) {
+                if (hold != FullVr::Mapper::Hold::Equipment || !hand || !body) {
+                    taken.reset();
+                    return -1;
+                }
+                if (!taken) {
+                    taken = body->Local(*hand);
+                }
+                const int slot = full_vr.HeldSlot();
+                return FullVr::BodyPlaces::PutsBack(*hand, *body, slot, taken) ? slot : -1;
+            };
+            hands.other_cancel_slot = puts_back(full_vr.OtherHold(), other_seen, other_took_at);
+            if (full_vr.GunHandHold() == FullVr::Mapper::Hold::Equipment) {
+                hands.gun_cancel_slot = puts_back(full_vr.GunHandHold(), gun_at, gun_took_at);
+            } else {
+                gun_took_at.reset();
+            }
             // The gun hand takes equipment too while the gun hangs (the places never reach a
             // weapon's grab, so a hand is in one or the other).
             gun_place = !gun.held && gun_at && body
@@ -1604,8 +1710,8 @@ struct OpenXrHost::Impl {
             }
             hands.gun_held = gun.held;
             hands.gun_free = gun.gun_free;
-            hands.other_on_gun =
-                gun.held && (Libraries::Move::FreeHandOnFrontGrip() || OtherHandByGun(time));
+            hands.other_on_gun = gun.held && (Libraries::Move::FreeHandOnFrontGrip() ||
+                                              (touch ? touch->OnTheGun() : OtherHandByGun(time)));
             if (manual_reload) {
                 const auto frame = ReloadFrame(time, seconds, game, 0.0f, false);
                 hands.other_busy = manual_reload->FreeHandBusy(frame);
@@ -1625,10 +1731,15 @@ struct OpenXrHost::Impl {
                 hands.other_front_distance = FullVr::FrontGrip::Distance(
                     *other_at, gun_from, Rotate(Steered(*raw_pad).orientation, {0.0f, 0.0f, -1.0f}),
                     pistol);
+                if (pistol) {
+                    // (Let go of, too, by how far apart the hands are: see HoldPistolToo.)
+                    hands.other_front_distance = std::min(hands.other_front_distance,
+                                                          FullVr::Distance(*other_at, *gun_at));
+                }
             }
             // (In the free hand's wider reach into a slot, the gun's front grip under the hand
             // wins.)
-            if (other_place >= 0 && other_seen && body &&
+            if (!touch && other_place >= 0 && other_seen && body &&
                 hands.other_front_distance <= FullVr::Mapper::FrontTake &&
                 FullVr::BodyPlaces::NearestSlot(*other_seen, *body).second >
                     FullVr::BodyPlaces::SlotRadius) {
@@ -1645,6 +1756,9 @@ struct OpenXrHost::Impl {
                 }
             }
             mode_out = full_vr.Update(seconds, in, game, hands);
+            if (manual_reload && manual_reload->CylinderOpen()) {
+                mode_out.r2 = 0.0f; // it does not fire open
+            }
             if (mode_out.other_pressed || mode_out.gun_pressed) {
                 LogSqueeze(mode_out.other_pressed, game, hands, other_seen, gun_at, body);
             }
@@ -1661,7 +1775,7 @@ struct OpenXrHost::Impl {
                          mode_out.front_taken ? "takes" : "lets go of",
                          hands.other_front_distance);
             }
-            Libraries::Move::SetFrontGripTaken(mode_out.front_grip);
+            Libraries::Move::SetFrontGripTaken(mode_out.front_grip, touch.has_value());
             // Both hands on a long gun aim it; on a pistol the support hand only holds.
             {
                 const bool steer = mode_out.front_grip && gun.held && !pistol;
@@ -1822,6 +1936,7 @@ struct OpenXrHost::Impl {
                 (static_cast<u32>(buttons) & static_cast<u32>(reload_button)) != 0;
             buttons &= ~reload_button;
             const int other_hand = 1 - pad_hand;
+            hint = HintCard(time, game);
             const auto done = manual_reload->Update(ReloadFrame(
                 time, seconds, game, other_hand == 0 ? left_grip : right_grip, release));
             if (done.press_reload) {
@@ -2244,6 +2359,7 @@ struct OpenXrHost::Impl {
         }
         DestroySwapchain();
         banner_quad.Destroy(graphics, QueueMutex());
+        hint_quad.Destroy(graphics, QueueMutex());
         if (instance != XR_NULL_HANDLE) {
             const auto destroy_hand_tracker =
                 GetFunction<PFN_xrDestroyHandTrackerEXT>(instance, "xrDestroyHandTrackerEXT");
@@ -2634,6 +2750,12 @@ struct OpenXrHost::Impl {
                         banner_quad.Layer(session, view_space, graphics, QueueMutex())) {
                     layers[layer_count++] = banner;
                 }
+                if (const auto* card = hint_quad.Layer(
+                        session, local_space, graphics, QueueMutex(),
+                        std::chrono::duration<double>(Clock::now().time_since_epoch()).count(),
+                        hint)) {
+                    layers[layer_count++] = card;
+                }
             }
 
             XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
@@ -2804,7 +2926,10 @@ struct OpenXrHost::Impl {
             return false;
         }
         const XrQuaternionf& o = gun.pose.orientation;
-        const Vec3 barrel = Core::Vr::Rotate(Quat{o.x, o.y, o.z, o.w}, Vec3{0.0f, 0.0f, -0.45f});
+        // (Along the barrel the game shows, not the controller's own grip axis, which is tilted.)
+        const auto pad = LocateRawPad(time);
+        const Quat aim = pad ? Steered(*pad).orientation : Quat{o.x, o.y, o.z, o.w};
+        const Vec3 barrel = Core::Vr::Rotate(aim, Vec3{0.0f, 0.0f, -0.45f});
         float shift[3]{};
         if (!Libraries::Move::TunedGunShift(shift)) {
             shift[0] = shift[1] = shift[2] = 0.0f;
@@ -2884,12 +3009,13 @@ struct OpenXrHost::Impl {
         LOG_INFO(Core_Vr,
                  "VR mode: {} hand squeeze -> {} ({}); {}{}; gun {}, something to interact with "
                  "{}, reload has the hand {}",
-                 free_hand ? "free" : "gun", Holds[static_cast<size_t>(hold)],
-                 FullVr::WhyText(why), place,
+                 free_hand ? "free" : "gun", Holds[static_cast<size_t>(hold)], FullVr::WhyText(why),
+                 place,
                  free_hand && hands.gun_held
                      ? fmt::format(", front grip {:.2f} m (taken within {:.2f}), magazine {:.2f} m",
                                    hands.other_front_distance, FullVr::Mapper::FrontTake,
-                                   hands.other_magazine_distance)
+                                   hands.other_magazine_distance) +
+                           palm_told
                      : std::string{},
                  hands.gun_held ? "in the hand" : "slung", game.interact_focus, hands.other_busy);
     }
@@ -2934,6 +3060,97 @@ struct OpenXrHost::Impl {
                                    p.orientation.w})};
     }
 
+    static std::filesystem::path LearntPath() {
+        return Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "vr_reloads.txt";
+    }
+
+    /// The hint card for now (HintCards): the next gesture of a reload while its kind is still new
+    /// to the player; in the tutorial, what the phrase just left out would have said.
+    std::optional<HintQuad::Shown> HintCard(XrTime time, const FullVr::Game& game) {
+        if (!learnt_read) {
+            learnt_read = true;
+            std::ifstream file{LearntPath()};
+            for (int& done : learnt.done) {
+                if (!(file >> done)) {
+                    done = 0;
+                }
+            }
+        }
+        XrSpaceLocation seen{XR_TYPE_SPACE_LOCATION};
+        if (!mode_body || XR_FAILED(xrLocateSpace(view_space, local_space, time, &seen)) ||
+            (seen.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) == 0) {
+            return std::nullopt;
+        }
+        const Vec3 eyes = mode_body->eyes;
+        HintQuad::Shown shown{.left_gun = pad_hand == 0, .eyes = eyes};
+        if (Libraries::Move::InTutorial()) {
+            // The level's own sign is by the gun hand: the card is on the other side, ahead.
+            const auto card = HintCards::AfterPhrase(Libraries::Move::LastTutorialPhrase().number,
+                                                     Libraries::Move::ChargeOnTutorialDoor());
+            if (!card || game.menu_open) {
+                return std::nullopt;
+            }
+            shown.card = *card;
+            shown.at = mode_body->At({-0.24f, 0.02f, 0.62f});
+            shown.width = 0.20f;
+            return shown;
+        }
+        const auto on_gun = Libraries::Move::FreeHandOnGun();
+        constexpr float ArmsReach = 1.2f; // (a gun just let go of is anywhere for a moment)
+        if (!gun.held || !on_gun || !manual_reload ||
+            FullVr::Distance(on_gun->grip, Vec3{}) > ArmsReach) {
+            return std::nullopt;
+        }
+        const auto place = [&](const Vec3& p) {
+            const auto& [x, y, z] = on_gun->axes;
+            const Vec3 along = FullVr::Plus(
+                FullVr::Times(x, p.x), FullVr::Plus(FullVr::Times(y, p.y), FullVr::Times(z, p.z)));
+            return FullVr::Plus(eyes, FullVr::Plus(on_gun->grip, along));
+        };
+        const auto way = [&](const Vec3& v) {
+            const float length = std::sqrt(FullVr::Dot(v, v));
+            return length > 1e-6f ? FullVr::Times(v, 1.0f / length) : Vec3{};
+        };
+        const XrQuaternionf& o = seen.pose.orientation;
+        const Vec3 gaze = Rotate(Quat{o.x, o.y, o.z, o.w}, Vec3{0.0f, 0.0f, -1.0f});
+        const Vec3 barrel = way(on_gun->axes[0]);
+        const FullVr::GunShape& shape = *on_gun->gun;
+        const HintCards::Reload reload{
+            .kind = FullVr::KindOf(shape),
+            .rounds = on_gun->rounds,
+            .reserve = on_gun->reserve,
+            .out = !manual_reload->MagazineIn(),
+            .rack = Libraries::Move::NeedsRack(),
+            .away = trigger_pulled || game.knocked || game.menu_open ||
+                    HintCards::Aims(eyes, gaze, place({0.0f, 0.0f, 0.0f}), barrel),
+        };
+        if (learnt.Update(reload)) {
+            std::ofstream file{LearntPath()};
+            for (const int done : learnt.done) {
+                file << done << ' ';
+            }
+            LOG_INFO(Core_Vr, "Hint cards: a reload by hand done; {} of this kind",
+                     learnt.done[static_cast<size_t>(reload.kind)]);
+        }
+        const auto card = HintCards::NextStep(reload);
+        if (!card || learnt.Knows(reload.kind)) {
+            return std::nullopt;
+        }
+        Vec3 piece{(shape.front.low.x + shape.front.high.x) / 2, 0.0f, 0.0f};
+        if (reload.rack && !shape.pump) {
+            piece.x = shape.mark.x;
+        } else if (shape.has_magazine) {
+            piece.x = (shape.magazine.low.x + shape.magazine.high.x) / 2;
+        }
+        // To the free hand's side, and never behind the grip, under the chin.
+        piece.x = std::max(piece.x, 10.0f);
+        const Vec3 right = way(on_gun->axes[1]);
+        shown.card = *card;
+        shown.at = HintCards::Beside(place(piece), pad_hand != 0 ? FullVr::Times(right, -1.0f) : right,
+                                     eyes);
+        return shown;
+    }
+
     /// What the manual reload is told of the hands this frame.
     ReloadDriver::Frame ReloadFrame(XrTime time, double seconds, const FullVr::Game& game,
                                     float other_grip, bool release) {
@@ -2961,6 +3178,14 @@ struct OpenXrHost::Impl {
         }
         frame.release = release;
         frame.near_gun = OtherHandByGun(time);
+        frame.piece = hand_piece;
+        frame.can_rack = can_rack;
+        frame.revolver = revolver;
+        frame.wants_rounds = wants_rounds;
+        frame.to_cylinder = to_cylinder;
+        frame.on_pump = gun_has_pump && full_vr.OtherHold() == FullVr::Mapper::Hold::FrontGrip;
+        frame.on_handle_front =
+            handle_in_front && full_vr.OtherHold() == FullVr::Mapper::Hold::FrontGrip;
         frame.on_front_grip = Libraries::Move::FreeHandOnFrontGrip();
         if (mode_body) {
             frame.neck = mode_body->neck;
