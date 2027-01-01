@@ -29,7 +29,9 @@ Docker or Node.js.
   <a href="#status">Status</a> ·
   <a href="#what-you-need">What you need</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#how-to-play">How to play</a> ·
   <a href="#online">Online</a> ·
+  <a href="#classic-controls">Classic controls</a> ·
   <a href="#hosting-a-server">Hosting a server</a> ·
   <a href="#building-from-source">Building from source</a> ·
   <a href="#repository-layout">Repository layout</a> ·
@@ -54,8 +56,7 @@ The launcher rejects the USA release (CUSA09831) and other update versions.
 - Your own, legally obtained dump of Firewall Zero Hour: the base game (CUSA11182) and update
   1.83, as PKG files or an extracted folder. When installing from PKG files the launcher extracts
   the game, which takes about 60.1 GB of disk space.
-- A PC VR headset with an OpenXR runtime. The game is played with the Aim controller, driven by
-  the headset's controllers.
+- A PC VR headset with an OpenXR runtime. The game is played with the headset's controllers.
 - 64-bit Windows.
 
 ## Quick start
@@ -80,6 +81,33 @@ free space. PLAY waits until it finishes. Registered players also contribute and
 list of entries found by others (shader identifiers and pipeline settings only, no game code or
 personal data).
 
+## How to play
+
+The game uses your headset's controllers with a fixed button layout shown on the Controllers
+screen. The game shows your headset controller's buttons, not PlayStation ones.
+
+**Weapons and equipment.** Take weapons and equipment from your body: the rifle is at your chest,
+the pistol at your hip, equipment at the two sides of your chest, and magazines and shells at
+your free hand's hip. Reload by hand: drop the magazine with B (Y if left-handed) or pull it out,
+grab a new one, push it in, and work the charging handle, slide or pump. Small signs beside the gun guide you through the first
+five reloads of each kind. The tutorial uses written signs in place of voices.
+
+**Actions.** Squeeze nearby doors, access points, laptops, teammates and objects with the free
+hand's grip and keep holding where the game asks. The A button does no action in a match.
+
+**Invitations.** Hold A for half a second to open the last unanswered invitation. A accepts and
+B declines. With the gun in the left hand, invitations use X and Y instead. The Menu button
+opens only the game's pause menu.
+
+**Settings.** On the Controllers screen you choose the gun hand, the walking stick, the walk
+direction and the rifle calibration. The Mods screen has one option, "Hands and equipment only",
+which hides your body from your own view: hands, weapons and equipment stay visible and other
+players still see all of you.
+
+Every gun except the revolvers can be racked at any time: pull the charging handle, slide or
+pump and the round in the chamber goes back to your reserve. The revolver's cylinder opens with
+the magazine button and one round fills it.
+
 ## Online
 
 - **Accounts.** You choose a user name (Online ID) and nothing else: no email, no password. The
@@ -97,6 +125,23 @@ personal data).
 
 Accounts belong to the server they were created on. To play on a different server, turn on
 "Use a private server" in the launcher's Advanced screen and enter the address.
+
+## Classic controls
+
+Players with a gamepad or an original PlayStation VR Aim controller can go back to the button
+controls of previous versions. Set the Windows environment variable `SHADPS4_VR_FULL_MODE` to
+`0` before the launcher starts:
+
+1. Open Start and search for "environment variables".
+2. Choose "Edit environment variables for your account".
+3. Under User variables, click New.
+4. Set Variable name to `SHADPS4_VR_FULL_MODE` and Variable value to `0`.
+5. Click OK, close the launcher if it is open and start it again.
+
+With classic controls the game shows PlayStation button icons. The original PlayStation VR Aim
+controller has not been tested by this project.
+
+To return to the standard controls, delete the variable or set it to `1`.
 
 ## Hosting a server
 
@@ -131,7 +176,7 @@ described in [docs/releasing.md](docs/releasing.md).
 | Folder | Contents |
 |---|---|
 | `emulator/` | Modified shadPS4: OpenXR rendering, the shadNet network stack, peer-to-peer play with relay fallback, the in-headset invitation banner |
-| `launcher/` | Windows launcher (Tauri 2, TypeScript and Rust): game installation and setup, settings, accounts, friends, mods, updates |
+| `launcher/` | Windows launcher (Tauri 2, TypeScript and Rust): game installation and setup, settings, accounts, friends, updates |
 | `server/` | Server (Cloudflare Worker and Durable Object, or standalone with Docker or Node.js) |
 | `patches/` | Emulator patches for the game executable (update 1.83) |
 | `tools/` | Test scripts, scripted inputs, mod file reference implementation |
