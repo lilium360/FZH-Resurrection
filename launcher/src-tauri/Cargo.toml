@@ -1,6 +1,6 @@
 [package]
 name = "fzh-launcher"
-version = "0.11.3"
+version = "0.12.0"
 description = "FZH:Resurrection launcher"
 license = "GPL-2.0-or-later"
 edition = "2021"
