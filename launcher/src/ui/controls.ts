@@ -1,7 +1,7 @@
-import { esc, row } from "./components";
+import { btnRow, esc, row } from "./components";
 import { has, t, th } from "../i18n";
 import { I } from "./icons";
-import { GRIP, GRIP_KEYS } from "./meta";
+import { BIND_KEYS, GRIP, GRIP_KEYS } from "./meta";
 import { S } from "./state";
 
 /** The gun hand's controller (`g`) and the free hand's (`f`). */
@@ -124,11 +124,34 @@ function calibration(): string {
   }</div>`;
 }
 
-/** The Controllers screen: the choices the player has, what each control does and the rifle's calibration. */
+/** The Controllers screen with the full VR controls: the choices the player has, what each control does and the rifle's calibration. */
 export function fixedControls(): string {
   const leftGun = S.gunHand === "left";
   return `<div class="b-ctl"><div class="b-rows b-ctl-two">${row("gunHand")}${row("walkStick")}${row("walkDirection")}</div>
    <div class="b-rows b-ctl-map"><div class="b-ctl-side"><h6>${th("screen.gamepad.map.yourControllers")}</h6>${picture(leftGun)}<p class="b-note">${th("screen.gamepad.map.hover")}</p></div><div class="b-ctl-list">${map(leftGun, S.walkStick === "left")}</div></div>
+   ${calibration()}</div>`;
+}
+
+/** What the controllers do besides the button map: the key, what it does. */
+const others = (): string => {
+  const open = S.bindCross === "a" ? btnRow(esc(control("hold", "", { open: "A" })), th("screen.gamepad.classic.invitation"), `<b>${th("screen.gamepad.map.does.invitation.label")}</b>`) : "";
+  return (
+    open +
+    btnRow(esc(control("bothClick")), th("screen.gamepad.classic.resetView"), `<b>${th("screen.gamepad.map.does.resetView.label")}</b>`) +
+    btnRow(esc(control("bothHold")), th("screen.gamepad.map.does.calibrate.note"), `<b>${th("screen.gamepad.map.does.calibrate.label")}</b>`)
+  );
+};
+
+/** The Controllers screen with the classic controls: the button map, which is the player's to change. */
+export function classicControls(): string {
+  const bound = BIND_KEYS.map((k) => S[k]);
+  const used = bound.filter((v) => v !== "none");
+  const warning = (on: boolean, key: string): string => (on ? `<p class="b-note warn">${I("alert", 13)}${th(key)}</p>` : "");
+  return `<div class="b-ctl"><div class="b-rows">${row("walkDirection")}</div>
+   <div class="b-rows"><div class="b-calh"><h6>${th("screen.gamepad.classic.bindings")}</h6><button class="btn sm" data-binds>${th("screen.gamepad.classic.bindingsReset")}</button></div>
+   <p class="b-note b-sub">${th("screen.gamepad.classic.bindingsNote")}</p>
+   ${warning(new Set(used).size !== used.length, "screen.gamepad.classic.duplicate")}${warning(used.length !== bound.length, "screen.gamepad.classic.unbound")}
+   <div class="b-ctl-two">${BIND_KEYS.map((k) => row(k)).join("")}${row("dpadShift")}</div>${others()}</div>
    ${calibration()}</div>`;
 }
 

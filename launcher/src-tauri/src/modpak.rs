@@ -139,7 +139,10 @@ pub fn build(game_pak: &Path, inputs: &[String], left: &mut Vec<String>) -> Resu
     if let Some(spec) = inputs.iter().filter_map(|a| a.strip_prefix(ICONS)).last() {
         files.extend(icons::files(game_pak, spec)?);
         files.extend(crate::texts::files(game_pak, spec, left)?);
-        files.extend(assetfix::silent_tutorial(game_pak)?);
+        // (The tutorial's voices are silent in the full VR mode only.)
+        if crate::texts::by_hand(spec) {
+            files.extend(assetfix::silent_tutorial(game_pak)?);
+        }
     }
     if inputs.iter().any(|a| a.starts_with(FIXES)) {
         files.extend(assetfix::files(game_pak)?);

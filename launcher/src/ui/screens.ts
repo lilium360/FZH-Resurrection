@@ -28,10 +28,16 @@ import {
   updBanner,
 } from "./components";
 import logo from "../../src-tauri/icons/128x128.png";
-import { fixedControls } from "./controls";
+import { classicControls, fixedControls } from "./controls";
 import { I } from "./icons";
 import { licences, type ScreenId } from "./meta";
 import { APP, DP, F, PR, S, SAVED, UPD, app, srvName } from "./state";
+
+/** The full VR mode's switch, and under it the one that only counts with it: dimmed, with the reason, while it is off. */
+const vrBox = (): string => {
+  const off = !S.fullVrControls;
+  return `<div class="b-rows" style="margin-top:22px">${row("fullVrControls")}<div class="b-under">${off ? `<p class="b-note">${th("screen.mods.needsFullVr")}</p>` : ""}${row("modHandsOnly", off)}</div></div>`;
+};
 
 /** The recovery email is hidden until shadNet can use it; the code path stays. */
 export const SHOW_EMAIL = false;
@@ -94,11 +100,11 @@ export const SCREENS: Record<ScreenId, () => string> = {
   },
 
   gamepad() {
-    return head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) + fixedControls();
+    return head(th("screen.gamepad.title"), th("screen.gamepad.subtitle")) + (S.fullVrControls ? fixedControls() : classicControls());
   },
 
   mods() {
-    return head(th("screen.mods.title"), th("screen.mods.subtitle")) + `<div class="b-rows" style="margin-top:22px">${row("modHandsOnly")}</div>`;
+    return head(th("screen.mods.title"), th("screen.mods.subtitle")) + vrBox();
   },
 
   advanced() {

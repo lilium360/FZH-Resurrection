@@ -140,12 +140,22 @@
     },
     "mods": {
       "title": "Mod",
-      "subtitle": "Modifiche facoltative al gioco."
+      "subtitle": "Modifiche facoltative al gioco.",
+      "needsFullVr": "Questa opzione richiede i controlli VR completi."
     },
     "gamepad": {
         "title": "Controller",
         "subtitle": "Scegli come giochi, guarda che cosa fa ogni comando e regola il fucile nella mano.",
         "reset": "Reimposta",
+        "classic": {
+          "bindings": "Mappa dei tasti",
+          "bindingsNote": "Scegli il tasto di ogni azione. Vale dal prossimo avvio.",
+          "bindingsReset": "Ripristina predefiniti",
+          "duplicate": "Due azioni usano lo stesso tasto: premendolo partono entrambe.",
+          "unbound": "Un'azione impostata su Nessuno non si può fare in partita.",
+          "invitation": "Quando non hai davanti niente da usare. Poi A per accettare, B per rifiutare.",
+          "resetView": "Premi e rilascia subito: riporta la vista davanti a te"
+        },
         "map": {
           "yourControllers": "I tuoi controller",
           "hover": "Passa sopra un comando per trovarlo sul controller.",
@@ -434,6 +444,18 @@
     "gripPitch": { "label": "Inclinazione: su", "note": "Inclina la canna verso l'alto. Con valori negativi verso il basso." },
     "gripYaw": { "label": "Inclinazione: destra", "note": "Gira la canna verso destra. Con valori negativi verso sinistra." },
     "gripRoll": { "label": "Inclinazione: rollio", "note": "Ruota il fucile in senso orario. Con valori negativi in senso antiorario." },
+    "bindCross": { "label": "Interagisci", "note": "Conferma nei menu." },
+    "bindCircle": { "label": "Accovacciati", "note": "Annulla nei menu, esci dalla telecamera da spettatore." },
+    "bindSquare": { "label": "Ricarica", "note": "Cambia il caricatore." },
+    "bindTriangle": { "label": "Cambia arma", "note": "Annulla anche il lancio di una granata." },
+    "bindL1": { "label": "Equipaggiamento primario", "note": "Tieni premuto per prepararlo, rilascia per lanciarlo o piazzarlo." },
+    "bindR1": { "label": "Tablet da polso", "note": "Scorre le schermate." },
+    "bindL2": { "label": "Equipaggiamento secondario", "note": "Tieni premuto per prepararlo, rilascia per lanciarlo o piazzarlo." },
+    "bindR2": { "label": "Spara", "note": "Il grilletto della tua arma." },
+    "bindL3": { "label": "Scatto", "note": "Mentre cammini." },
+    "bindR3": { "label": "Corpo a corpo", "note": "Colpisce da vicino." },
+    "bindOptions": { "label": "Menu di pausa", "note": "Lo apre e lo chiude." },
+    "dpadShift": { "label": "Accessori dell'arma", "note": "Tieni premuto questo tasto e spingi la levetta destra; da abbattuto, per le telecamere. Una pressione breve da sola fa ancora ciò a cui quel tasto è assegnato." },
     "gunHand": { "label": "Mano dell'arma", "note": "La mano che tiene l'arma. Sinistra rispecchia i tasti e il gioco diventa per mancini. Vale dal prossimo avvio." },
     "walkStick": { "label": "Levetta per camminare", "note": "La levetta con cui cammini e corri, qualunque mano tenga l'arma; l'altra ruota la visuale. Vale dal prossimo avvio del gioco." },
     "walkDirection": { "label": "Direzione di camminata", "note": "Con Arma cammini dove punta l'arma, come nel gioco originale; con Testa cammini dove guardi. Vale dal prossimo avvio del gioco." },
@@ -456,6 +478,7 @@
     "anisotropicFiltering": { "label": "Filtro anisotropico", "note": "Mantiene nitide le superfici inclinate." },
     "antialiasing": { "label": "Antialiasing", "note": "TAA smussa di più ma ammorbidisce l'immagine: alza la Nitidezza per compensare. MSAA resta nitido, con un effetto leggero." },
     "fpsCounter": { "label": "Contatore FPS", "note": "Fotogrammi al secondo, mostrato nella finestra di gioco." },
+    "fullVrControls": { "label": "Controlli VR completi", "note": "Accesi: le mani fanno tutto, dalla ricarica al prendere armi ed equipaggiamento dal corpo. Spenti: le mani restano sul fucile, ricarichi con un tasto e scegli i tasti nella schermata Controller. Vale dal prossimo avvio." },
     "modHandsOnly": { "label": "Solo mani ed equipaggiamento", "note": "Il tuo corpo scompare dalla tua vista; mani, armi ed equipaggiamento restano. Gli altri giocatori ti vedono per intero. Vale dal prossimo avvio." },
     "checkUpdates": { "label": "Cerca aggiornamenti", "note": "Attivo: il launcher cerca una nuova versione all'avvio. Spento: non la cerca mai." },
     "frameStats": { "label": "Diagnostica fotogrammi", "note": "Registra i tempi dei fotogrammi per la diagnosi." },
@@ -545,6 +568,8 @@
 
   "server": { "official": "server della community", "private": "server privato {address}" },
 
+  "input": { "a": "A destro", "b": "B destro", "x": "X sinistro", "y": "Y sinistro", "lgrip": "Grip sinistro", "rgrip": "Grip destro", "ltrigger": "Grilletto sinistro", "rtrigger": "Grilletto destro", "lstick": "Levetta sinistra premuta", "rstick": "Levetta destra premuta", "menu": "Menu sinistro" },
+  "dpadShift": { "rgrip": "Grip destro + levetta destra", "lgrip": "Grip sinistro + levetta destra", "menu": "Menu sinistro + levetta destra", "rstick": "Levetta destra premuta + direzione" },
   "walkDirection": { "weapon": "Arma", "head": "Testa" },
   "gunHand": { "right": "Destra", "left": "Sinistra" },
   "walkStick": { "left": "Sinistra", "right": "Destra" },
@@ -901,6 +926,7 @@
     "shadersFailed": "Preparazione degli shader non riuscita: {reason}",
     "shadersSkipped": "Preparazione degli shader non riuscita due volte: GIOCA avvia il gioco senza. {reason}",
     "calibrationReset": "Calibrazione reimpostata — salva per confermare",
+    "bindingsReset": "Mappa dei tasti ripristinata — salva per confermare",
     "hostingStarted": "Hosting avviato su questo PC",
     "hostingStopped": "Hosting fermato",
     "savePrivateFirst": "Prima salva l'indirizzo del server",

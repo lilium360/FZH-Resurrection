@@ -31,6 +31,14 @@ export type AnisotropicFiltering = (typeof ANISOTROPIC_FILTERS)[number];
 export const ANTIALIASING_MODES = ["none", "taa", "msaa"] as const;
 export type Antialiasing = (typeof ANTIALIASING_MODES)[number];
 
+/** The inputs of the headset's controllers a gamepad button can be bound to, or none. */
+export const CONTROLLER_INPUTS = ["a", "b", "x", "y", "lgrip", "rgrip", "ltrigger", "rtrigger", "lstick", "rstick", "menu", "none"] as const;
+export type ControllerInput = (typeof CONTROLLER_INPUTS)[number];
+
+/** The input held while the right stick gives the directional buttons. */
+export const DPAD_SHIFTS = ["rgrip", "lgrip", "menu", "rstick"] as const;
+export type DpadShift = (typeof DPAD_SHIFTS)[number];
+
 /** Where the walking stick walks: where the weapon points (as in the game) or where the head faces. */
 export const WALK_DIRECTIONS = ["weapon", "head"] as const;
 export type WalkDirection = (typeof WALK_DIRECTIONS)[number];
@@ -57,6 +65,20 @@ export interface Settings {
   gripPitch: number;
   gripYaw: number;
   gripRoll: number;
+  /** The classic controls' button map: the input of the headset's controllers each gamepad button is bound to (SHADPS4_XR_BINDINGS). */
+  bindCross: ControllerInput;
+  bindCircle: ControllerInput;
+  bindSquare: ControllerInput;
+  bindTriangle: ControllerInput;
+  bindL1: ControllerInput;
+  bindR1: ControllerInput;
+  bindL2: ControllerInput;
+  bindR2: ControllerInput;
+  bindL3: ControllerInput;
+  bindR3: ControllerInput;
+  bindOptions: ControllerInput;
+  /** Held while the right stick gives the directional buttons (SHADPS4_XR_DPAD_SHIFT), with the classic controls. */
+  dpadShift: DpadShift;
   /** SHADPS4_VR_MOVE_DIRECTION=head for "head". */
   walkDirection: WalkDirection;
   frameRate: FrameRate;
@@ -85,6 +107,8 @@ export interface Settings {
   fpsCounter: boolean;
   /** Frame timing in the emulator log (SHADPS4_FRAME_STATS=1). */
   frameStats: boolean;
+  /** Mod: the full VR mode (SHADPS4_VR_FULL_MODE=1). Off, the classic controls: gun in both hands, reloading with a button, the button map. */
+  fullVrControls: boolean;
   /** With the full VR mode: only the hands and wrists of the player's body are drawn (SHADPS4_VR_HANDS_ONLY=1). */
   modHandsOnly: boolean;
   /** The full VR mode's gun hand (SHADPS4_XR_PAD_HAND): with "left" the game plays left-handed and the controls but the sticks are mirrored. */
@@ -114,6 +138,18 @@ export const DEFAULT_SETTINGS: Settings = {
   gripPitch: 0,
   gripYaw: 0,
   gripRoll: 0,
+  bindCross: "a",
+  bindCircle: "x",
+  bindSquare: "b",
+  bindTriangle: "y",
+  bindL1: "lgrip",
+  bindR1: "rgrip",
+  bindL2: "ltrigger",
+  bindR2: "rtrigger",
+  bindL3: "lstick",
+  bindR3: "rstick",
+  bindOptions: "menu",
+  dpadShift: "rgrip",
   walkDirection: "weapon",
   frameRate: "90",
   asyncShaders: true,
@@ -135,6 +171,7 @@ export const DEFAULT_SETTINGS: Settings = {
   effects: "default",
   fpsCounter: false,
   frameStats: false,
+  fullVrControls: true,
   modHandsOnly: false,
   gunHand: "right",
   walkStick: "left",
