@@ -83,8 +83,9 @@ personal data).
 
 ## How to play
 
-The game uses your headset's controllers with a fixed button layout shown on the Controllers
-screen. The game shows your headset controller's buttons, not PlayStation ones.
+The game uses your headset's controllers and shows their buttons, not PlayStation ones. There are
+two ways to play: the full VR controls, described here and on by default, and the
+[classic controls](#classic-controls). The Controllers screen shows what each button does.
 
 **Weapons and equipment.** Take weapons and equipment from your body: the rifle is at your chest,
 the pistol at your hip, equipment at the two sides of your chest, and magazines and shells at
@@ -100,9 +101,9 @@ B declines. With the gun in the left hand, invitations use X and Y instead. The 
 opens only the game's pause menu.
 
 **Settings.** On the Controllers screen you choose the gun hand, the walking stick, the walk
-direction and the rifle calibration. The Mods screen has one option, "Hands and equipment only",
-which hides your body from your own view: hands, weapons and equipment stay visible and other
-players still see all of you.
+direction and the rifle calibration. The Mods screen has the "Full VR controls" switch and, with
+it on, "Hands and equipment only", which hides your body from your own view: hands, weapons and
+equipment stay visible and other players still see all of you.
 
 Every gun except the revolvers can be racked at any time: pull the charging handle, slide or
 pump and the round in the chamber goes back to your reserve. The revolver's cylinder opens with
@@ -128,20 +129,24 @@ Accounts belong to the server they were created on. To play on a different serve
 
 ## Classic controls
 
-Players with a gamepad or an original PlayStation VR Aim controller can go back to the button
-controls of previous versions. Set the Windows environment variable `SHADPS4_VR_FULL_MODE` to
-`0` before the launcher starts:
+With the classic controls both hands stay on the gun and a button reloads, as in the original game.
+Turn off "Full VR controls" on the launcher's Mods screen and save: it applies the next time the
+game starts. The gun is in the right hand.
 
-1. Open Start and search for "environment variables".
-2. Choose "Edit environment variables for your account".
-3. Under User variables, click New.
-4. Set Variable name to `SHADPS4_VR_FULL_MODE` and Variable value to `0`.
-5. Click OK, close the launcher if it is open and start it again.
+| Action | Button |
+| --- | --- |
+| Fire | Right trigger |
+| Reload | B |
+| Interact | A |
+| Primary, secondary equipment | Left grip, left trigger |
+| Switch weapon | Y |
+| Crouch | X |
+| Wrist tablet | Right grip |
+| Weapon attachments | Right grip held + right stick |
+| Sprint, melee | Left stick click, right stick click |
+| Open an invitation | A held for half a second, with nothing to use in front of you |
 
-With classic controls the game shows PlayStation button icons. The original PlayStation VR Aim
-controller has not been tested by this project.
-
-To return to the standard controls, delete the variable or set it to `1`.
+Every button can be changed on the Controllers screen, where "Restore defaults" brings these back.
 
 ## Hosting a server
 

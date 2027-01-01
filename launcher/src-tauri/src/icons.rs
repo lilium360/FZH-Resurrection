@@ -557,7 +557,8 @@ mod tests {
 
     /// The icons, sentences and tutorial of the full VR mode alone in a pak, from the game pak of a
     /// real dump: for a bench run that builds its own mod pak, as a second pak in the same folder (the
-    /// game loads every pak there). `FZH_MOD_HAND=left` for the left hand.
+    /// game loads every pak there). `FZH_MOD_HAND=left` for the left hand, `FZH_MOD_CLASSIC=1`
+    /// for the classic controls.
     ///
     ///   set FZH_MOD_GAME_PAK=<...\firewall\content\paks\firewall-ps4.pak>
     ///   set FZH_MOD_ALONE=<...\CUSA11182-mods\firewall\content\paks\zz-fzh-icons_P.pak>
@@ -567,11 +568,14 @@ mod tests {
     fn live_icons_alone() {
         let game_pak = std::path::PathBuf::from(std::env::var("FZH_MOD_GAME_PAK").expect("set FZH_MOD_GAME_PAK"));
         let hand = std::env::var("FZH_MOD_HAND").unwrap_or_else(|_| "right".into());
-        let spec = crate::settings::Settings { gun_hand: hand, ..Default::default() }.icons_spec();
+        let classic = std::env::var_os("FZH_MOD_CLASSIC").is_some();
+        let spec = crate::settings::Settings { gun_hand: hand, full_vr_controls: !classic, ..Default::default() }.icons_spec();
         let mut files = files(&game_pak, &spec).unwrap();
         assert_eq!(files.len(), chosen(&spec).len() * 2, "every texture the spec names is replaced");
         files.extend(crate::texts::files(&game_pak, &spec, &mut Vec::new()).unwrap());
-        files.extend(crate::assetfix::silent_tutorial(&game_pak).unwrap());
+        if !classic {
+            files.extend(crate::assetfix::silent_tutorial(&game_pak).unwrap());
+        }
         let out = std::env::var("FZH_MOD_ALONE").expect("set FZH_MOD_ALONE");
         std::fs::write(out, pak::write(&files)).unwrap();
     }

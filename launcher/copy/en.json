@@ -140,12 +140,22 @@
     },
     "mods": {
       "title": "Mods",
-      "subtitle": "Optional changes to the game."
+      "subtitle": "Optional changes to the game.",
+      "needsFullVr": "This option needs Full VR controls."
     },
     "gamepad": {
         "title": "Controllers",
         "subtitle": "Choose how you play, see what each control does and adjust the rifle in your hand.",
         "reset": "Reset",
+        "classic": {
+          "bindings": "Button map",
+          "bindingsNote": "Choose the button for each action. Applies on the next launch.",
+          "bindingsReset": "Restore defaults",
+          "duplicate": "Two actions use the same button: pressing it does both.",
+          "unbound": "An action set to None cannot be done in the game.",
+          "invitation": "When there is nothing to use in front of you. Then A to accept, B to decline.",
+          "resetView": "Press and release quickly: brings the view back in front of you"
+        },
         "map": {
           "yourControllers": "Your controllers",
           "hover": "Hover over a command to find it on the controller.",
@@ -434,6 +444,18 @@
     "gripPitch": { "label": "Tilt: up", "note": "Tilts the muzzle upward. Negative values tilt it down." },
     "gripYaw": { "label": "Tilt: right", "note": "Turns the muzzle to the right. Negative values turn it left." },
     "gripRoll": { "label": "Tilt: roll", "note": "Rolls the rifle clockwise. Negative values roll it counterclockwise." },
+    "bindCross": { "label": "Interact", "note": "Confirm in menus." },
+    "bindCircle": { "label": "Crouch", "note": "Cancel in menus, leave the spectator camera." },
+    "bindSquare": { "label": "Reload", "note": "Changes the magazine." },
+    "bindTriangle": { "label": "Switch weapon", "note": "Also cancels a grenade throw." },
+    "bindL1": { "label": "Primary equipment", "note": "Hold to ready it, let go to throw or place it." },
+    "bindR1": { "label": "Wrist tablet", "note": "Cycles its pages." },
+    "bindL2": { "label": "Secondary equipment", "note": "Hold to ready it, let go to throw or place it." },
+    "bindR2": { "label": "Fire", "note": "The trigger of your weapon." },
+    "bindL3": { "label": "Sprint", "note": "While you walk." },
+    "bindR3": { "label": "Melee", "note": "Hits up close." },
+    "bindOptions": { "label": "Pause menu", "note": "Opens and closes it." },
+    "dpadShift": { "label": "Weapon attachments", "note": "Hold this and push the right stick; when you are down, to switch spectator cameras. A short press alone still does what that button is mapped to." },
     "gunHand": { "label": "Gun hand", "note": "The hand that holds the gun. Left mirrors the buttons and the game plays left-handed. Applies the next time the game starts." },
     "walkStick": { "label": "Walking stick", "note": "The stick that walks and runs, whichever hand holds the gun; the other one turns. Applies the next time the game starts." },
     "walkDirection": { "label": "Walk direction", "note": "Weapon walks where your weapon points, as in the original game; Head walks where you look. Applies the next time the game starts." },
@@ -456,6 +478,7 @@
     "anisotropicFiltering": { "label": "Anisotropic filtering", "note": "Keeps angled surfaces sharp." },
     "antialiasing": { "label": "Antialiasing", "note": "TAA smooths the most but softens the image: raise Sharpness to compensate. MSAA stays sharp, with a subtle effect." },
     "fpsCounter": { "label": "FPS counter", "note": "Frames per second, shown in the game window." },
+    "fullVrControls": { "label": "Full VR controls", "note": "On: your hands do everything, from reloading to taking weapons and equipment from your body. Off: both hands stay on the gun, a button reloads and you choose the buttons on the Controllers screen. Applies on the next launch." },
     "modHandsOnly": { "label": "Hands and equipment only", "note": "Your body disappears from your own view; hands, weapons and equipment stay. Other players still see all of you. Applies on the next launch." },
     "checkUpdates": { "label": "Check for updates", "note": "On: the launcher looks for a new version when it starts. Off: it never looks." },
     "frameStats": { "label": "Frame diagnostics", "note": "Logs frame timing for troubleshooting." },
@@ -545,6 +568,8 @@
 
   "server": { "official": "community server", "private": "private server {address}" },
 
+  "input": { "a": "Right A", "b": "Right B", "x": "Left X", "y": "Left Y", "lgrip": "Left grip", "rgrip": "Right grip", "ltrigger": "Left trigger", "rtrigger": "Right trigger", "lstick": "Left stick click", "rstick": "Right stick click", "menu": "Left menu" },
+  "dpadShift": { "rgrip": "Right grip + right stick", "lgrip": "Left grip + right stick", "menu": "Left menu + right stick", "rstick": "Right stick click + direction" },
   "walkDirection": { "weapon": "Weapon", "head": "Head" },
   "gunHand": { "right": "Right", "left": "Left" },
   "walkStick": { "left": "Left", "right": "Right" },
@@ -901,6 +926,7 @@
     "shadersFailed": "Preparing the shaders failed: {reason}",
     "shadersSkipped": "Preparing the shaders failed twice: PLAY starts the game without them. {reason}",
     "calibrationReset": "Calibration reset — save to keep it",
+    "bindingsReset": "Button map restored — save to keep it",
     "hostingStarted": "Hosting on this PC",
     "hostingStopped": "Hosting stopped",
     "savePrivateFirst": "Save the server address first",

@@ -8,6 +8,9 @@
 //! else in the file changes. A sentence is either ours (`assets/control-texts.tsv`: what the hands do)
 //! or the game's own with only the button's name changed (`assets/control-buttons.tsv`: what the
 //! button is called there, and the action).
+//!
+//! With the classic controls nothing is done by hand: the game's own sentences stand in place of ours
+//! too, with the button's name changed (`assets/control-buttons-classic.tsv`).
 
 use crate::pak;
 use std::collections::HashMap;
@@ -19,6 +22,8 @@ const TEXTS: &str = include_str!("../assets/control-texts.tsv");
 /// `<language>\t<namespace>\t<key>\t<the button's name in the game's sentence>\t<what takes its
 /// place>`, in the order they stand there; `*\t<namespace>\t<key>\t=\t<key>` says another's sentence.
 const BUTTONS: &str = include_str!("../assets/control-buttons.tsv");
+/// The same for the sentences of `TEXTS`, with the classic controls.
+const CLASSIC: &str = include_str!("../assets/control-buttons-classic.tsv");
 const MAGIC: [u8; 16] = [0x0e, 0x14, 0x74, 0x75, 0x67, 0x4a, 0x03, 0xfc, 0x4a, 0x15, 0x90, 0x9d, 0xc3, 0x37, 0x7f, 0x1b];
 const COMPACT: u8 = 1;
 
@@ -110,11 +115,30 @@ fn with_sentences(locres: &[u8], texts: &Texts, sentences: &HashMap<(&str, &str)
     Some(out)
 }
 
+/// Whether `spec` is that of the full VR mode, where the hands do what the classic controls have a
+/// button for: there the turning stick alone gives the directional buttons.
+pub fn by_hand(spec: &str) -> bool {
+    spec.split([',', ';']).any(|b| b.starts_with("dpad="))
+}
+
 /// What a sentence calls an action's control: a letter, or the input's name in the language, with the
 /// way a stick is pushed. `spec` is that of the icons (`Settings::icons_spec`).
 fn control(action: &str, spec: &str, names: &HashMap<&str, &str>) -> Option<String> {
-    let (bindings, _) = spec.split_once(';').unwrap_or((spec, ""));
+    let (bindings, shift) = spec.split_once(';').unwrap_or((spec, ""));
     let bound = |button: &str| bindings.split(',').find_map(|b| b.split_once('=').filter(|(k, _)| *k == button).map(|(_, input)| input));
+    if !by_hand(spec) {
+        // The directional buttons are the right stick with an input held.
+        let way = match action {
+            "Cameras" | "Attachments" => "",
+            "NearestFriendlyDeathCam" => "up",
+            "NextObjectiveDeathCam" => "down",
+            _ => "-",
+        };
+        if way != "-" {
+            let stick = input_name(&format!("rstick{way}"), names)?;
+            return Some(if shift == "rstick" { stick } else { format!("{} + {stick}", input_name(shift, names)?) });
+        }
+    }
     let input = match action {
         "Melee" | "Turn" => bound("r3")?.to_string(),
         "Move" | "Sprint" => bound("l3")?.to_string(),
@@ -122,7 +146,8 @@ fn control(action: &str, spec: &str, names: &HashMap<&str, &str>) -> Option<Stri
         "NearestFriendlyDeathCam" | "Attachments" => format!("{}up", bound("dpad")?),
         "NextObjectiveDeathCam" => bound("dpaddown")?.to_string(),
         "Crouch" | "ExitDeathCam" => bound("circle")?.to_string(),
-        "Interact" => bound("interact")?.to_string(),
+        "Interact" => bound("interact").or_else(|| bound("cross"))?.to_string(),
+        "Pause" => bound("options")?.to_string(),
         "CycleWristTablet" => bound("r1")?.to_string(),
         "ReloadWeapon" => bound("square")?.to_string(),
         "NextWeapon" => bound("triangle")?.to_string(),
@@ -131,8 +156,16 @@ fn control(action: &str, spec: &str, names: &HashMap<&str, &str>) -> Option<Stri
         "UseSecondaryEquipment" => bound("l2")?.to_string(),
         _ => return None,
     };
+    input_name(&input, names)
+}
+
+/// A letter, or the input's name in the language, with the way a stick is pushed.
+fn input_name(input: &str, names: &HashMap<&str, &str>) -> Option<String> {
     if input.len() == 1 {
         return Some(input.to_uppercase());
+    }
+    if input == "menu" {
+        return Some(names.get("Menu")?.to_string());
     }
     let (side, part) = match input.split_at(1) {
         ("l", part) => ("Left", part),
@@ -182,7 +215,7 @@ fn renamed(texts: &Texts, language: &str, spec: &str, left: &mut Vec<String>) ->
     let names = names(language);
     let mut done: HashMap<(&str, &str), Option<(String, String)>> = HashMap::new(); // what is behind, what is ahead
     let mut again = Vec::new();
-    for line in BUTTONS.lines() {
+    for line in BUTTONS.lines().chain(if by_hand(spec) { "" } else { CLASSIC }.lines()) {
         let fields: Vec<&str> = line.split('\t').collect();
         let &[l, namespace, key, button, instead] = fields.as_slice() else { continue };
         if l == "*" {
@@ -231,7 +264,9 @@ pub fn files(game_pak: &Path, spec: &str, left: &mut Vec<String>) -> Result<Vec<
             continue;
         };
         let mut all = renamed(&texts, language, spec, left);
-        all.extend(sentences(language, spec));
+        if by_hand(spec) {
+            all.extend(sentences(language, spec));
+        }
         if let Some(changed) = with_sentences(&locres, &texts, &all) {
             out.push((entry.name.clone(), changed));
         }
@@ -360,6 +395,42 @@ mod tests {
     }
 
     #[test]
+    fn the_classic_controls_keep_the_games_sentences_with_the_buttons_they_have() {
+        let classic = Settings { full_vr_controls: false, ..Settings::default() };
+        let spec = classic.icons_spec();
+        assert!(!by_hand(&spec) && by_hand(&Settings::default().icons_spec()));
+        let en = names("en");
+        let of = |action: &str, spec: &str| control(action, spec, &en).unwrap_or_default();
+        assert_eq!((of("ReloadWeapon", &spec).as_str(), of("Interact", &spec).as_str(), of("Crouch", &spec).as_str()), ("B", "A", "X"));
+        assert_eq!(of("UsePrimaryEquipment", &spec), "LEFT GRIP");
+        assert_eq!(of("Attachments", &spec), "RIGHT GRIP + RIGHT STICK");
+        assert_eq!(of("NearestFriendlyDeathCam", &spec), "RIGHT GRIP + RIGHT STICK UP");
+        assert_eq!(of("Pause", &spec), "MENU");
+        let changed = Settings { bind_square: "ltrigger".into(), bind_cross: "none".into(), dpad_shift: "rstick".into(), ..classic }.icons_spec();
+        assert_eq!((of("ReloadWeapon", &changed).as_str(), of("Attachments", &changed).as_str()), ("LEFT TRIGGER", "RIGHT STICK"));
+        // What is bound to nothing has no name: the sentence stays as the game has it.
+        assert_eq!(of("Interact", &changed), "");
+        // Every sentence of ours but one (it told of something else) has its button in every language.
+        let languages: std::collections::BTreeSet<&str> = TEXTS.lines().filter_map(|l| l.split('\t').next()).collect();
+        for language in languages {
+            let keys = |table: &str| -> std::collections::BTreeSet<String> {
+                table.lines().filter(|l| l.starts_with(&format!("{language}\t")) && !l.contains("\tname\t")).filter_map(|l| Some(l.split('\t').nth(2)?.to_string())).collect()
+            };
+            let missing: Vec<String> = keys(TEXTS).difference(&keys(CLASSIC)).cloned().collect();
+            assert_eq!(missing, ["HINTS_147"], "{language}");
+            for l in CLASSIC.lines().chain(BUTTONS.lines()).filter(|l| l.starts_with(&format!("{language}\t"))) {
+                assert!(named(l.split('\t').nth(4).unwrap(), &spec, &names(language)).is_some(), "{l}");
+            }
+        }
+        let texts = Texts {
+            strings: vec!["Press square to reload.".into()],
+            at: 0,
+            keys: HashMap::from([(("Tutorial".to_string(), "TUTORIAL_031".to_string()), (0, 0))]),
+        };
+        assert_eq!(renamed(&texts, "en", &spec, &mut Vec::new())[&("Tutorial", "TUTORIAL_031")], "Press B to reload.");
+    }
+
+    #[test]
     fn the_games_sentence_stays_but_for_the_button() {
         let made = |sentences: &[(&str, &str)]| Texts {
             strings: sentences.iter().map(|(_, t)| t.to_string()).collect(),
@@ -384,7 +455,9 @@ mod tests {
     fn live_texts() {
         let game_pak = std::path::PathBuf::from(std::env::var("FZH_MOD_GAME_PAK").expect("set FZH_MOD_GAME_PAK"));
         let mut left = Vec::new();
-        let files = files(&game_pak, &Settings::default().icons_spec(), &mut left).unwrap();
+        // FZH_MOD_CLASSIC=1: with the classic controls.
+        let settings = Settings { full_vr_controls: std::env::var_os("FZH_MOD_CLASSIC").is_none(), ..Settings::default() };
+        let files = files(&game_pak, &settings.icons_spec(), &mut left).unwrap();
         assert_eq!((files.len(), left), (14, Vec::new()));
         let mut f = File::open(&game_pak).unwrap();
         let index = pak::read_index(&mut f).unwrap();

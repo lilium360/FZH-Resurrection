@@ -51,9 +51,14 @@ pub const WARMUP_COUNTDOWN: u32 = 8;
 const LAUNCHER_LANGUAGES: &[&str] = &["en", "it"];
 const GAME_LANGUAGES: &[&str] =
     &["default", "it-IT", "en-US", "en-GB", "fr-FR", "de-DE", "es-ES", "pt-PT", "ru-RU", "pl-PL"];
-/// The input of the headset's controllers each gamepad button is on (the emulator's
-/// `Input::HeadsetBindings`), and the one held while the right stick gives the directional buttons:
-/// what plays in the menus and the lobby, and everywhere with `Settings::classic`.
+/// The inputs of the headset's controllers a gamepad button can be bound to (the emulator's
+/// `Input::HeadsetBindings`), or none.
+const CONTROLLER_INPUTS: &[&str] =
+    &["a", "b", "x", "y", "lgrip", "rgrip", "ltrigger", "rtrigger", "lstick", "rstick", "menu", "none"];
+/// The input held while the right stick gives the directional buttons.
+const DPAD_SHIFTS: &[&str] = &["rgrip", "lgrip", "menu", "rstick"];
+/// What the full VR mode has in the menus and the lobby, whatever the button map of the classic
+/// controls says, and that map's own default.
 const BINDINGS: &str =
     "cross=a,circle=x,square=b,triangle=y,l1=lgrip,r1=rgrip,l2=ltrigger,r2=rtrigger,l3=lstick,r3=rstick,options=menu";
 const DPAD_SHIFT: &str = "rgrip";
@@ -143,6 +148,22 @@ pub struct Settings {
     pub grip_pitch: f64,
     pub grip_yaw: f64,
     pub grip_roll: f64,
+    /// The classic controls' button map: the input of the headset's controllers each gamepad button
+    /// is bound to (`SHADPS4_XR_BINDINGS`).
+    pub bind_cross: String,
+    pub bind_circle: String,
+    pub bind_square: String,
+    pub bind_triangle: String,
+    pub bind_l1: String,
+    pub bind_r1: String,
+    pub bind_l2: String,
+    pub bind_r2: String,
+    pub bind_l3: String,
+    pub bind_r3: String,
+    pub bind_options: String,
+    /// The input held while the right stick gives the directional buttons
+    /// (`SHADPS4_XR_DPAD_SHIFT`), with the classic controls.
+    pub dpad_shift: String,
     /// `SHADPS4_VR_MOVE_DIRECTION=head` for "head".
     pub walk_direction: String,
     pub frame_rate: String,
@@ -172,15 +193,15 @@ pub struct Settings {
     pub fps_counter: bool,
     /// `diagnostica_fotogrammi`: `SHADPS4_FRAME_STATS=1`.
     pub frame_stats: bool,
-    /// The player set `SHADPS4_VR_FULL_MODE=0` in Windows: the game plays as it did on PS4, for a
-    /// gamepad or a PS VR Aim, with its own button pictures. The launcher only passes it on.
-    #[serde(skip)]
-    pub classic: bool,
-    /// Mod, not with `classic`: of their own body the player sees the hands and wrists
+    /// Mod: the full VR mode (`SHADPS4_VR_FULL_MODE=1`). Off, the classic controls play: the gun stays
+    /// in both hands, a button reloads and the button map counts. (Not called `modManualReload`, as
+    /// launchers up to 0.11.3 stored it: there it was off for whoever had never touched it.)
+    pub full_vr_controls: bool,
+    /// Mod, with `full_vr_controls`: of their own body the player sees the hands and wrists
     /// (`SHADPS4_VR_HANDS_ONLY=1`).
     pub mod_hands_only: bool,
     /// The full VR mode's gun hand, "right" or "left" (`SHADPS4_XR_PAD_HAND`): with "left" the game
-    /// plays left-handed and every place and control but the sticks is mirrored. With `classic` the
+    /// plays left-handed and every place and control but the sticks is mirrored. With the classic controls the
     /// gun is in the right hand.
     pub gun_hand: String,
     /// The full VR mode's stick that walks, "left" or "right" (`SHADPS4_VR_WALK_STICK`), whichever
@@ -213,6 +234,18 @@ impl Default for Settings {
             grip_pitch: 0.0,
             grip_yaw: 0.0,
             grip_roll: 0.0,
+            bind_cross: "a".into(),
+            bind_circle: "x".into(),
+            bind_square: "b".into(),
+            bind_triangle: "y".into(),
+            bind_l1: "lgrip".into(),
+            bind_r1: "rgrip".into(),
+            bind_l2: "ltrigger".into(),
+            bind_r2: "rtrigger".into(),
+            bind_l3: "lstick".into(),
+            bind_r3: "rstick".into(),
+            bind_options: "menu".into(),
+            dpad_shift: DPAD_SHIFT.into(),
             walk_direction: "weapon".into(),
             frame_rate: "90".into(),
             async_shaders: true,
@@ -234,7 +267,8 @@ impl Default for Settings {
             effects: "default".into(),
             fps_counter: false,
             frame_stats: false,
-            classic: classic_controls(std::env::var_os(FULL_MODE).as_deref()),
+            // Whoever had to turn it off in Windows, as 0.12.0 asked, finds it off.
+            full_vr_controls: !classic_controls(std::env::var_os(FULL_MODE).as_deref()),
             mod_hands_only: false,
             gun_hand: "right".into(),
             walk_stick: "left".into(),
@@ -321,6 +355,18 @@ impl Settings {
             grip_pitch: range("meta.gripPitch.label", "Grip tilt up", self.grip_pitch, -90.0, 90.0)?,
             grip_yaw: range("meta.gripYaw.label", "Grip turn right", self.grip_yaw, -90.0, 90.0)?,
             grip_roll: range("meta.gripRoll.label", "Grip roll", self.grip_roll, -90.0, 90.0)?,
+            bind_cross: choice("meta.bindCross.label", "Cross", &self.bind_cross, CONTROLLER_INPUTS)?,
+            bind_circle: choice("meta.bindCircle.label", "Circle", &self.bind_circle, CONTROLLER_INPUTS)?,
+            bind_square: choice("meta.bindSquare.label", "Square", &self.bind_square, CONTROLLER_INPUTS)?,
+            bind_triangle: choice("meta.bindTriangle.label", "Triangle", &self.bind_triangle, CONTROLLER_INPUTS)?,
+            bind_l1: choice("meta.bindL1.label", "L1", &self.bind_l1, CONTROLLER_INPUTS)?,
+            bind_r1: choice("meta.bindR1.label", "R1", &self.bind_r1, CONTROLLER_INPUTS)?,
+            bind_l2: choice("meta.bindL2.label", "L2", &self.bind_l2, CONTROLLER_INPUTS)?,
+            bind_r2: choice("meta.bindR2.label", "R2", &self.bind_r2, CONTROLLER_INPUTS)?,
+            bind_l3: choice("meta.bindL3.label", "L3", &self.bind_l3, CONTROLLER_INPUTS)?,
+            bind_r3: choice("meta.bindR3.label", "R3", &self.bind_r3, CONTROLLER_INPUTS)?,
+            bind_options: choice("meta.bindOptions.label", "OPTIONS", &self.bind_options, CONTROLLER_INPUTS)?,
+            dpad_shift: choice("meta.dpadShift.label", "Directional buttons", &self.dpad_shift, DPAD_SHIFTS)?,
             walk_direction: choice("meta.walkDirection.label", "Walk direction", &self.walk_direction, WALK_DIRECTIONS)?,
             frame_rate: choice("meta.frameRate.label", "Frame rate", &self.frame_rate, FRAME_RATES)?,
             async_shaders: self.async_shaders,
@@ -342,7 +388,7 @@ impl Settings {
             effects: choice("meta.effects.label", "Effects", &self.effects, EFFECTS)?,
             fps_counter: self.fps_counter,
             frame_stats: self.frame_stats,
-            classic: self.classic,
+            full_vr_controls: self.full_vr_controls,
             mod_hands_only: self.mod_hands_only,
             gun_hand: choice("meta.gunHand.label", "Gun hand", &self.gun_hand, GUN_HANDS)?,
             walk_stick: choice("meta.walkStick.label", "Walking stick", &self.walk_stick, WALK_STICKS)?,
@@ -448,9 +494,37 @@ impl Settings {
         v
     }
 
-    /// The full VR mode plays: always, but for a warm-up round and `classic`.
+    /// The full VR mode plays, which a warm-up round never has.
     fn full_vr(&self) -> bool {
-        !self.scripted_pad && !self.classic
+        !self.scripted_pad && self.full_vr_controls
+    }
+
+    /// `SHADPS4_XR_BINDINGS`: "<button>=<input>" for each gamepad button, separated by commas.
+    fn bindings(&self) -> String {
+        if self.full_vr_controls {
+            return BINDINGS.into();
+        }
+        [
+            ("cross", &self.bind_cross),
+            ("circle", &self.bind_circle),
+            ("square", &self.bind_square),
+            ("triangle", &self.bind_triangle),
+            ("l1", &self.bind_l1),
+            ("r1", &self.bind_r1),
+            ("l2", &self.bind_l2),
+            ("r2", &self.bind_r2),
+            ("l3", &self.bind_l3),
+            ("r3", &self.bind_r3),
+            ("options", &self.bind_options),
+        ]
+        .iter()
+        .map(|(button, input)| format!("{button}={input}"))
+        .collect::<Vec<_>>()
+        .join(",")
+    }
+
+    fn dpad_shift(&self) -> &str {
+        if self.full_vr_controls { DPAD_SHIFT } else { &self.dpad_shift }
     }
 
     /// The gun is in the left hand: only in the full VR mode.
@@ -542,8 +616,8 @@ impl Settings {
         env.push(("SHADPS4_VR_WALK_STICK", if full && self.walk_stick == "right" { "right" } else { "" }.into()));
         env.push(("SHADPS4_VR_HANDS_ONLY", if full && self.mod_hands_only { "1" } else { "" }.into()));
         env.push(("SHADPS4_VR_DUST", if self.dust { "1" } else { "" }.into()));
-        env.push(("SHADPS4_XR_BINDINGS", BINDINGS.into()));
-        env.push(("SHADPS4_XR_DPAD_SHIFT", DPAD_SHIFT.into()));
+        env.push(("SHADPS4_XR_BINDINGS", self.bindings()));
+        env.push(("SHADPS4_XR_DPAD_SHIFT", self.dpad_shift().into()));
         // 18 Dec: the game may not take r.MaxAnisotropy, so the emulator forces it as well.
         env.push((
             "SHADPS4_FORCE_ANISO",
@@ -670,8 +744,11 @@ impl Settings {
     }
 
     /// What the controller icons show: the full VR mode's fixed controls, with the cross and circle
-    /// of `BINDINGS` in the menus.
+    /// of `BINDINGS` in the menus, or the classic controls' button map.
     pub fn icons_spec(&self) -> String {
+        if !self.full_vr_controls {
+            return format!("{};{}", self.bindings(), self.dpad_shift());
+        }
         let icons = if self.gun_hand == "left" { FULL_VR_ICONS_LEFT } else { FULL_VR_ICONS };
         let icons = if self.walk_stick == "right" { swap_sticks(icons) } else { icons.to_string() };
         let (inputs, shift) = icons.split_once(';').unwrap_or((icons.as_str(), ""));
@@ -682,10 +759,7 @@ impl Settings {
     /// The pak inputs; the pak is rebuilt when this changes. The lobby keeps the game's own rules.
     pub fn pak_inputs(&self) -> Vec<String> {
         let mut v = self.engine_entries();
-        // (`classic` is for controllers that have the PlayStation's own buttons.)
-        if !self.classic {
-            v.push(format!("{}{}", crate::modpak::ICONS, self.icons_spec()));
-        }
+        v.push(format!("{}{}", crate::modpak::ICONS, self.icons_spec()));
         v.push(format!("{}{}", crate::modpak::FIXES, env!("CARGO_PKG_VERSION")));
         let server = Server::of(&self.server()).address();
         if server != LOCAL_SERVER {
@@ -892,36 +966,43 @@ mod tests {
     }
 
     #[test]
-    fn the_buttons_are_fixed() {
+    fn the_full_vr_modes_buttons_are_fixed() {
         let e = env_map(&Settings::default());
         assert_eq!(
             e["SHADPS4_XR_BINDINGS"],
             "cross=a,circle=x,square=b,triangle=y,l1=lgrip,r1=rgrip,l2=ltrigger,r2=rtrigger,l3=lstick,r3=rstick,options=menu"
         );
         assert_eq!(e["SHADPS4_XR_DPAD_SHIFT"], "rgrip");
-        // The button map, the switches and the choice of controller of older launchers change nothing,
-        // neither in the game nor in what the menus show.
+        // The switches and the choice of controller of older launchers change nothing. Their button map
+        // is kept for the classic controls, and changes nothing else.
         let old = Settings::from_stored(&json!({
             "controller": "pad", "bindCross": "b", "bindCircle": "y", "bindL1": "pedal", "bindR1": "none", "dpadShift": "menu",
             "modManualReload": false, "modControllerIcons": false, "modFreeTurn": false, "dust": true
         }));
-        assert_eq!(old, Settings { dust: true, ..Settings::default() });
+        let map = Settings { bind_cross: "b".into(), bind_circle: "y".into(), bind_r1: "none".into(), dpad_shift: "menu".into(), ..Settings::default() };
+        assert_eq!(old, Settings { dust: true, ..map.clone() });
+        assert_eq!(map.environment(), Settings::default().environment());
+        assert_eq!(map.pak_inputs(), Settings::default().pak_inputs());
         let kept = serde_json::to_value(&old).unwrap();
-        for gone in ["bindCross", "dpadShift", "modManualReload", "modControllerIcons", "modFreeTurn", "scriptedPad", "classic"] {
+        for gone in ["modManualReload", "modControllerIcons", "modFreeTurn", "scriptedPad"] {
             assert_eq!(kept.get(gone), None, "{gone}");
         }
     }
 
     #[test]
-    fn the_players_own_zero_brings_the_classic_controls() {
+    fn the_players_own_zero_starts_with_the_classic_controls() {
         let of = |v: &str| classic_controls(Some(std::ffi::OsStr::new(v)));
         assert!(of("0"));
         assert!(!classic_controls(None));
         for other in ["", "1", " 0", "0 ", "00", "false", "off", "-0", "zero"] {
             assert!(!of(other), "{other:?}");
         }
+    }
+
+    #[test]
+    fn the_classic_controls() {
         let vr = Settings { gun_hand: "left".into(), walk_stick: "right".into(), mod_hands_only: true, ..Settings::default() };
-        let classic = Settings { classic: true, ..vr.clone() };
+        let classic = Settings { full_vr_controls: false, ..vr.clone() };
         let names = [FULL_MODE, "SHADPS4_XR_PAD_HAND", "SHADPS4_VR_WALK_STICK", "SHADPS4_VR_HANDS_ONLY"];
         let flags = |env: Vec<(&'static str, String)>| {
             let e: std::collections::HashMap<_, _> = env.into_iter().collect();
@@ -934,12 +1015,32 @@ mod tests {
         assert_eq!(flags(classic.prepare_environment()), flags(classic.environment()));
         assert_eq!(flags(vr.warmup_environment("w.txt")), ["", "right", "", ""]);
         assert_eq!(flags(classic.warmup_environment("w.txt")), ["", "right", "", ""]);
-        // Its controllers have the PlayStation's buttons: the game keeps its own pictures.
-        let icons = |s: &Settings| s.pak_inputs().iter().any(|a| a.starts_with("--icons="));
-        assert!(icons(&vr) && !icons(&classic));
-        // It is kept through the checks a saved setting goes through, and never saved.
-        assert!(classic.normalized().unwrap().classic);
-        assert_eq!(serde_json::to_value(&classic).unwrap(), serde_json::to_value(&vr).unwrap());
+        // It is saved, and a launcher that never stored it has the mode on.
+        assert!(Settings::default().full_vr_controls);
+        assert!(!Settings::from_stored(&serde_json::to_value(&classic).unwrap()).full_vr_controls);
+        assert!(Settings::from_stored(&json!({"modManualReload": false})).full_vr_controls);
+    }
+
+    #[test]
+    fn the_classic_controls_have_a_button_map() {
+        let plain = Settings { full_vr_controls: false, ..Settings::default() };
+        let keys = |s: &Settings| {
+            let e = env_map(s);
+            (e["SHADPS4_XR_BINDINGS"].clone(), e["SHADPS4_XR_DPAD_SHIFT"].clone())
+        };
+        assert_eq!(keys(&plain), (BINDINGS.to_string(), DPAD_SHIFT.to_string()));
+        let changed = Settings { bind_cross: "b".into(), bind_square: "a".into(), bind_r1: "none".into(), dpad_shift: "menu".into(), ..plain.clone() };
+        let (bindings, shift) = keys(&changed.normalized().unwrap());
+        assert!(bindings.starts_with("cross=b,circle=x,square=a,") && bindings.contains(",r1=none,"));
+        assert_eq!(shift, "menu");
+        assert!(Settings { bind_l1: "pedal".into(), ..plain.clone() }.normalized().is_err());
+        assert!(Settings { dpad_shift: "a".into(), ..plain.clone() }.normalized().is_err());
+        // The game shows the headset's buttons here too, as they are bound.
+        assert!(plain.pak_inputs().contains(&format!("--icons={BINDINGS};rgrip")));
+        assert!(changed.pak_inputs().contains(&format!("--icons={bindings};menu")));
+        // The hand that holds the gun and the stick that walks are the full VR mode's.
+        let hands = Settings { gun_hand: "left".into(), walk_stick: "right".into(), ..plain.clone() };
+        assert_eq!(hands.pak_inputs(), plain.pak_inputs());
     }
 
     #[test]
