@@ -18,9 +18,9 @@ enum Button : u32 {
 enum class Event { None, Accept, Decline, Recall };
 
 /// How the headset's controllers open and answer an invitation: the lower button of the gun hand
-/// (A, X for a left one) held for half a second, on every controller there is, or Menu, which some
-/// headsets keep for themselves. Open, the lower button accepts and the upper one declines. Pure:
-/// what is held goes in, what the game must not see comes out.
+/// (A, X for a left one) held for half a second. Open, the lower button accepts and the upper one
+/// declines. Menu is the game's pause and opens nothing, but for a title whose buttons are not known
+/// (`menu_opens`). Pure: what is held goes in, what the game must not see comes out.
 class Gesture {
 public:
     static constexpr double HoldFor = 0.5;
@@ -39,8 +39,10 @@ public:
         /// held it opens an invitation only if nothing was taken with it (`takes`, a count).
         bool shared{};
         u64 takes{};
-        /// It cannot be told what the button does in the game: only Menu opens.
+        /// It cannot be told what the button does in the game: held, it opens nothing.
         bool unknown{};
+        /// Menu opens an invitation, and pressed twice brings the last one back.
+        bool menu_opens{};
         double now{};
     };
     struct Out {
@@ -60,7 +62,7 @@ public:
         withheld &= held;
         const bool offered = in.answerable || in.recallable;
 
-        if ((pressed & Menu) != 0) {
+        if (in.menu_opens && (pressed & Menu) != 0) {
             if (in.answerable) {
                 focus = focus == Focus::None ? Focus::Invitation : Focus::None;
                 withheld |= Menu;
