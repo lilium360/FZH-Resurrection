@@ -22,6 +22,8 @@ public:
     static constexpr double BlendOut = 0.15;
     /// The hands closer than this give no steady line.
     static constexpr float MinSpan = 0.15f;
+    /// The same for hands already on a pump, which come nearer as it is worked.
+    static constexpr float MinPumpSpan = 0.08f;
     /// Time constant of the line's smoothing against tremor (a frame or two).
     static constexpr double Smooth = 0.02;
 
@@ -35,8 +37,10 @@ public:
     };
 
     /// `gun`: how the gun hand points the gun (its -Z the muzzle) and where that hand is; `free`:
-    /// the free hand, if seen; `holding`: it holds the front grip of a gun that is steered so.
-    Result Update(double now, const Pose& gun, const std::optional<Vec3>& free, bool holding) {
+    /// the free hand, if seen; `holding`: it holds the front grip of a gun that is steered so;
+    /// `pump`: that grip slides along the barrel, and sliding it does not turn the gun.
+    Result Update(double now, const Pose& gun, const std::optional<Vec3>& free, bool holding,
+                  bool pump = false) {
         const double dt = known ? std::clamp(now - last, 0.0, 0.1) : 0.0;
         known = true;
         last = now;
@@ -47,7 +51,8 @@ public:
             span = Minus(*free, gun.position);
             length = std::sqrt(Dot(span, span));
         }
-        const bool steering = holding && free && length >= MinSpan;
+        const bool steering =
+            holding && free && length >= (engaged && slides ? MinPumpSpan : MinSpan);
         if (!holding) {
             engaged = false;
         }
@@ -57,9 +62,20 @@ public:
                 engaged = true;
                 rest = Rotate(Inverse(g), way);
                 line = way;
+                apart = length;
+                slides = pump;
+                aside = {rest.x * length, rest.y * length, 0.0f};
             } else {
                 const float k = static_cast<float>(1.0 - std::exp(-dt / Smooth));
                 line = Unit(Plus(Times(line, 1.0f - k), Times(way, k)));
+                apart += (length - apart) * k;
+            }
+            if (slides) {
+                // As far beside the barrel as when it took hold; how far along, the hands'
+                // distance tells, and on which side the gun hand.
+                const float along = std::sqrt(std::max(apart * apart - Dot(aside, aside), 0.0f));
+                rest = Unit({aside.x, aside.y,
+                             std::copysign(along, Rotate(Inverse(g), line).z)});
             }
             const Quat turn = Between(Rotate(g, rest), line);
             local = Normalize(Product(Inverse(g), Product(turn, g)));
@@ -113,6 +129,9 @@ private:
     bool known{};
     double last{};
     bool engaged{};
+    bool slides{};
+    float apart{};
+    Vec3 aside{};
     Vec3 rest{0.0f, 0.0f, -1.0f};
     Vec3 line{0.0f, 0.0f, -1.0f};
     Quat local{0.0f, 0.0f, 0.0f, 1.0f};

@@ -179,6 +179,46 @@ void TurnsAboutTheGunHand() {
     CHECK(std::abs(out.position.z - (-0.3f)) < 1e-3f);
 }
 
+void WorkingAPumpTurnsNothing() {
+    // The pump 19 cm below the gun hand, and 6 as on a rifle; pulled 11 cm and held there.
+    for (const float below : {0.19f, 0.06f}) {
+        for (const bool pump : {true, false}) {
+            TwoHandAim aim;
+            double t = 0.0;
+            const Vec3 hold = Plus(Gun.position, {0.02f, -below, -0.22f});
+            TwoHandAim::Result r{};
+            for (int i = 0; i < 30; ++i, t += 0.011) {
+                r = aim.Update(t, Gun, hold, true, pump);
+            }
+            float worst = 0.0f;
+            for (int i = 0; i < 120; ++i, t += 0.011) {
+                const float back = std::min(0.11f, 0.014f * i);
+                r = aim.Update(t, Gun, Plus(hold, {0.0f, 0.0f, back}), true, pump);
+                worst = std::max(worst, Angle(Aim(Gun, r), {0.0f, 0.0f, -1.0f}));
+            }
+            // (Without it the hands are soon too near each other, or the gun turns.)
+            CHECK(r.steering == (pump || below > 0.1f));
+            CHECK(pump ? worst < 2.5f * Pi / 180.0f : below < 0.1f || worst > 5.0f * Pi / 180.0f);
+            CHECK(!pump || Angle(Aim(Gun, r), {0.0f, 0.0f, -1.0f}) < 0.1f * Pi / 180.0f);
+            // Past the gun hand and ahead of it again, it does not turn either.
+            for (int i = 0; pump && below > 0.1f && i < 60; ++i, t += 0.011) {
+                const float back = i < 30 ? 0.30f : 0.11f;
+                r = aim.Update(t, Gun, Plus(hold, {0.0f, 0.0f, back}), true, pump);
+            }
+            CHECK(!pump || Angle(Aim(Gun, r), {0.0f, 0.0f, -1.0f}) < 0.1f * Pi / 180.0f);
+            // And it still points where the hands point it.
+            const Quat left = About({0.0f, 1.0f, 0.0f}, 10.0f * Pi / 180.0f);
+            const Vec3 arm = Minus(Plus(hold, {0.0f, 0.0f, 0.11f}), Gun.position);
+            const Vec3 moved = Plus(Gun.position, Core::Vr::Rotate(left, arm));
+            for (int i = 0; pump && i < 30; ++i, t += 0.011) {
+                r = aim.Update(t, Gun, moved, true, pump);
+            }
+            const Vec3 line = Core::Vr::Rotate(Product(r.turn, Gun.orientation), arm);
+            CHECK(!pump || Angle(line, Minus(moved, Gun.position)) < 0.1f * Pi / 180.0f);
+        }
+    }
+}
+
 } // namespace
 
 int TwoHandAimChecks() {
@@ -188,6 +228,7 @@ int TwoHandAimChecks() {
     LettingGoGlidesBack();
     TooCloseIsTheGunHandAlone();
     TurnsAboutTheGunHand();
+    WorkingAPumpTurnsNothing();
     if (failures != 0) {
         std::printf("two-hand aim: %d checks failed\n", failures);
         return 1;

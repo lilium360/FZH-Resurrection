@@ -9,6 +9,8 @@
 #include "core/vr/pump_gesture.h"
 
 using Core::Vr::PumpGesture;
+using Core::Vr::PumpRail;
+using Core::Vr::Vec3;
 
 namespace {
 
@@ -115,6 +117,42 @@ void LettingGoClosesIt() {
     CHECK(hand.pump.Update(hand.now + 0.03, 0.5f, false).pull == 0.0f);
 }
 
+/// The pump is well below the gun hand, as on the bench: pulled back, the gun's own axes turn with
+/// the hands, and the pump has to stay where the hand has it.
+void HeldBackItStaysBack(float below, float ahead, float most_turned) {
+    PumpRail rail;
+    PumpGesture pump;
+    double now = 0.0;
+    int pulled = 0;
+    int closed = 0;
+    float pull = 0.0f;
+    const auto frame = [&](float back, float turned) {
+        now += 1.0 / 90.0;
+        const float y = -below, z = -ahead + back;
+        const float c = std::cos(turned), s = std::sin(turned);
+        const auto r = pump.Update(now, rail.Along({0.0f, y, z}, {0.0f, s, c}), false);
+        pulled += r.event == PumpGesture::Event::Pulled;
+        closed += r.event == PumpGesture::Event::Closed;
+        pull = r.pull;
+    };
+    for (int i = 0; i < 90; ++i) {
+        frame(0.0f, 0.0f);
+    }
+    for (int i = 1; i <= 10; ++i) {
+        frame(0.011f * i, 0.0f);
+    }
+    for (int i = 0; i < 400; ++i) {
+        frame(0.11f, std::min(most_turned, 0.05f * i));
+    }
+    CHECK(pulled == 1 && closed == 0);
+    // (Its rest came a little after the hand before it had racked.)
+    CHECK(pull > 0.09f && pull <= 0.11f);
+    for (int i = 9; i >= 0; --i) {
+        frame(0.011f * i, 0.0f);
+    }
+    CHECK(pulled == 1 && closed == 1);
+}
+
 } // namespace
 
 int PumpGestureChecks() {
@@ -123,6 +161,10 @@ int PumpGestureChecks() {
     LoweringTheGunRacksNothing();
     OneWrongFrameRacksNothing();
     LettingGoClosesIt();
+    HeldBackItStaysBack(0.19f, 0.15f, 0.45f);
+    // A pump so near that the hand comes past the other.
+    HeldBackItStaysBack(0.28f, 0.064f, 0.02f);
+    HeldBackItStaysBack(0.05f, 0.30f, 0.45f);
     std::printf(failures == 0 ? "pump gesture: all checks passed\n"
                               : "pump gesture: %d checks failed\n",
                 failures);

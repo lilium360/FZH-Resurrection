@@ -232,6 +232,7 @@ static Core::Vr::Quat g_free_rot{};      // the free hand's turn, in the anim's 
 // gun's aim turned by the turn from the gun controller to the free one).
 static Core::Vr::Quat g_raw_free{0.0f, 0.0f, 0.0f, 1.0f};
 static Core::Vr::Quat g_raw_gun{0.0f, 0.0f, 0.0f, 1.0f};
+static Core::Vr::Quat g_raw_off{0.0f, 0.0f, 0.0f, 1.0f}; // where the free hand points
 static bool g_raw_ok = false;
 static bool g_arc_dir_ok = false;
 static float g_arc_dir[3]{1.0f, 0.0f, 0.0f}; // the arc's direction, in the world
@@ -413,6 +414,14 @@ static constexpr u64 DeployCave = 0x804b7cb40ULL;
 static std::atomic<bool> g_charge_astray{false};
 static_assert(sizeof(g_charge_astray) == 1);
 static std::atomic<bool> g_charge_on_door{false};
+// The knife's blow is two lines: from the eyes to the blade, which must meet nothing, and from the
+// blade along it (0x3830990). A hand that reaches out until it touches has the blade inside the
+// other's body, where the first line meets them and the second starts too late: such a blow never
+// counted. Once both are worked out (the end at rsp+0x30, the start at +0x40, the eyes at +0x50; the
+// pawn in r12) a cave hands them to us, for BladeFromArm.
+static constexpr s32 BladeMagic = 0x7FC0DE0B;
+static constexpr u64 BladeSite = 0x803830b60ULL;
+static constexpr u64 BladeCave = 0x804b7cc00ULL;
 bool ChargeOnTutorialDoor() {
     return g_charge_on_door.load();
 }
@@ -572,6 +581,32 @@ static void InstallBodyHooks() {
         const bool done = fits && WriteCode(VoiceCave, cave, sizeof(cave)) &&
                           WriteCode(VoiceFunction, jump, sizeof(jump));
         LOG_INFO(Lib_Move, "Tutorial voices: {}",
+                 done ? "hooked" : "the title's code is not as expected, not hooked");
+    }
+    if (FullModeWanted()) {
+        static constexpr u8 Expected[6]{0xC5, 0xFA, 0x11, 0x4C, 0x24, 0x38};
+        u8 cave[]{0xC5, 0xFA, 0x11, 0x4C, 0x24, 0x40, // vmovss [rsp+0x40], xmm1 (original)
+                  0x48, 0x83, 0xEC, 0x08,             // sub rsp, 8
+                  0x4C, 0x89, 0xE6,                   // mov rsi, r12 (the pawn)
+                  0x48, 0x8D, 0x54, 0x24, 0x40,       // lea rdx, [rsp+0x40] (the three points)
+                  0xBF, 0,    0,    0,    0,          // mov edi, BladeMagic
+                  0xE8, 0,    0,    0,    0,          // call sceMoveGetDeviceInfo
+                  0x48, 0x83, 0xC4, 0x08,             // add rsp, 8
+                  0xC3};                              // ret
+        static constexpr size_t MagicAt = 19, CallAt = 24;
+        const s32 to_us = distance(BladeCave + CallAt + 4, DeviceInfoStub);
+        std::memcpy(&cave[MagicAt], &BladeMagic, 4);
+        std::memcpy(&cave[CallAt], &to_us, 4);
+        u8 call[6]{0xE8, 0, 0, 0, 0, 0x90};
+        const s32 to_cave = distance(BladeSite + 5, BladeCave);
+        std::memcpy(&call[1], &to_cave, 4);
+        const bool done = cave[MagicAt - 1] == 0xBF && cave[CallAt - 1] == 0xE8 &&
+                          std::memcmp(reinterpret_cast<const u8*>(BladeSite), Expected,
+                                      sizeof(Expected)) == 0 &&
+                          spare(BladeCave, sizeof(cave)) &&
+                          WriteCode(BladeCave, cave, sizeof(cave)) &&
+                          WriteCode(BladeSite, call, sizeof(call));
+        LOG_INFO(Lib_Move, "Knife: {}",
                  done ? "hooked" : "the title's code is not as expected, not hooked");
     }
     if (FullModeWanted()) {
@@ -936,6 +971,11 @@ struct HandSlide {
 };
 static std::atomic<HandSlide> g_hand_slide{};
 static std::atomic<bool> g_foregrip_fitted{false};
+// While the knife is out: what turns the free hand (in the axes of its target) so that the blade
+// goes where the free controller points. See TendKnife.
+static std::mutex g_bend_mutex;
+static std::optional<Core::Vr::Quat> g_bend;
+static std::atomic<bool> g_knife_out{false};
 static std::atomic<s32> g_phrase{0};
 static std::atomic<u32> g_phrases{0};
 static std::atomic<bool> g_tutorial{false};
@@ -1206,6 +1246,10 @@ static void HoldFreeArm(u8* anim) {
                 want_rot = grip_rot;
             } else if (ArmTurnStyle() != 0) {
                 want_rot = g_free_rot;
+                std::lock_guard bend_lock{g_bend_mutex};
+                if (g_bend) {
+                    want_rot = Core::Vr::Normalize(Core::Vr::Multiply(want_rot, *g_bend));
+                }
             }
             if (!have_shown || k >= 1.0f) {
                 shown_rot = want_rot;
@@ -1360,6 +1404,7 @@ static void HandPoses(u8* anim) {
                            : g_on_mag          ? "on the magazine"
                            : g_hand_mag != 0   ? "holding a magazine"
                            : equipment && !in_gun_hand ? "holding equipment"
+                           : g_knife_out.load() ? "round the knife"
                            : free_squeezed     ? "squeezed"
                                                : nullptr;
     // The grip the game last gave this hand, for a moment it gives none. (Under an underbarrel weapon
@@ -4648,6 +4693,126 @@ std::optional<Core::Vr::Vec3> FreePalmFromWrist() {
     return RackNowMs() - g_hand_on_gun_ms < 200 ? g_palm_from_wrist : std::nullopt;
 }
 
+// The knife: what it meets is what a line from it along its own +Z meets (the game's TraceMelee,
+// 0x3830990), so it has to go where the free controller points, as a grenade does: the title draws
+// it across the fingers, and a thrust at somebody passed over their head (bench 1 Jan). One line in
+// the log as each blow begins to cut.
+static void TendKnife(u64 body) {
+    static constexpr u32 Knife = 0x1660;   // the pawn's MeleeWeaponComponent
+    static constexpr u32 Cutting = 0x1a30; // its bMeleeTracing
+    static bool was = false;
+    static bool out_was = false;
+    static s64 out_since = 0;
+    Kept pawn_k;
+    {
+        std::lock_guard lock{g_mode_mutex};
+        pawn_k = g_mode_pawn;
+    }
+    const u64 pawn = pawn_k.at;
+    const u64 knife = pawn != 0 && StillThere(pawn_k) && Readable(pawn, 0x1ea0)
+                          ? *reinterpret_cast<const u64*>(pawn + Knife)
+                          : 0;
+    const auto hand = BoneInTheWorld(body, HandBone(false));
+    if (knife < 0x1000000000ULL || !Readable(knife, 0x1b0) || !hand) {
+        was = out_was = false;
+        g_knife_out.store(false);
+        std::lock_guard lock{g_bend_mutex};
+        g_bend.reset();
+        return;
+    }
+    const bool cutting = *reinterpret_cast<const u8*>(pawn + Cutting) != 0;
+    const bool out = cutting || Pieces::ComponentVisible().In(knife);
+    const WorldPlace k = ReadWorld(knife);
+    const Core::Vr::Vec3 blade = Core::Vr::Rotate(k.rot, {0.0f, 0.0f, 1.0f});
+    using Core::Vr::Conjugate, Core::Vr::Multiply, Core::Vr::Normalize, Core::Vr::Rotate;
+    const bool free = !g_snapped && g_map.ok;
+    Core::Vr::Quat wanted, off;
+    {
+        std::lock_guard lock{g_free_mutex};
+        wanted = g_free_rot;
+        off = g_raw_off;
+    }
+    Core::Vr::Vec3 pointed = blade;
+    if (free) {
+        const Core::Vr::Vec3 t = Rotate(off, {0.0f, 0.0f, -0.3f});
+        const Core::Vr::Vec3& at = g_map.head;
+        const auto from = ToWorld(at), to = ToWorld({at.x + t.x, at.y + t.y, at.z + t.z});
+        const float length = from && to ? Core::Vr::FullVr::Distance(*from, *to) : 0.0f;
+        if (length > 1.0f) {
+            pointed = {(to->x - from->x) / length, (to->y - from->y) / length,
+                       (to->z - from->z) / length};
+        }
+    }
+    g_knife_out.store(out);
+    if (out != std::exchange(out_was, out)) {
+        out_since = RackNowMs();
+        LOG_INFO(Lib_Move, "VR mode: the knife is {}", out ? "out" : "put away");
+    }
+    std::unique_lock bend_lock{g_bend_mutex};
+    if (!out || !free) {
+        g_bend.reset();
+    } else {
+        // Each frame the blade is turned what it still lacks: the first time all of it, then a
+        // third, since the picture is a frame or two behind.
+        const Core::Vr::Vec3 b = blade, w = pointed;
+        const float along = b.x * w.x + b.y * w.y + b.z * w.z;
+        if (along > -0.9f) {
+            const Core::Vr::Quat all = Normalize({b.y * w.z - b.z * w.y, b.z * w.x - b.x * w.z,
+                                                  b.x * w.y - b.y * w.x, 1.0f + along});
+            const float part = g_bend ? 0.33f : 1.0f;
+            const Core::Vr::Quat turn = Normalize(
+                {all.x * part, all.y * part, all.z * part, 1.0f - part + all.w * part});
+            const Core::Vr::Quat in_body =
+                Multiply(Multiply(Conjugate(g_map.body.rot), turn), g_map.body.rot);
+            g_bend = Normalize(Multiply(
+                Multiply(Multiply(Conjugate(wanted), in_body), wanted),
+                g_bend.value_or(Core::Vr::Quat{0.0f, 0.0f, 0.0f, 1.0f})));
+        }
+    }
+    bend_lock.unlock();
+    if (cutting == std::exchange(was, cutting) || !cutting) {
+        return;
+    }
+    const Core::Vr::Vec3 fingers = Core::Vr::Rotate(hand->rot, {0.0f, 0.0f, 1.0f});
+    using Core::Vr::FullVr::Dot;
+    const auto degrees = [](float dot) {
+        return std::acos(std::clamp(dot, -1.0f, 1.0f)) * 57.2957795f;
+    };
+    LOG_INFO(Lib_Move,
+             "VR mode: the knife cuts {:.0f} cm from the free wrist, {:.0f} degrees off where the "
+             "hand pointed ({:.0f} up; {:.0f} off the fingers as drawn), {} ms after it came out",
+             Core::Vr::FullVr::Distance(k.pos, hand->pos), degrees(Dot(blade, pointed)),
+             90.0f - degrees(pointed.z), degrees(Dot(blade, fingers)), RackNowMs() - out_since);
+}
+
+// A blow of our knife starts back along the arm, at most this far and never behind the eyes, and
+// ends where it did: a body the blade is in is met, and a wall before the hand still stops it.
+static void BladeFromArm(u64 pawn, float* points) {
+    constexpr float Most = 35.0f; // cm
+    {
+        std::lock_guard lock{g_mode_mutex};
+        if (pawn != g_mode_pawn.at) {
+            return;
+        }
+    }
+    if (points == nullptr) {
+        return;
+    }
+    const Core::Vr::Vec3 end{points[0], points[1], points[2]};
+    const Core::Vr::Vec3 start{points[4], points[5], points[6]};
+    const Core::Vr::Vec3 eyes{points[8], points[9], points[10]};
+    using Core::Vr::FullVr::Distance, Core::Vr::FullVr::Dot, Core::Vr::FullVr::Minus;
+    const float length = Distance(end, start);
+    if (!(length > 1.0f)) {
+        return;
+    }
+    const Core::Vr::Vec3 way = Core::Vr::FullVr::Times(Minus(end, start), 1.0f / length);
+    const float back = std::clamp(Dot(Minus(start, eyes), way), 0.0f, Most);
+    points[4] -= way.x * back;
+    points[5] -= way.y * back;
+    points[6] -= way.z * back;
+}
+
 // Each frame: where the palm of the free hand is on the gun in the hand, as last drawn. The wrist
 // is taken where the arm is told to bring it: a contractor's arm is shorter than many a player's,
 // and stretched out along the gun the drawn hand stays behind (bench 31 Dec: 20 cm). The guns'
@@ -5856,6 +6021,7 @@ static void TendWeapon(u64 anim) {
         }
         if (FullModeWanted() && anim >= 0x1000000000ULL && Readable(anim + 0x20, 8)) {
             TendHandOnGun(*reinterpret_cast<const u64*>(anim + 0x20));
+            TendKnife(*reinterpret_cast<const u64*>(anim + 0x20));
             PlaceChestMags(*reinterpret_cast<const u64*>(anim + 0x20));
         }
     }
@@ -6889,6 +7055,7 @@ static void PlaceFreeArm(u8* data, u64 anim) {
         g_free_rot = Core::Vr::Normalize(Core::Vr::Multiply(ours_left, offset));
         g_raw_free = thrower.pose.orientation;
         g_raw_gun = gun.pose.orientation;
+        g_raw_off = hand.aim.value_or(hand.pose.orientation);
         g_raw_ok = true;
         g_gun[0] = gun_ue.x;
         g_gun[1] = gun_ue.y;
@@ -6921,6 +7088,10 @@ s32 PS4_SYSV_ABI sceMoveGetDeviceInfo(s32 handle, OrbisMoveDeviceInfo* info, u64
     }
     if (handle == BodyTurnMagic) {
         BodyForward(reinterpret_cast<u64>(info));
+        return ORBIS_OK;
+    }
+    if (handle == BladeMagic) {
+        BladeFromArm(reinterpret_cast<u64>(info), reinterpret_cast<float*>(extra));
         return ORBIS_OK;
     }
     if (handle == VoiceMagic) {
