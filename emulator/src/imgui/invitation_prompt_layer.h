@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "common/types.h"
@@ -72,6 +73,8 @@ bool AsksToQuit();
 // News for the player, in the headset and on the window for a while, when nothing else is on show.
 // The game keeps its buttons. Registers the layer. Thread-safe.
 void ShowNotice(std::string text, double seconds = 12.0);
+// That news no longer counts: it leaves, or is not shown at all. Thread-safe.
+void EndNotice(std::string_view text);
 
 // The calibration of the gun in the headset (Core::Vr::GripTuner), given anew on every change: that
 // it is about to open, with how far that is, and then the panel. An invitation on show gives way

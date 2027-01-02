@@ -5,6 +5,7 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
+#include "core/firewall_intro.h"
 #include "core/known_title.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/pad/pad_errors.h"
@@ -16,6 +17,7 @@
 #include "pad.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace Libraries::Pad {
@@ -461,6 +463,16 @@ int ProcessStates(s32 handle, OrbisPadData* pData, Input::GameController& contro
         pData[i].rightStick.y = states[i].axes[static_cast<int>(Input::Axis::RightY)];
         pData[i].analogButtons.l2 = states[i].axes[static_cast<int>(Input::Axis::TriggerLeft)];
         pData[i].analogButtons.r2 = states[i].axes[static_cast<int>(Input::Axis::TriggerRight)];
+        // The press that skips Firewall Zero Hour's intro is not the title's. (No other title ever
+        // has one playing.)
+        constexpr auto skips = OrbisPadButtonDataOffset::Cross | OrbisPadButtonDataOffset::L2 |
+                               OrbisPadButtonDataOffset::R2;
+        static std::array<Core::KnownTitle::FirewallIntro::Press, 8> presses;
+        if (presses[static_cast<u32>(handle) % presses.size()].Takes(
+                True(pData[i].buttons & skips))) {
+            pData[i].buttons &= ~skips;
+            pData[i].analogButtons.l2 = pData[i].analogButtons.r2 = 0;
+        }
         pData[i].acceleration.x = states[i].acceleration.x * 0.098;
         pData[i].acceleration.y = states[i].acceleration.y * 0.098;
         pData[i].acceleration.z = states[i].acceleration.z * 0.098;

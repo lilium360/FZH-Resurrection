@@ -290,6 +290,9 @@ enum class AvPlayerAvSyncMode {
 
 using AvPlayerLogCallback = int PS4_SYSV_ABI (*)(void* p, const char* format, va_list args);
 
+/// Ends whatever the title is playing, as if it had stopped it itself. Thread-safe.
+void StopPlaying();
+
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 
 } // namespace Libraries::AvPlayer
