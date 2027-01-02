@@ -89,6 +89,8 @@ struct DeviceState {
     Vec3 angular_velocity;
     u64 sequence{}; ///< Host sample counter, 0 when the host never reported this device.
     bool tracked{};
+    /// Where the device points (its -Z), for one whose pose is how it is held.
+    std::optional<Quat> aim{};
 };
 
 /// What a title asks of the controller: its two rumble motors and the colour of its light.

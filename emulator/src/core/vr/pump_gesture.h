@@ -7,7 +7,32 @@
 #include <cmath>
 #include <optional>
 
+#include "core/vr/full_vr_controls.h"
+
 namespace Core::Vr {
+
+/// Where the hand on a pump is along the gun, told by how far apart the two hands are: the gun
+/// turns as the hands move, and what is measured in its axes comes home with the hand still back.
+class PumpRail {
+public:
+    /// `hand`: from the gun hand, metres; `back`: the way the pump is pulled, in the same axes.
+    /// Metres towards the gun's back.
+    float Along(const Vec3& hand, const Vec3& back) {
+        const float square = FullVr::Dot(hand, hand);
+        const float seen = FullVr::Dot(hand, back);
+        if (!aside) {
+            aside = std::max(square - seen * seen, 0.0f);
+        }
+        // (The distance says how far, not on which side of the gun hand.)
+        return std::copysign(std::sqrt(std::max(square - *aside, 0.0f)), seen);
+    }
+    void Reset() {
+        aside.reset();
+    }
+
+private:
+    std::optional<float> aside; // squared, as the hand took hold
+};
 
 /// Working a pump with the hand that holds the gun by it: back along the barrel and home again.
 /// Two hands on a gun come nearer each other all the time, slowly, as when it is lowered, so what

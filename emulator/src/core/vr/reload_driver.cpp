@@ -346,9 +346,13 @@ ReloadDriver::Output ReloadDriver::Update(const Frame& frame) {
     {
         const bool on_pump = frame.on_pump && hand && (wanted || frame.can_rack || pump.Open());
         const Vec3 back = rack.Axis();
-        const auto stroke = pump.Update(
-            seconds, on_pump ? std::optional<float>{FullVr::Dot(*hand, back)} : std::nullopt,
-            wanted);
+        std::optional<float> along;
+        if (frame.on_pump && hand) {
+            along = pump_rail.Along(*hand, back);
+        } else {
+            pump_rail.Reset();
+        }
+        const auto stroke = pump.Update(seconds, on_pump ? along : std::nullopt, wanted);
         const bool on_front =
             frame.on_handle_front && !wanted && (frame.can_rack || front_pull.Open());
         const auto pulled = front_pull.Update(seconds, frame.gun_hand,

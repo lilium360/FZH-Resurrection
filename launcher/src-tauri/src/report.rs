@@ -5,7 +5,7 @@
 use crate::game::CREATE_NO_WINDOW;
 use crate::instance::Server;
 use crate::layout::Layout;
-use crate::{accounts, clock, instance, settings, store, users};
+use crate::{accounts, clock, gamelog, instance, settings, store, users};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -352,6 +352,11 @@ pub fn build(layout: &Layout, report: &ProblemReport, version: &str) -> String {
             bytes.extend_from_slice(&now);
             section("Emulator log, the latest lines (shad_log.tail.txt)", &tail_text(&bytes, EMULATOR_LOG_MAX));
         }
+        // That log is of the shaders' preparation: the last match's is beside it.
+        for kept in gamelog::played_before(&layout.log_file()) {
+            let name = kept.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            section(&format!("Emulator log of the last time played ({name})"), &tail(&kept, EMULATOR_LOG_MAX));
+        }
     }
     hide_addresses(&hide_user(&redact(&s, &secrets), &user_names()), &named_hosts(layout))
 }
@@ -487,6 +492,13 @@ mod tests {
         let text = build(&layout, &r, "0.1.0");
         assert!(text.contains("start of the session\n"));
         assert!(text.contains("===== Emulator log, the latest lines (shad_log.tail.txt) =====\nolder part\nthe last line\n"));
+        // The shaders are prepared again before the player writes the report.
+        std::fs::write(layout.log_file(), "the match\n").unwrap();
+        gamelog::set_aside(&layout.log_file(), true);
+        std::fs::write(layout.log_file(), "the preparation\n").unwrap();
+        let text = build(&layout, &r, "0.1.0");
+        assert!(text.contains("===== Emulator log of the last time played (shad_log.previous.txt) =====\nthe match\n"));
+        assert!(text.contains("(shad_log.previous.tail.txt) =====\nthe last line\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

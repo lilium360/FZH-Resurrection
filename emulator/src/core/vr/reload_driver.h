@@ -128,6 +128,7 @@ private:
     ManualReload reload;
     RackGesture rack;
     PumpGesture pump;
+    PumpRail pump_rail;
     /// The furthest back it went in this hold, for the log.
     float pump_most{-1.0f};
     FrontPull front_pull;

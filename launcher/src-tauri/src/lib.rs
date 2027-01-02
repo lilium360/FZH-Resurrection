@@ -10,6 +10,7 @@ mod dump;
 pub mod error;
 mod files;
 pub mod game;
+mod gamelog;
 mod hardware;
 mod icons;
 pub mod install;

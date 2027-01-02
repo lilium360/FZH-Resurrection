@@ -546,6 +546,7 @@ struct OpenXrHost::Impl {
     XrAction act_finger_press{XR_NULL_HANDLE};
     XrAction act_pose{XR_NULL_HANDLE};
     XrAction act_grip{XR_NULL_HANDLE};
+    XrAction act_aim{XR_NULL_HANDLE};
     XrAction act_rumble{XR_NULL_HANDLE};
     XrPath hand_paths[2]{XR_NULL_PATH, XR_NULL_PATH};
     XrSpace controller_space{XR_NULL_HANDLE};
@@ -555,6 +556,8 @@ struct OpenXrHost::Impl {
     // hands are, which is where the gamepad is.
     bool use_grips{true};
     XrSpace grip_spaces[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
+    // Where each hand points, which is not how it holds.
+    XrSpace aim_spaces[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
     bool actions_ready{};
     bool actions_synced{};
     XrVector3f grip_rest{};
@@ -1108,6 +1111,8 @@ struct OpenXrHost::Impl {
         made = made && make(act_l3, "l3", "L3", XR_ACTION_TYPE_BOOLEAN_INPUT);
         made = made && make(act_pose, "controller", "Controller", XR_ACTION_TYPE_POSE_INPUT);
         made = made && make(act_grip, "hands", "Hands", XR_ACTION_TYPE_POSE_INPUT, true);
+        made = made && make(act_aim, "hands_aim", "Where the hands point",
+                            XR_ACTION_TYPE_POSE_INPUT, true);
         made = made &&
                make(act_rumble, "rumble", "Rumble", XR_ACTION_TYPE_VIBRATION_OUTPUT, true);
         if (!made) {
@@ -1143,6 +1148,8 @@ struct OpenXrHost::Impl {
                                          : "/user/hand/right/input/aim/pose");
             bind(act_grip, "/user/hand/left/input/grip/pose");
             bind(act_grip, "/user/hand/right/input/grip/pose");
+            bind(act_aim, "/user/hand/left/input/aim/pose");
+            bind(act_aim, "/user/hand/right/input/aim/pose");
             bind(act_rumble, "/user/hand/left/output/haptic");
             bind(act_rumble, "/user/hand/right/output/haptic");
             XrInteractionProfileSuggestedBinding suggested{
@@ -1182,6 +1189,10 @@ struct OpenXrHost::Impl {
             space_info.subactionPath = hand_paths[hand];
             if (XR_FAILED(xrCreateActionSpace(session, &space_info, &grip_spaces[hand]))) {
                 grip_spaces[hand] = XR_NULL_HANDLE;
+            }
+            space_info.action = act_aim;
+            if (XR_FAILED(xrCreateActionSpace(session, &space_info, &aim_spaces[hand]))) {
+                aim_spaces[hand] = XR_NULL_HANDLE;
             }
         }
         actions_ready = true;
@@ -1782,7 +1793,7 @@ struct OpenXrHost::Impl {
                 std::optional<FullVr::TwoHandAim::Result> two;
                 if (raw_pad && gun_at) {
                     two = two_hand.Update(seconds, Pose{*gun_at, raw_pad->orientation}, other_at,
-                                          steer);
+                                          steer, gun_has_pump);
                 }
                 two_hand_on = two && two->blend > 0.0f;
                 two_hand_turn = two_hand_on ? two->turn : Quat{0.0f, 0.0f, 0.0f, 1.0f};
@@ -1981,6 +1992,7 @@ struct OpenXrHost::Impl {
                                                  spin.angularVelocity.z};
                     }
                     hand.tracked = true;
+                    hand.aim = HandAim(1 - pad_hand, time);
                     Runtime::Instance().UpdateOffHand(hand);
                 }
             }
@@ -2378,10 +2390,12 @@ struct OpenXrHost::Impl {
             xrDestroySpace(controller_space);
             controller_space = XR_NULL_HANDLE;
         }
-        for (XrSpace& space : grip_spaces) {
-            if (space != XR_NULL_HANDLE) {
-                xrDestroySpace(space);
-                space = XR_NULL_HANDLE;
+        for (auto* spaces : {&grip_spaces, &aim_spaces}) {
+            for (XrSpace& space : *spaces) {
+                if (space != XR_NULL_HANDLE) {
+                    xrDestroySpace(space);
+                    space = XR_NULL_HANDLE;
+                }
             }
         }
         if (action_set != XR_NULL_HANDLE) {
@@ -3058,6 +3072,18 @@ struct OpenXrHost::Impl {
         return Pose{{p.position.x, p.position.y, p.position.z},
                     Normalize(Quat{p.orientation.x, p.orientation.y, p.orientation.z,
                                    p.orientation.w})};
+    }
+
+    /// Which way a hand's controller points (its -Z), if the runtime says.
+    std::optional<Quat> HandAim(int hand, XrTime time) {
+        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+        if (aim_spaces[hand] == XR_NULL_HANDLE ||
+            XR_FAILED(xrLocateSpace(aim_spaces[hand], local_space, time, &location)) ||
+            (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) == 0) {
+            return std::nullopt;
+        }
+        const XrQuaternionf& o = location.pose.orientation;
+        return Normalize(Quat{o.x, o.y, o.z, o.w});
     }
 
     static std::filesystem::path LearntPath() {

@@ -970,6 +970,9 @@ void Runtime::UpdateOffHand(const DeviceState& host_state) {
     off_hand.pose.position = PositionToTracker(host_state.pose.position);
     off_hand.pose.orientation =
         Normalize(Multiply(Conjugate(seat_yaw), host_state.pose.orientation));
+    if (host_state.aim) {
+        off_hand.aim = Normalize(Multiply(Conjugate(seat_yaw), *host_state.aim));
+    }
     off_hand.linear_velocity = DirectionToTracker(host_state.linear_velocity);
     off_hand.angular_velocity = DirectionToTracker(host_state.angular_velocity);
     off_hand.sequence = sequence;
