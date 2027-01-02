@@ -8,7 +8,7 @@ use crate::report::ProblemReport;
 use crate::settings::Settings;
 use crate::store::{self, LauncherFile};
 use crate::warmup::{self, ShaderCacheState};
-use crate::{account, audio, env, files, instance, log, report, shaders, users, vault, AppState, Running};
+use crate::{account, audio, env, files, gamelog, instance, log, report, shaders, users, vault, AppState, Running};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -762,13 +762,7 @@ pub(crate) fn prepare_launch(app: &AppHandle, mode: LaunchMode) -> Res<LaunchPla
         instance::write_json(&users_json, &users::set_account(instance::read_json(&users_json), &creds))?;
         state.account.write_followed(&env(app))?;
     }
-    let log_file = layout.log_file();
-    if log_file.is_file() {
-        let _ = std::fs::rename(&log_file, log_file.with_file_name("shad_log.previous.txt"));
-    }
-    for name in ["shad_log.tail.txt", "shad_log.tail.old.txt"] {
-        let _ = std::fs::remove_file(log_file.with_file_name(name));
-    }
+    gamelog::set_aside(&layout.log_file(), mode == LaunchMode::Prepare);
     let env = launch_environment(&settings, mode, &layout.warmup_script, &layout.tuning_dir(), &layout.appear_offline_file(), &layout.grip_file());
     if mode != LaunchMode::Prepare {
         if let Some(line) = tuning_note(&layout.tuning_dir()) {
