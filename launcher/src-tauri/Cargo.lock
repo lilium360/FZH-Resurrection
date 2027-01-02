@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "fzh-launcher"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "aes",
  "flate2",
