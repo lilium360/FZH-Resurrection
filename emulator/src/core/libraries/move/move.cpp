@@ -341,9 +341,12 @@ static constexpr u64 ThrowTarget = 0x8039ea990ULL;
 // frame, for the character played here only (0x35d6ce0), and keeps it as a heading in the world
 // (pawn +0x1198), which the body's mesh is then turned to. The jump to that function (0x3814c69)
 // goes to a cave that calls it and then hands us the pawn, for BodyForward.
-// That heading also goes to the other players, who turn their copy of the body to it: it is left as
-// it is, and the three places that read it to turn the body and the legs take ours instead, for
-// the pawn in g_body_drawn. While the game works its own out, there is none.
+// That heading also goes to the other players, who turn their copy of the body to it. With the gun
+// always held out in front by both hands it is the chest's; with a gun that one hand holds at the
+// hip, aside or behind it is up to 100 degrees off the head, and the others saw a body twisted in
+// ways no body is. So the chest's takes its place (SHADPS4_VR_BODY_SENT=0 sends the game's), and the
+// three places that read it to turn the body and the legs take ours too, for the pawn in
+// g_body_drawn. While the game works its own out, there is none.
 static constexpr s32 BodyTurnMagic = 0x7FC0DE08;
 static constexpr u64 BodyTurnSite = 0x803814c69ULL;
 static constexpr u64 BodyTurnFunction = 0x8035d6ce0ULL;
@@ -6410,6 +6413,13 @@ static void BodyForward(u64 pawn) {
                  *reinterpret_cast<const float*>(pawn + BodyHeading));
     }
     g_body_drawn = {pawn, std::remainder(yaw, 360.0f)};
+    static const bool sent = [] {
+        const char* value = std::getenv("SHADPS4_VR_BODY_SENT");
+        return value == nullptr || value[0] != '0';
+    }();
+    if (sent) {
+        *reinterpret_cast<float*>(pawn + BodyHeading) = g_body_drawn.yaw;
+    }
 }
 
 // Which bones of which model are folded (see core/vr/hands_only.h), and the component that is our
