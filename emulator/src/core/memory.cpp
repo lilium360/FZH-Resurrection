@@ -27,8 +27,8 @@ namespace Core {
 namespace {
 
 /// SHADPS4_FRAME_STATS: how often the title commits and decommits pooled memory, what a call
-/// costs and how many physical pieces the areas it touches are made of. Some titles do both
-/// every frame, with their rendering waiting on it.
+/// costs, how many physical pieces the areas it touches are made of, and the least that was ever left
+/// of that memory. Some titles do both every frame, with their rendering waiting on it.
 class PoolCallTimer {
 public:
     explicit PoolCallTimer(bool decommit_) : decommit{decommit_} {
@@ -60,15 +60,23 @@ public:
                 LOG_INFO(Lib_Kernel,
                          "pool memory: {:.0f} commits a second at {:.0f} us each, {:.0f} "
                          "decommits at {:.0f} us each; the largest area touched is in {} "
-                         "physical pieces",
+                         "physical pieces; {} MB were left at the least",
                          n[0] / seconds, n[0] ? ns[0] / 1e3 / n[0] : 0.0, n[1] / seconds,
-                         n[1] ? ns[1] / 1e3 / n[1] : 0.0, largest);
+                         n[1] ? ns[1] / 1e3 / n[1] : 0.0, largest,
+                         least_left.load(std::memory_order_relaxed) >> 20);
             }
         }
     }
 
     void Pieces(u64 count) {
         pieces = std::max(pieces, count);
+    }
+
+    /// What is left of the memory after a commit (under the memory manager's lock).
+    static void Left(u64 bytes) {
+        if (bytes < least_left.load(std::memory_order_relaxed)) {
+            least_left.store(bytes, std::memory_order_relaxed);
+        }
     }
 
 private:
@@ -79,6 +87,8 @@ private:
         }();
         return enabled;
     }
+
+    static inline std::atomic<u64> least_left{~u64{0}};
 
     bool decommit;
     u64 pieces{};
@@ -650,6 +660,7 @@ s32 MemoryManager::PoolCommit(VAddr virtual_addr, u64 size, MemoryProt prot, s32
     } else {
         // Track how much pooled memory this commit will take
         pool_budget -= size;
+        PoolCallTimer::Left(pool_budget);
     }
 
     if (True(prot & MemoryProt::CpuWrite)) {

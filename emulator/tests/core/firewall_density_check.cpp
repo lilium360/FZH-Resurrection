@@ -51,8 +51,12 @@ float Sets(double chosen, float asked) {
 int main() {
     CHECK(Sets(1.0, 1.12f) == 1.12f);
     CHECK(Sets(0.5, 1.12f) == 0.56f);
-    CHECK(Sets(2.0, 1.12f) == 1.12f); // above the game's own: the map's
-    CHECK(Sets(0.0, 1.0f) == 0.25f);  // nonsense in the pak
+    CHECK(Sets(1.5, 0.8f) == 0.8f * 1.5f);
+    CHECK(Sets(2.0, 0.9f) == 1.8f);
+    CHECK(Sets(1.4, 1.23f) == 1.4f);  // no higher than the player's
+    CHECK(Sets(1.2, 1.23f) == 1.23f); // nor lower than the map's
+    CHECK(Sets(9.0, 0.8f) == 1.6f);  // nonsense in the pak
+    CHECK(Sets(0.0, 1.0f) == 0.25f);
     if (failures == 0) {
         std::printf("density checks passed\n");
     }
