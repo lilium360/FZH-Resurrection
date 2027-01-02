@@ -46,6 +46,11 @@ file(GLOB LIBATRAC9_SOURCES LibAtrac9/C/src/*.c)
 add_library(LibAtrac9 STATIC ${LIBATRAC9_SOURCES})
 target_include_directories(LibAtrac9 INTERFACE LibAtrac9/C/src)
 
+# The echo canceller of SpeexDSP 1.2.1 (https://www.speex.org, BSD), and nothing else of it
+add_library(SpeexEcho STATIC speexdsp/mdf.c speexdsp/fftwrap.c speexdsp/smallft.c)
+target_include_directories(SpeexEcho PUBLIC speexdsp)
+target_compile_definitions(SpeexEcho PUBLIC FLOATING_POINT USE_SMALLFT EXPORT=)
+
 # zlib
 if (NOT TARGET ZLIB::ZLIB)
     set(ZLIB_ENABLE_TESTS OFF)

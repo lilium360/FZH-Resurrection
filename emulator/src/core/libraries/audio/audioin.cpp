@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <shared_mutex>
 #include "audioin_backend.h"
 #include "audioin_error.h"
@@ -13,6 +14,7 @@
 #include "core/libraries/audio/audioin.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
+#include "echo.h"
 #include "input/scripted_input.h"
 
 namespace Libraries::AudioIn {
@@ -98,6 +100,46 @@ static void ApplyScriptedLevel(const PortIn& port, s16* samples, int frames) {
         state ^= state << 5;
         const float unit = static_cast<float>(state >> 8) / 8388608.0f - 1.0f;
         samples[i] = static_cast<s16>(unit * amplitude);
+    }
+}
+
+/// A voice chat's microphone without what the player's own speakers play: a headset's are open, and
+/// every friend would hear themselves come back. SHADPS4_ECHO=0 leaves it in.
+/// SHADPS4_ECHO_TEST=<ms>,<dB>: no open speakers at hand, so the microphone is made to hear them.
+static void TakeOutEcho(const PortIn& port, s16* samples, int frames) {
+    if (port.type != OrbisAudioInType::VoiceChat || port.freq != 48000) {
+        return;
+    }
+    static const bool on = [] {
+        const char* value = std::getenv("SHADPS4_ECHO");
+        return value == nullptr || value[0] != '0';
+    }();
+    static const auto test = [] {
+        const char* value = std::getenv("SHADPS4_ECHO_TEST");
+        const char* comma = value != nullptr ? std::strchr(value, ',') : nullptr;
+        return comma == nullptr
+                   ? std::pair{0, 0.0f}
+                   : std::pair{std::atoi(value),
+                               std::pow(10.0f, static_cast<float>(std::atof(comma + 1)) / 20)};
+    }();
+    Echo& echo = Echo::Instance();
+    if (test.first > 0) {
+        echo.hear_speakers(samples, static_cast<int>(port.channels_num), static_cast<u32>(frames),
+                           test.first, test.second);
+    }
+    if (!on) {
+        return;
+    }
+    echo.clean(samples, static_cast<int>(port.channels_num), static_cast<u32>(frames));
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point said{};
+    if (echo.way() >= 0 && echo.taken_out() > 6.0f &&
+        Clock::now() - said > std::chrono::minutes{2}) {
+        said = Clock::now();
+        LOG_INFO(Lib_AudioIn,
+                 "The speakers come back into the microphone after {} ms: {:.0f} dB of it are "
+                 "taken out",
+                 echo.way(), echo.taken_out());
     }
 }
 
@@ -393,6 +435,7 @@ int PS4_SYSV_ABI sceAudioInInput(s32 handle, void* dest) {
     std::scoped_lock lock{port->mutex};
     const int frames = port->impl->Read(dest);
     if (frames > 0) {
+        TakeOutEcho(*port, static_cast<s16*>(dest), frames);
         ApplyGain(*port, static_cast<s16*>(dest), frames);
         ApplyScriptedLevel(*port, static_cast<s16*>(dest), frames);
         NoteLoudness(*port, static_cast<const s16*>(dest), frames);

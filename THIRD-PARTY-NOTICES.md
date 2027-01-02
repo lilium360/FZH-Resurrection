@@ -10,6 +10,7 @@ Firewall Zero Hour or any other game.
 |---|---|---|
 | shadPS4 | https://github.com/shadps4-emu/shadPS4 | GPL-2.0-or-later |
 | Farpoint PC VR fork of shadPS4, the base of this tree | https://github.com/evertec82/Farpoint | GPL-2.0-or-later |
+| The echo canceller of SpeexDSP 1.2.1 (`emulator/externals/speexdsp/`, its licence in `COPYING`) | https://www.speex.org | BSD-3-Clause |
 
 Written for this project after the protocol of others' programs, none of whose code is in this repository:
 

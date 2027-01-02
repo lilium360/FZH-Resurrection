@@ -17,6 +17,7 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/audio/audioout.h"
 #include "core/libraries/audio/audioout_backend.h"
+#include "core/libraries/audio/echo.h"
 #include "core/libraries/audio/surround_virtualizer.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/move/move.h"
@@ -133,6 +134,13 @@ public:
             output_channels = 2;
         }
 
+        // The title has a main port for the voices and one for its sounds: the microphone hears
+        // both.
+        static std::atomic<int> main_ports{0};
+        if (port_type == OrbisAudioOutPort::Main) {
+            echo_source = main_ports++ % AudioIn::Echo::kSources;
+        }
+
         static std::once_flag watching;
         std::call_once(watching, [] { SDL_AddEventWatch(LogDeviceEvent, nullptr); });
 
@@ -171,6 +179,12 @@ public:
         if (port_type == OrbisAudioOutPort::Main && Libraries::Move::FullModeWanted()) {
             Core::Vr::Cues::Mix(this, static_cast<float*>(internal_buffer), buffer_frames,
                                 output_channels, sample_rate);
+        }
+        // What the player's speakers are about to play, for the microphone to be rid of.
+        if (port_type == OrbisAudioOutPort::Main && sample_rate == 48000) {
+            AudioIn::Echo::Instance().played(
+                static_cast<const float*>(internal_buffer), static_cast<int>(output_channels),
+                buffer_frames, current_gain.load(std::memory_order_relaxed), echo_source);
         }
         HandleTiming(current_time);
 
@@ -450,8 +464,8 @@ private:
 
         const char* opened_name = SDL_GetAudioDeviceName(dev_id);
         LOG_INFO(Lib_AudioOut, "Opened audio device: {}{} ({} Hz, {} ch{}, gain: {:.3f})",
-                 opened_name ? opened_name : "?",
-                 choice.stands_in ? ", the system's default" : "", sample_rate, num_channels,
+                 opened_name ? opened_name : "?", choice.stands_in ? ", the system's default" : "",
+                 sample_rate, num_channels,
                  virtualizer ? " rendered for two speakers at the ears" : "", initial_gain);
         return true;
     }
@@ -761,6 +775,7 @@ private:
     const bool is_std;
     const std::array<int, 8> channel_layout;
     const OrbisAudioOutPort port_type;
+    int echo_source{};
     /// Channels handed to the device: the port's own, or two where surround sound is
     /// rendered for a pair of speakers at the ears.
     u32 output_channels{num_channels};
