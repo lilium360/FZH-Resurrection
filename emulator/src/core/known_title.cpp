@@ -25,12 +25,15 @@
 #include "core/firewall_action_start.h"
 #include "core/firewall_density.h"
 #include "core/firewall_interact.h"
+#include "core/firewall_intro.h"
 #include "core/firewall_match_start.h"
 #include "core/firewall_shop_list.h"
 #include "core/known_title.h"
 #include "core/known_title_builds.h"
+#include "core/libraries/avplayer/avplayer.h"
 #include "core/memory.h"
 #include "core/vr/vr_runtime.h"
+#include "imgui/invitation_prompt_layer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
 #ifdef _WIN32
@@ -1156,6 +1159,25 @@ void Prepare() {
              SizeName(LastHeadsetLevel), EmulatorSettings.GetExtraDmemInMBytes());
 }
 
+namespace {
+
+constexpr const char* SkipIntroText = "Pull the trigger to skip the intro.";
+
+void OnIntroBegins() {
+    LOG_INFO(Core, "The intro begins: the trigger or Cross skips it");
+    ImGui::InvitationPrompt::ShowNotice(SkipIntroText, 8.0);
+}
+
+void OnIntroEnds(bool skipped) {
+    LOG_INFO(Core, "The intro is over{}", skipped ? ": skipped" : "");
+    ImGui::InvitationPrompt::EndNotice(SkipIntroText);
+    if (skipped) {
+        Libraries::AvPlayer::StopPlaying();
+    }
+}
+
+} // namespace
+
 std::vector<std::string> NpCommIds() {
     // Firewall Zero Hour, European release.
     if (Common::ElfInfo::Instance().GameSerial() == "CUSA11182") {
@@ -1190,10 +1212,14 @@ void OnGameLoaded(VAddr base, u64 size) {
         }
         const double density = Firewall::ReadPictures().density;
         if (FirewallDensity::Apply(code, density)) {
-            LOG_INFO(Core, "The maps' own pixel densities are multiplied by {}",
-                     std::min(density, 1.0));
+            LOG_INFO(Core, "The maps' own pixel densities are multiplied by {}", density);
         } else {
             LOG_WARNING(Core, "The code that sets the pixel density is not as expected: left as it is");
+        }
+        if (FirewallIntro::Apply(code, {.begins = OnIntroBegins, .ends = OnIntroEnds})) {
+            LOG_INFO(Core, "The intro before the title can be skipped");
+        } else {
+            LOG_WARNING(Core, "The code of the intro is not as expected: it cannot be skipped");
         }
         return;
     }

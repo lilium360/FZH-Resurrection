@@ -7,9 +7,34 @@
 #include "core/libraries/avplayer/avplayer_impl.h"
 #include "core/libraries/libs.h"
 
+#include <mutex>
+#include <set>
 #include <string_view>
 
 namespace Libraries::AvPlayer {
+
+namespace {
+
+// Recursive: the title is told that a player stopped, and may close it from there.
+std::recursive_mutex players_mutex;
+std::set<AvPlayerHandle> players;
+
+AvPlayerHandle Known(AvPlayerHandle player) {
+    std::lock_guard lock(players_mutex);
+    players.insert(player);
+    return player;
+}
+
+} // namespace
+
+void StopPlaying() {
+    std::lock_guard lock(players_mutex);
+    for (const AvPlayerHandle player : std::set{players}) {
+        if (players.contains(player) && player->IsActive()) {
+            player->Stop();
+        }
+    }
+}
 
 s32 PS4_SYSV_ABI sceAvPlayerAddSource(AvPlayerHandle handle, const char* filename) {
     LOG_INFO(Lib_AvPlayer, "filename = {}", filename ? filename : "(null)");
@@ -40,6 +65,10 @@ s32 PS4_SYSV_ABI sceAvPlayerClose(AvPlayerHandle handle) {
     LOG_TRACE(Lib_AvPlayer, "called");
     if (handle == nullptr) {
         return ORBIS_AVPLAYER_ERROR_INVALID_PARAMS;
+    }
+    {
+        std::lock_guard lock(players_mutex);
+        players.erase(handle);
     }
     delete handle;
     return ORBIS_OK;
@@ -117,7 +146,7 @@ AvPlayerHandle PS4_SYSV_ABI sceAvPlayerInit(AvPlayerInitData* data) {
         return nullptr;
     }
 
-    return new AvPlayer(*data);
+    return Known(new AvPlayer(*data));
 }
 
 s32 PS4_SYSV_ABI sceAvPlayerInitEx(const AvPlayerInitDataEx* p_data, AvPlayerHandle* p_player) {
@@ -142,7 +171,7 @@ s32 PS4_SYSV_ABI sceAvPlayerInitEx(const AvPlayerInitDataEx* p_data, AvPlayerHan
     data.num_output_video_framebuffers = p_data->num_output_video_framebuffers;
     data.auto_start = p_data->auto_start;
 
-    *p_player = new AvPlayer(data);
+    *p_player = Known(new AvPlayer(data));
     return ORBIS_OK;
 }
 

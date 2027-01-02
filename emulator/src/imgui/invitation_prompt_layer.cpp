@@ -522,6 +522,10 @@ bool DrawNotice() {
         return false;
     }
     Notice& n = g_notices.front();
+    if (n.key.empty() && n.seconds <= 0.0) { // over before its turn came
+        g_notices.pop_front();
+        return false;
+    }
     const std::string on_show = ImGui::InviteBanner::OfferedKey();
     if (n.key.empty()) {
         if (!on_show.empty() || ImGui::InviteBanner::IsActive()) {
@@ -756,6 +760,15 @@ void ShowNotice(std::string text, double seconds) {
     std::lock_guard lock(g_mutex);
     if (g_notices.size() < 3) {
         g_notices.push_back({.text = std::move(text), .seconds = seconds});
+    }
+}
+
+void EndNotice(std::string_view text) {
+    std::lock_guard lock(g_mutex);
+    for (auto& n : g_notices) {
+        if (n.text == text) {
+            n.seconds = 0.0;
+        }
     }
 }
 
